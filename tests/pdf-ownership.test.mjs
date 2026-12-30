@@ -90,12 +90,13 @@ test("CMap factory maps compressionType to isCompressed for remote lookups", asy
   };
   try {
     // pdf.js 3.x passes `compressionType`; 0 means uncompressed `.cmap` files.
+    // Non-embedded encodings use the remote fallback URL.
     const plain = new OmniCMapReaderFactory({
       baseUrl: "https://example.test/cmaps",
       compressionType: 0,
     });
-    const plainResult = await plain.fetch({ name: "UniGB-UCS2-H" });
-    assert.equal(urls[0], "https://example.test/cmaps/UniGB-UCS2-H");
+    const plainResult = await plain.fetch({ name: "Custom-Plain-Table" });
+    assert.equal(urls[0], "https://example.test/cmaps/Custom-Plain-Table");
     assert.equal(plainResult.compressionType, 0);
     assert.equal(plainResult.isCompressed, false);
 
@@ -109,7 +110,12 @@ test("CMap factory maps compressionType to isCompressed for remote lookups", asy
     assert.equal(packedResult.compressionType, 1);
     assert.equal(packedResult.isCompressed, true);
 
-    // Embedded tables are the offline fallback when the remote lookup fails.
+    // Embedded tables are served first with zero remote requests.
+    const embedded = await packed.fetch({ name: "UniGB-UCS2-H" });
+    assert.ok(embedded.cMapData.byteLength > 100);
+    assert.equal(urls.length, 2, "embedded table must not trigger a network request");
+
+    // Missing embedded table and failed remote lookup rejects.
     await assert.rejects(() => packed.fetch({ name: "Missing-404" }));
   } finally {
     globalThis.fetch = previousFetch;

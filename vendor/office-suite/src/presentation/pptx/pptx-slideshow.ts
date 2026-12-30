@@ -25,6 +25,7 @@ export class PptxSlideshow {
   private transitionSpeed: "fast" | "medium" | "slow" = "medium";
 
   private timerInterval: any = null;
+  private transitionTimer: any = null;
   private startTime = 0;
   private hudTimeout: any = null;
   private isLaserActive = false;
@@ -47,6 +48,11 @@ export class PptxSlideshow {
     transitionOverride: TransitionType | "auto",
     delegate: PptxSlideshowDelegate
   ): void {
+    // Tear down any prior session without firing its exit callback, and allow
+    // a previously destroyed instance to be reused by a reopened file.
+    this.stop(false);
+    this.destroyed = false;
+
     this.presentation = presentation;
     this.activeSlideIndex = initialIndex;
     this.transitionOverride = transitionOverride;
@@ -87,10 +93,15 @@ export class PptxSlideshow {
     }
   }
 
-  stop(): void {
+  stop(notifyDelegate = true): void {
+    const delegate = this.delegate;
     if (this.timerInterval) {
       window.clearInterval(this.timerInterval);
       this.timerInterval = null;
+    }
+    if (this.transitionTimer) {
+      window.clearTimeout(this.transitionTimer);
+      this.transitionTimer = null;
     }
     if (this.hudTimeout) {
       window.clearTimeout(this.hudTimeout);
@@ -122,7 +133,22 @@ export class PptxSlideshow {
       this.overlayEl = null;
     }
 
-    this.delegate?.onExit();
+    // Release every reference that can retain the previous presentation,
+    // detached DOM nodes or the owning view's delegate.
+    this.presentation = null;
+    this.delegate = null;
+    this.stageEl = null;
+    this.hudEl = null;
+    this.timerEl = null;
+    this.laserDotEl = null;
+    this.blankScreenEl = null;
+    this.isTransitioning = false;
+    this.isLaserActive = false;
+    this.isBlackScreen = false;
+    this.isWhiteScreen = false;
+    this.startTime = 0;
+
+    if (notifyDelegate) delegate?.onExit();
   }
 
   private buildHud(): void {
@@ -361,7 +387,10 @@ export class PptxSlideshow {
 
     this.scaleSlideToWindow();
 
-    window.setTimeout(() => {
+    if (this.transitionTimer) window.clearTimeout(this.transitionTimer);
+    this.transitionTimer = window.setTimeout(() => {
+      this.transitionTimer = null;
+      if (this.destroyed || !this.stageEl) return;
       if (oldSlide && oldSlide.parentElement === this.stageEl) {
         oldSlide.remove();
       }

@@ -530,6 +530,15 @@
   border-color: var(--omni-table-border);
 }
 
+/* Editor cells keep their source font color unless theme override is active. */
+[data-omni-surface].sheet-editor-root .sheet-table td.sheet-cell[data-has-color="1"] {
+  color: var(--omni-cell-color);
+}
+
+[data-omni-surface].sheet-editor-root[data-omni-cell-override="theme"] .sheet-table td.sheet-cell[data-has-color="1"] {
+  color: var(--omni-table-fg);
+}
+
 [data-omni-surface].sheet-editor-root .sheet-cell-editor {
   background: var(--omni-surface);
   color: var(--omni-fg);
@@ -1013,86 +1022,86 @@ id: omni-office
 settings:
   -
     id: omni-ss-accent
-    name: Accent color
+    title: Accent color
     description: Accent used for buttons, badges, selection and focus rings.
     type: variable-color
     format: hex
     default: '#2563eb'
   -
     id: omni-ss-bg
-    name: Editor backdrop
+    title: Editor backdrop
     type: variable-color
     format: hex
     default: '#f3f4f6'
   -
     id: omni-ss-surface
-    name: Paper surface
+    title: Paper surface
     type: variable-color
     format: hex
     default: '#ffffff'
   -
     id: omni-ss-fg
-    name: Text color
+    title: Text color
     type: variable-color
     format: hex
     default: '#1f2329'
   -
     id: omni-ss-border
-    name: Border color
+    title: Border color
     type: variable-color
     format: hex
     default: '#e1e4e8'
   -
     id: omni-ss-table-bg
-    name: Table background
+    title: Table background
     type: variable-color
     format: hex
     default: '#ffffff'
   -
     id: omni-ss-table-header-bg
-    name: Table header background
+    title: Table header background
     type: variable-color
     format: hex
     default: '#f7f8fa'
   -
     id: omni-ss-table-border
-    name: Table grid color
+    title: Table grid color
     type: variable-color
     format: hex
     default: '#e4e7ec'
   -
     id: omni-ss-table-stripe
-    name: Zebra stripe tint
+    title: Zebra stripe tint
     type: variable-text
     default: 'rgba(15, 23, 42, 0.035)'
   -
     id: omni-ss-table-row-hover
-    name: Row hover tint
+    title: Row hover tint
     type: variable-text
     default: 'rgba(37, 99, 235, 0.06)'
   -
     id: omni-ss-table-radius
-    name: Table corner radius
+    title: Table corner radius
     type: variable-text
     default: '8px'
   -
     id: omni-ss-embed-radius
-    name: Embed corner radius
+    title: Embed corner radius
     type: variable-text
     default: '8px'
   -
     id: omni-ss-cell-pad-y
-    name: Cell vertical padding
+    title: Cell vertical padding
     type: variable-text
     default: '5px'
   -
     id: omni-ss-cell-pad-x
-    name: Cell horizontal padding
+    title: Cell horizontal padding
     type: variable-text
     default: '9px'
   -
     id: omni-ss-table-font-size
-    name: Table font size
+    title: Table font size
     type: variable-number-slider
     default: 13
     min: 10

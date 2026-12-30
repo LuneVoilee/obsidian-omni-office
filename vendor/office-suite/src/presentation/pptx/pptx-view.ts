@@ -273,6 +273,7 @@ export class PptxView
   }
 
   private async cleanupSession(flush: boolean): Promise<void> {
+    if (this.cleaned) return;
     if (this.saveTimer) {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -288,7 +289,9 @@ export class PptxView
       /* ignore */
     }
     try {
-      this.slideshow.stop();
+      // Full slideshow teardown (clears presentation/delegate/DOM refs and
+      // transition timers); start() resets the flag when reusing this view.
+      this.slideshow.destroy();
     } catch {
       /* ignore */
     }

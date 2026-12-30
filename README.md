@@ -222,6 +222,13 @@ editing vendor files.
 
 - **Desktop only** (`isDesktopOnly: true`, minimum app version `1.13.0`): the
   editors rely on desktop ProseMirror/DOM and Node capabilities.
+- **Data-safety guardrails in 1.0.0**: XLSX row/column insert and delete are
+  disabled (cell edits and formula editing save normally) because cross-sheet
+  references cannot yet be migrated safely. CSV/TSV files stay single-sheet and
+  support row/column insert and delete. PDFs whose file changed externally are
+  never overwritten by auto-save or `requestSave`: local edits stay dirty and a
+  conflict dialog offers overwrite, save-as-copy, or keep-disk. DOCX files with
+  column breaks open read-only.
 - **Network:** document files are read locally and never uploaded. The only
   network access is the optional fallback CMap fetch for uncommon PDF CJK
   encodings, and only when the embedded tables do not cover an encoding and the
@@ -239,7 +246,8 @@ editing vendor files.
   `<vault>/.obsidian/plugins/omni-office/data.json` (`format: 2`). On first
   launch, an existing v0.1 `data.json` (including `routing`, `anyViewer`,
   `officeSuite` sections) is migrated and sanitized values are written back,
-  with a `legacySnapshot` of the original envelope preserved. No accounts or
+  with a `legacySnapshot` of the original envelope preserved (and kept intact
+  across subsequent launches and saves). No accounts or
   credentials are used.
 - **Testing & quality gates:**
   - `npm run typecheck` — TypeScript check for `src/` and `vendor/office-suite/src/`.

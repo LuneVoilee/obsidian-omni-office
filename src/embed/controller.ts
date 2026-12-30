@@ -41,6 +41,25 @@ export const MAX_CONCURRENT_RENDERS = 2;
 const SWEEP_DEBOUNCE_MS = 120;
 /** Rewrites further apart than this are treated as new settle cycles, not a fight. */
 const TAKEOVER_STABLE_MS = 2000;
+/** Max wait before claiming a Live Preview PDF span when native mount never settles. */
+const NATIVE_PDF_READY_TIMEOUT_MS = 500;
+
+function isLivePreviewEmbed(span: HTMLElement): boolean {
+  if (typeof span.closest !== "function") return false;
+  return Boolean(span.closest(".cm-embed-block, .cm-content, .markdown-source-view"));
+}
+
+/** True when Obsidian's native PDF embed has already mounted DOM inside the span. */
+function isNativePdfMounted(span: HTMLElement): boolean {
+  if (typeof span.querySelectorAll !== "function") return false;
+  const found = span.querySelectorAll(
+    ".pdf-embed, .pdf-viewer, .pdf-container, .pdf-embed-canvas, canvas, .view-content",
+  );
+  for (const el of Array.from(found)) {
+    if (!(el as HTMLElement).closest?.(".omni-embed")) return true;
+  }
+  return false;
+}
 
 interface EmbedRecord {
   span: HTMLElement;
@@ -133,6 +152,8 @@ export class EmbedController {
   private readonly observers = new Map<Document, MutationObserver>();
   private mutationObserver: MutationObserver | null = null;
   private sweepTimer: number | null = null;
+  private readonly pendingNativePdf = new Map<HTMLElement, () => void>();
+  private nativePdfReadyTimeoutMs = NATIVE_PDF_READY_TIMEOUT_MS;
   private conflictNotified = false;
   private disposed = false;
   private manualWorkspaceRefs: Array<{ offref?: (ref: EventRef) => void; ref: EventRef }> = [];
@@ -373,6 +394,7 @@ export class EmbedController {
    */
   releaseKind(kind: OmniFragmentKind): void {
     if (this.disposed) return;
+    if (kind === "pdf") this.cancelPendingNativePdfWaits();
     let released = false;
     const releasedSpans: HTMLElement[] = [];
     for (const record of Array.from(this.records.values())) {
@@ -439,7 +461,81 @@ export class EmbedController {
       }
     }
     for (const span of spans) this.tryClaim(span, sourcePath);
+    for (const [span, cancel] of Array.from(this.pendingNativePdf.entries())) {
+      if (span.isConnected === false) cancel();
+    }
     this.collectDisconnected();
+  }
+
+  private cancelPendingNativePdfWaits(): void {
+    for (const cancel of Array.from(this.pendingNativePdf.values())) cancel();
+    this.pendingNativePdf.clear();
+  }
+
+  /**
+   * Live Preview PDF spans can be picked up by Obsidian's native embed loader
+   * after our post-processor runs. Wait (bounded, deduplicated per span, with a
+   * childList/attribute observer on the span) for native mount to settle before
+   * claiming, so our first claim never fights a pending native mount or burns
+   * the per-span takeover budget. No span classes/DOM are touched while waiting.
+   */
+  private deferPdfClaimForNativeReadiness(span: HTMLElement, sourcePath?: string): void {
+    if (this.pendingNativePdf.has(span)) return;
+    let settled = false;
+    let observer: MutationObserver | null = null;
+    let timer: number | null = null;
+
+    const cleanup = (): void => {
+      if (observer) {
+        try {
+          observer.disconnect();
+        } catch {
+          /* ignore */
+        }
+        observer = null;
+      }
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      this.pendingNativePdf.delete(span);
+    };
+    const cancel = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+    };
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (this.disposed || span.isConnected === false) return;
+      this.tryClaim(span, sourcePath, { afterNativeWait: true });
+    };
+
+    this.pendingNativePdf.set(span, cancel);
+
+    const ownerDoc: Document = span.ownerDocument ?? document;
+    const MO =
+      (ownerDoc.defaultView as { MutationObserver?: typeof MutationObserver } | null | undefined)
+        ?.MutationObserver ??
+      (typeof MutationObserver !== "undefined" ? MutationObserver : null);
+    if (MO) {
+      try {
+        observer = new MO(() => {
+          if (isNativePdfMounted(span)) finish();
+        });
+        observer.observe(span, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["class"],
+        });
+      } catch {
+        observer = null;
+      }
+    }
+    timer = window.setTimeout(finish, this.nativePdfReadyTimeoutMs);
   }
 
   /** Re-apply appearance attributes to every live embed. */
@@ -453,6 +549,7 @@ export class EmbedController {
   /** Tear everything down (plugin unload). */
   dispose(): void {
     this.disposed = true;
+    this.cancelPendingNativePdfWaits();
     if (this.sweepTimer !== null) {
       if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
         window.clearTimeout(this.sweepTimer);
@@ -495,7 +592,11 @@ export class EmbedController {
   // Claiming
   // ------------------------------------------------------------------
 
-  private tryClaim(span: HTMLElement, sourcePath?: string): void {
+  private tryClaim(
+    span: HTMLElement,
+    sourcePath?: string,
+    opts?: { afterNativeWait?: boolean },
+  ): void {
     if (this.disposed || this.records.has(span)) return;
     const cl = span.classList;
     if (cl?.contains?.(CLAIMED_CLASS) || cl?.contains?.(SKIP_CLASS)) return;
@@ -513,6 +614,15 @@ export class EmbedController {
     // When OmniOffice's PDF preview is disabled, leave `.pdf` embeds entirely
     // to Obsidian's native PDF embed instead of replacing them with a card.
     if (kind === "pdf" && !isKindEnabled(this.plugin, "pdf")) return;
+    if (
+      kind === "pdf" &&
+      !opts?.afterNativeWait &&
+      isLivePreviewEmbed(span) &&
+      !isNativePdfMounted(span)
+    ) {
+      this.deferPdfClaimForNativeReadiness(span, sourcePath);
+      return;
+    }
 
     let linkpath = src;
     let fragmentRaw = "";
@@ -787,7 +897,12 @@ export class EmbedController {
       this.disposeRecord(record);
       return;
     }
-    if (record.root.parentNode === record.span) return;
+    if (
+      record.root.parentNode === record.span &&
+      (record.span.childNodes?.length ?? 1) === 1
+    ) {
+      return;
+    }
 
     // Another plugin (or Obsidian) took ownership of the span while we were
     // detached: yield immediately instead of rewriting over their marker.

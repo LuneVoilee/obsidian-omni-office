@@ -268,7 +268,11 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
     rec.officeSuite !== undefined ||
     rec.anyViewer !== undefined ||
     rec.routing !== undefined;
-  if (isLegacyEnvelope) {
+  if (rec.legacySnapshot !== undefined && rec.legacySnapshot !== null) {
+    // Already migrated once: carry the original snapshot verbatim (never nest
+    // a snapshot of a snapshot, and never drop it on the next launch).
+    settings.legacySnapshot = JSON.parse(JSON.stringify(rec.legacySnapshot));
+  } else if (isLegacyEnvelope) {
     settings.legacySnapshot = JSON.parse(JSON.stringify(raw));
   }
   return settings;

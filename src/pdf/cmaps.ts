@@ -93,8 +93,9 @@ export function normalizeCMapUrl(raw: unknown): string | null {
 }
 
 /**
- * Custom pdf.js CMapReaderFactory: embedded CJK tables first, configurable
- * remote/local source second. Shaped like pdf.js' DOMCMapReaderFactory so it
+ * Custom pdf.js CMapReaderFactory: embedded CJK tables first (always, with zero
+ * network requests when hit), configurable remote/local source only for tables
+ * not embedded. Shaped like pdf.js' DOMCMapReaderFactory so it
  * can be passed as `CMapReaderFactory` in `getDocument()` options on both
  * 3.x and 5.x. The offline mode (null baseUrl) never touches the network.
  */
@@ -123,8 +124,10 @@ export class OmniCMapReaderFactory {
       isCompressed: true,
     });
 
-    // A configured URL means the caller asked for the pdf.js-style remote
-    // source; the embedded tables are the offline fallback.
+    // Embedded tables are always served first with zero network requests;
+    // the configured remote URL is only a fallback for non-embedded encodings.
+    if (embedded) return embeddedResult();
+
     if (this.baseUrl) {
       const url = `${this.baseUrl}${key}${this.isCompressed ? ".bcmap" : ""}`;
       try {
@@ -138,7 +141,6 @@ export class OmniCMapReaderFactory {
         }
         throw new Error(`HTTP ${res ? res.status : "error"} for ${url}`);
       } catch (err) {
-        if (embedded) return embeddedResult();
         const wrapped = new Error(
           `Unable to load CMap "${name}" (embedded miss, remote fetch failed: ${(err as Error).message})`,
         );
@@ -146,7 +148,6 @@ export class OmniCMapReaderFactory {
         throw wrapped;
       }
     }
-    if (embedded) return embeddedResult();
     const missing = new Error(`CMap "${name}" is not embedded and offline mode is active`);
     (missing as CMapLoadError).cmapName = name;
     throw missing;

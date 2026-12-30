@@ -410,9 +410,15 @@ test("CMap factory normalizes base URLs and reports lazy fetch failures", async 
       baseUrl: "https://example.test/cmaps",
       isCompressed: true,
     });
-    const ok = await factory.fetch({ name: "UniGB-UTF16-H" });
+    // Embedded tables hit locally first with zero network requests.
+    const embedded = await factory.fetch({ name: "UniGB-UTF16-H" });
+    assert.ok(embedded.cMapData.byteLength > 100);
+    assert.equal(urls.length, 0, "embedded CMap served locally with zero fetches");
+
+    // Only non-embedded tables fall back to the configured remote URL.
+    const ok = await factory.fetch({ name: "Custom-Remote-CMap" });
     assert.equal(ok.cMapData.length, 3);
-    assert.equal(urls[0], "https://example.test/cmaps/UniGB-UTF16-H.bcmap");
+    assert.equal(urls[0], "https://example.test/cmaps/Custom-Remote-CMap.bcmap");
 
     const reasons = [];
     const options = buildPdfDocumentOptions("https://example.test/cmaps", (reason) =>
