@@ -43,11 +43,19 @@ export default class OmniOfficePlugin extends Plugin {
   private ownership!: ExtensionOwnership;
   private colorSchemeListeners: Array<() => void> = [];
   private pdfCmapFallbackNotified = false;
+  private saveChain: Promise<void> = Promise.resolve();
 
   async onload(): Promise<void> {
-    this.settings = normalizeSettings(await this.loadData());
-    configureI18n(() => this.settings.language);
+    const raw: unknown = await this.loadData();
+    this.settings = normalizeSettings(raw);
+    configureI18n(this.settings.language);
     this.officeHost = this.createOfficeHost();
+    // Persist migrated / sanitized settings on first launch so a legacy or
+    // partially corrupt data.json is actually rewritten (not only converted
+    // in memory) and the legacy snapshot is stored with it.
+    if (raw !== null && raw !== undefined && JSON.stringify(raw) !== JSON.stringify(this.settings)) {
+      await this.saveSettings();
+    }
 
     this.registerViews();
     this.registerCommands();
@@ -76,11 +84,18 @@ export default class OmniOfficePlugin extends Plugin {
     } catch (err) {
       console.warn("[OmniOffice] extension ownership dispose error:", err);
     }
-    void this.saveSettings();
+    this.colorSchemeListeners = [];
   }
 
-  async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+  saveSettings(): Promise<void> {
+    // Serialize writes and snapshot the object at call time so overlapping
+    // settings edits never race or persist a half-mutated object.
+    const snapshot = JSON.parse(JSON.stringify(this.settings)) as OmniOfficeSettings;
+    this.saveChain = this.saveChain.then(
+      () => this.saveData(snapshot),
+      () => this.saveData(snapshot),
+    );
+    return this.saveChain;
   }
 
   // ------------------------------------------------------------------
@@ -152,6 +167,31 @@ export default class OmniOfficePlugin extends Plugin {
     if (toolbar && !toolbar.querySelector(".omni-appearance-btn")) {
       createAppearanceButton(this, "tab", toolbar);
     }
+    if (kind === "sheet") this.updateSheetOverrideHint(el);
+  }
+
+  /**
+   * Persistent indicator next to the Fill control while source cell colors
+   * are hidden by the "theme" cell-override policy (the source values remain
+   * in the workbook and in the per-cell CSS variables).
+   */
+  private updateSheetOverrideHint(el: HTMLElement): void {
+    const toolbar = el.querySelector<HTMLElement>(".sheet-toolbar");
+    if (!toolbar) return;
+    const existing = toolbar.querySelector<HTMLElement>(".omni-cell-override-hint");
+    if (this.settings.appearance.table.cellOverride !== "theme") {
+      existing?.remove();
+      return;
+    }
+    if (existing) return;
+    const fillBtn = toolbar.querySelector<HTMLElement>('button[title="Fill color"]');
+    const anchor = fillBtn?.closest<HTMLElement>(".docx-toolbar-color-wrap") ?? fillBtn;
+    if (!anchor) return;
+    const hint = document.createElement("span");
+    hint.className = "omni-cell-override-hint";
+    hint.textContent = t("cellOverrideThemeHint");
+    hint.title = t("cellOverrideThemeNotice");
+    anchor.insertAdjacentElement("afterend", hint);
   }
 
   /** Persist the toolbar light/dark paper toggle as the default paper preference. */
@@ -181,11 +221,37 @@ export default class OmniOfficePlugin extends Plugin {
   }
 
   /** Called after the settings page changes any value. */
-  async applySettingsChanged(changed: { language?: boolean; extensions?: boolean; appearance?: boolean }): Promise<void> {
-    if (changed.language) configureI18n(() => this.settings.language);
+  async applySettingsChanged(changed: {
+    language?: boolean;
+    extensions?: boolean;
+    appearance?: boolean;
+    embeds?: boolean;
+    cmap?: boolean;
+    pptx?: boolean;
+  }): Promise<void> {
+    if (changed.language) configureI18n(this.settings.language);
     if (changed.extensions) this.syncExtensions();
     if (changed.appearance) this.refreshAppearance();
+    if (changed.embeds) this.embedController?.refreshSettings();
+    if (changed.cmap) this.reloadPdfDocuments();
+    if (changed.pptx) this.refreshPptxSettings();
     await this.saveSettings();
+  }
+
+  /** Re-open existing PDF viewers so they pick up new pdf.js document options. */
+  private reloadPdfDocuments(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PDF)) {
+      const view = leaf.view as { reloadForHostSettingsChange?: () => Promise<void> | void };
+      void view.reloadForHostSettingsChange?.();
+    }
+  }
+
+  /** Push PPTX presentation defaults into already-open PPTX views. */
+  private refreshPptxSettings(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PPTX)) {
+      const view = leaf.view as { applyHostSettings?: () => void };
+      view.applyHostSettings?.();
+    }
   }
 
   /** Reconcile extension ownership with the current `pdfOwned` preference. */
@@ -198,7 +264,11 @@ export default class OmniOfficePlugin extends Plugin {
     if (this.settings.pdfOwned === owned) return;
     this.settings.pdfOwned = owned;
     this.syncExtensions();
-    if (!owned) new Notice(t("noticePdfRestored"));
+    if (!owned) {
+      // Already-claimed PDF embeds must go back to Obsidian's native preview.
+      this.embedController?.releaseKind("pdf");
+      new Notice(t("noticePdfRestored"));
+    }
     await this.saveSettings();
   }
 
@@ -315,7 +385,9 @@ class HostBridge implements OfficeHost {
   }
 
   pdfDocumentOptions(): Record<string, unknown> {
-    return buildPdfDocumentOptions(this.plugin.settings.pdfCmapUrl);
+    return buildPdfDocumentOptions(this.plugin.settings.pdfCmapUrl, (reason) =>
+      this.plugin.onPdfCmapFallback(reason),
+    );
   }
 
   notifyPdfCmapFallback(reason: string): void {

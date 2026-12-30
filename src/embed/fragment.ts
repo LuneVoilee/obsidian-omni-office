@@ -5,7 +5,8 @@
  * ranges (`-` accepted), fragments must precede the `|alias` (Obsidian grammar):
  *   docx  : `page=N` / `N` / `page=N~M` / `N~M`, or any other text = heading
  *           fragment (`#章节标题`, matched case-insensitively);
- *   pptx  : `page=N` / `N` / `page=N~M` / `N~M` (1-based slides);
+ *   pptx  : `slide=N` / `page=N` / `N` (1-based slides; the PPTX Markdown
+ *           export emits `#slide=N`), plus `N~M` / `page=N~M` ranges;
  *   pdf   : `page=N` / `N` / `page=N~M` / `N~M` (1-based pages);
  *   sheet : `SheetName`, `A1:D10`, `5:20` (rows), `SheetName!A1:D10`,
  *           `SheetName!5:20` — split at the LAST `!` so names may contain
@@ -39,6 +40,7 @@ export type ParsedFragment =
 export const OPEN_END = Number.POSITIVE_INFINITY;
 
 const PAGE_WITH_PREFIX = /^page=(\d+)(?:[~-](\d*))?$/i;
+const SLIDE_WITH_PREFIX = /^slide=(\d+)(?:[~-](\d*))?$/i;
 const PAGE_BARE = /^(\d+)(?:[~-](\d*))?$/;
 const CELL_RANGE = /^([A-Za-z]{1,3})(\d+):([A-Za-z]{1,3})(\d+)$/;
 const ROW_RANGE = /^(\d+):(\d+)$/;
@@ -155,6 +157,11 @@ export function parseFragment(raw: string, kind: OmniFragmentKind): ParsedFragme
   if (!text) return null;
 
   if (kind === "pptx" || kind === "pdf" || kind === "docx") {
+    if (kind === "pptx" && /^slide=/i.test(text)) {
+      const slideMatch = SLIDE_WITH_PREFIX.exec(text);
+      const slides = slideMatch ? parsePageForm(slideMatch) : null;
+      return slides ? { type: "pages", ...slides, raw: text } : null;
+    }
     const m = PAGE_WITH_PREFIX.exec(text) ?? PAGE_BARE.exec(text);
     if (m) {
       const pages = parsePageForm(m);

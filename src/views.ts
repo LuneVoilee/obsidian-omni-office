@@ -120,11 +120,21 @@ export class OmniPdfView extends PdfView implements HostedEditorView {
 
   async onLoadFile(file: TFile): Promise<void> {
     await super.onLoadFile(file);
+    this.syncPaperToReaderTheme();
     this.host.decorateEditorView(this, "pdf");
   }
 
   applyHostAppearance(): void {
+    this.syncPaperToReaderTheme();
     this.host.decorateEditorView(this, "pdf");
+  }
+
+  /** Mirror the host paper preference onto the PDF reader theme state. */
+  private syncPaperToReaderTheme(): void {
+    const paper = this.host.settings.appearance.defaultPaper;
+    if (this.readerTheme !== paper || !this.contentEl.classList.contains(`pdf-theme-${paper}`)) {
+      this.onThemeChanged(paper);
+    }
   }
 }
 

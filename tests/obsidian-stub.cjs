@@ -40,6 +40,8 @@ function createEl(tag = "div") {
     addClass(...cls) { cls.forEach((c) => this.classList.add(c)); },
     removeClass(...cls) { cls.forEach((c) => this.classList.remove(c)); },
     toggleClass(c, v) { return this.classList.toggle(c, v); },
+    setCssStyles(styles) { Object.assign(this.style, styles || {}); },
+    setCssProps(props) { Object.assign(this.style, props || {}); },
     setText(t) { this.textContent = String(t); },
     setAttribute(k, v) { this.attributes[k] = String(v); },
     getAttribute(k) { return this.attributes[k]; },

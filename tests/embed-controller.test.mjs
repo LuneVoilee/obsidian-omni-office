@@ -143,6 +143,7 @@ test("degraded embeds render an info card (disabled format / oversized file) wit
     assert.ok(card.querySelector(".omni-embed-card-message").textContent.includes(".tsv"));
     assert.equal(root.querySelector(".omni-embed-stage"), null);
     controller.dispose();
+    span.remove();
   }
 
   // Oversized file.
@@ -157,9 +158,11 @@ test("degraded embeds render an info card (disabled format / oversized file) wit
     assert.ok(card);
     assert.ok(card.querySelector(".omni-embed-card-message").textContent.length > 0);
     controller.dispose();
+    span.remove();
   }
 
-  // Unknown / non-Office embeds and unresolved files are left alone.
+  // Unknown / non-Office embeds are left alone; unresolved Office links stay
+  // claimable (pending) so a later metadata/vault event can retry them.
   {
     const { plugin } = makePlugin([file]);
     const noteSpan = makeSpan("other.md");
@@ -170,7 +173,9 @@ test("degraded embeds render an info card (disabled format / oversized file) wit
     controller.sweep(dom.body, "note.md");
     assert.equal(controller.activeCount, 0);
     assert.equal(noteSpan.classList.contains("omni-embed-done"), false);
-    assert.equal(missing.classList.contains("omni-embed-skip"), true);
+    assert.equal(missing.classList.contains("omni-embed-done"), false);
+    assert.equal(missing.dataset.omniEmbedPending, "1");
+    assert.equal(missing.classList.contains("omni-embed-skip"), false);
     controller.dispose();
   }
 });
@@ -349,5 +354,161 @@ test("sheet window caps huge tables with a truncation note", async () => {
   const note = root.querySelector(".omni-embed-note");
   assert.ok(note, "truncation note shown");
   assert.ok(note.querySelector(".omni-embed-note-btn"));
+  controller.dispose();
+});
+
+test("disabled PDF preview leaves Obsidian's native PDF embed untouched", () => {
+  const dom = installFakeDom();
+  const file = makeFile("doc.pdf");
+  const { plugin } = makePlugin([file], { settings: { embeds: { enablePdf: false } } });
+  const span = makeSpan("doc.pdf");
+  const native = document.createElement("div");
+  native.className = "pdf-embed";
+  span.appendChild(native);
+  dom.body.appendChild(span);
+
+  const controller = new EmbedController(plugin);
+  controller.sweep(dom.body, "note.md");
+  assert.equal(controller.activeCount, 0);
+  assert.equal(span.classList.contains("omni-embed-done"), false);
+  assert.equal(span.classList.contains("omni-embed-skip"), false);
+  assert.equal(span.firstChild, native, "native PDF embed child is preserved");
+  assert.equal(span.querySelector(".omni-embed"), null);
+  controller.dispose();
+});
+
+test("pathless Live Preview sweep falls back to the active file for link resolution", () => {
+  const dom = installFakeDom();
+  const file = makeFile("notes/pic-data.tsv", "a\tb\n1\t2\n");
+  const { plugin } = makePlugin([file]);
+  let seenSource = null;
+  plugin.app.metadataCache.getFirstLinkpathDest = (_linkpath, sourcePath) => {
+    seenSource = sourcePath;
+    return file;
+  };
+  plugin.app.workspace = { getActiveFile: () => ({ path: "notes/current.md" }) };
+  const span = makeSpan("pic-data.tsv");
+  dom.body.appendChild(span);
+
+  const controller = new EmbedController(plugin);
+  controller.register();
+  assert.equal(seenSource, "notes/current.md");
+  assert.equal(controller.activeCount, 1);
+  controller.dispose();
+});
+
+test("CMap factory normalizes base URLs and reports lazy fetch failures", async () => {
+  const { buildPdfDocumentOptions, OmniCMapReaderFactory } = await loadSource("src/pdf/cmaps.ts");
+  const urls = [];
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    };
+    const factory = new OmniCMapReaderFactory({
+      baseUrl: "https://example.test/cmaps",
+      isCompressed: true,
+    });
+    const ok = await factory.fetch({ name: "UniGB-UTF16-H" });
+    assert.equal(ok.cMapData.length, 3);
+    assert.equal(urls[0], "https://example.test/cmaps/UniGB-UTF16-H.bcmap");
+
+    const reasons = [];
+    const options = buildPdfDocumentOptions("https://example.test/cmaps", (reason) =>
+      reasons.push(reason),
+    );
+    const Factory = options.CMapReaderFactory;
+    globalThis.fetch = async () => ({ ok: false, status: 404 });
+    const hooked = new Factory({ baseUrl: options.cMapUrl, isCompressed: true });
+    await assert.rejects(() => hooked.fetch({ name: "Missing-CMap" }));
+    assert.equal(reasons.length, 1);
+    assert.ok(reasons[0].includes("Missing-CMap"));
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("pdf embed destroys an in-flight loading task as soon as it is disposed", async () => {
+  installFakeDom();
+  const { renderPdfEmbed } = await loadSource("src/embed/renderers/pdf.ts");
+  const gate = deferred();
+  let destroyed = 0;
+  const task = {
+    promise: gate.promise,
+    destroy() {
+      destroyed++;
+      gate.reject(new Error("destroyed"));
+      return Promise.resolve();
+    },
+  };
+  const previousLib = globalThis.pdfjsLib;
+  globalThis.pdfjsLib = { getDocument: () => task };
+  const disposers = [];
+  const stage = document.createElement("div");
+  const ctx = {
+    file: { path: "paper.pdf" },
+    fragment: undefined,
+    stage,
+    root: stage,
+    isStale: () => false,
+    registerDispose: (cb) => disposers.push(cb),
+    plugin: {
+      app: { vault: { readBinary: async () => new Uint8Array([1, 2, 3]).buffer } },
+      settings: { pdfCmapUrl: "off" },
+      onPdfCmapFallback() {},
+    },
+  };
+  try {
+    const pending = renderPdfEmbed(ctx);
+    await flush(6);
+    assert.equal(disposers.length, 1, "disposer is registered before the loading task resolves");
+    assert.equal(destroyed, 0, "task still in flight");
+    for (const dispose of disposers) dispose();
+    assert.equal(destroyed, 1, "closing the embed destroys the unfinished task immediately");
+    await pending;
+    for (const dispose of disposers) dispose();
+    assert.equal(destroyed, 1, "destroy stays idempotent");
+  } finally {
+    globalThis.pdfjsLib = previousLib;
+  }
+});
+
+test("closed popout windows are pruned from the document observers", async () => {
+  const dom = installFakeDom();
+  const { FakeElement } = require("./fake-dom.cjs");
+  const popoutDoc = {
+    defaultView: { closed: false, MutationObserver: dom.MutationObserver },
+    createElement(tag) {
+      return new FakeElement(tag, popoutDoc);
+    },
+  };
+  popoutDoc.body = new FakeElement("body", popoutDoc);
+  popoutDoc.documentElement = popoutDoc.body;
+
+  const file = makeFile("docs/data.tsv", "a\tb\n1\t2\n");
+  const { plugin } = makePlugin([file]);
+  const controller = new EmbedController(plugin);
+  controller.register();
+
+  const span = popoutDoc.createElement("span");
+  span.className = "internal-embed";
+  span.setAttribute("src", "docs/data.tsv");
+  popoutDoc.body.appendChild(span);
+  controller.sweep(popoutDoc.body, "note.md");
+
+  assert.equal(controller.activeCount, 1, "popout embed claimed");
+  assert.equal(controller.observers.has(popoutDoc), true, "popout document observed");
+  const observer = controller.observers.get(popoutDoc);
+
+  // Closing the popout window must disconnect and drop its observer.
+  popoutDoc.defaultView.closed = true;
+  controller.runSweep();
+  assert.equal(observer.disconnected, true, "closed popout observer disconnected");
+  assert.equal(controller.observers.has(popoutDoc), false, "closed popout removed from observers");
+
+  // A sweep touching the closed window must not recreate its observer.
+  controller.sweep(popoutDoc.body, "note.md");
+  assert.equal(controller.observers.has(popoutDoc), false, "closed document is not re-observed");
   controller.dispose();
 });

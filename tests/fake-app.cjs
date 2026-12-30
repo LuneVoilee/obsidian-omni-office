@@ -19,7 +19,12 @@ class FakeEvents {
 class FakeViewRegistry {
   constructor() {
     this.views = new Map([["pdf", () => ({})], ["markdown", () => ({})]]);
-    this.extensionMap = new Map([["pdf", "pdf"], ["md", "markdown"]]);
+    // Mirrors Obsidian 1.16.2: a plain object map plus an internal
+    // getTypeByExtension(ext) query. Production code must not rely on Map.
+    this.extensionMap = { pdf: "pdf", md: "markdown" };
+  }
+  getTypeByExtension(ext) {
+    return this.extensionMap[ext] || "";
   }
   registerView(type, creator) {
     if (this.views.has(type)) throw new Error(`View type already registered: ${type}`);
@@ -33,14 +38,17 @@ class FakeViewRegistry {
       throw new Error(`Cannot register extensions for unknown view type "${viewType}"`);
     }
     for (const ext of exts) {
-      if (this.extensionMap.has(ext)) {
+      if (Object.prototype.hasOwnProperty.call(this.extensionMap, ext)) {
         throw new Error(`Attempting to register an existing file extension "${ext}"`);
       }
     }
-    for (const ext of exts) this.extensionMap.set(ext, viewType);
+    for (const ext of exts) this.extensionMap[ext] = viewType;
   }
   unregisterExtensions(exts) {
-    for (const ext of exts) this.extensionMap.delete(ext);
+    for (const ext of exts) delete this.extensionMap[ext];
+  }
+  ownerCount() {
+    return Object.keys(this.extensionMap).length;
   }
 }
 

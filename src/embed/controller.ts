@@ -1,8 +1,9 @@
-import { Notice, setIcon, type MarkdownPostProcessorContext, type TFile } from "obsidian";
+import { Notice, setIcon, type EventRef, type MarkdownPostProcessorContext, type TFile } from "obsidian";
 import type OmniOfficePlugin from "../main";
 import { applyEmbedAppearance, createAppearanceButton } from "../core/appearance";
 import { openOfficeFile } from "../core/open";
 import {
+  clearBasenameMissCache,
   extensionOfSource,
   formatSize,
   iconNameForExt,
@@ -38,6 +39,8 @@ const MAX_INLINE_BYTES = 20 * 1024 * 1024;
 export const MAX_SPAN_TAKEOVERS = 2;
 export const MAX_CONCURRENT_RENDERS = 2;
 const SWEEP_DEBOUNCE_MS = 120;
+/** Rewrites further apart than this are treated as new settle cycles, not a fight. */
+const TAKEOVER_STABLE_MS = 2000;
 
 interface EmbedRecord {
   span: HTMLElement;
@@ -53,6 +56,7 @@ interface EmbedRecord {
   observer: IntersectionObserver | null;
   started: boolean;
   disposed: boolean;
+  lastTakeoverAt: number;
 }
 
 const RENDERERS: Record<OmniFragmentKind, EmbedRenderer> = {
@@ -102,7 +106,9 @@ function isKindEnabled(plugin: OmniOfficePlugin, kind: OmniFragmentKind): boolea
     case "pptx":
       return embeds.enablePptx;
     case "pdf":
-      return embeds.enablePdf;
+      // PDF embeds are only ours while OmniOffice owns the PDF extension; when
+      // ownership is handed back, Obsidian's native embed must take over.
+      return embeds.enablePdf && Boolean(plugin.settings.pdfOwned);
   }
 }
 
@@ -124,10 +130,14 @@ export class EmbedController {
   private readonly records = new Map<HTMLElement, EmbedRecord>();
   private readonly budget = new TakeoverBudget(MAX_SPAN_TAKEOVERS);
   private readonly queue = new TaskQueue(MAX_CONCURRENT_RENDERS);
+  private readonly observers = new Map<Document, MutationObserver>();
   private mutationObserver: MutationObserver | null = null;
   private sweepTimer: number | null = null;
   private conflictNotified = false;
   private disposed = false;
+  private manualWorkspaceRefs: Array<{ offref?: (ref: EventRef) => void; ref: EventRef }> = [];
+  private manualVaultRefs: Array<{ offref?: (ref: EventRef) => void; ref: EventRef }> = [];
+  private lastSweepDoc: Document | null = null;
 
   constructor(private readonly plugin: OmniOfficePlugin) {}
 
@@ -139,21 +149,280 @@ export class EmbedController {
   /** Register post-processor + document observer and claim existing embeds. */
   register(): void {
     this.plugin.registerMarkdownPostProcessor((el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
-      this.sweep(el, ctx.sourcePath);
+      this.sweep(el, ctx?.sourcePath);
     });
 
     // Live Preview does not always route embeds through post processors, so a
-    // document-level observer catches spans inserted by the editor.
+    // document-level observer catches spans inserted by the editor. Popout
+    // windows get their own observer created on demand for their document.
     if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-      this.mutationObserver = new MutationObserver((mutations) => this.onMutations(mutations));
-      const target = document.body ?? document.documentElement;
-      if (target && typeof this.mutationObserver.observe === "function") {
-        this.mutationObserver.observe(target, { childList: true, subtree: true });
-      }
+      this.mutationObserver = this.ensureDocumentObserver(document);
     }
+
+    // Closing a note tab only removes ancestors; no child mutation fires on the
+    // embed spans themselves, so workspace layout events must also drain
+    // disconnected records.
+    this.registerWorkspaceEvents();
+    this.registerVaultEvents();
 
     const body = typeof document !== "undefined" ? document.body ?? document.documentElement : null;
     if (body) this.sweep(body, undefined);
+  }
+
+  /** Observe a document (main window or popout window) once. */
+  private ensureDocumentObserver(doc: Document): MutationObserver | null {
+    if (this.disposed || typeof MutationObserver === "undefined" || !doc) return null;
+    try {
+      if ((doc as { defaultView?: { closed?: boolean } | null }).defaultView?.closed === true) {
+        const stale = this.observers.get(doc);
+        if (stale) {
+          try {
+            stale.disconnect();
+          } catch {
+            /* ignore */
+          }
+          this.observers.delete(doc);
+        }
+        return null;
+      }
+    } catch {
+      /* ignore */
+    }
+    const existing = this.observers.get(doc);
+    if (existing) return existing;
+    const observer = new MutationObserver((mutations) => this.onMutations(mutations));
+    const target = doc.body ?? doc.documentElement;
+    if (target && typeof observer.observe === "function") {
+      observer.observe(target, { childList: true, subtree: true });
+      this.observers.set(doc, observer);
+      return observer;
+    }
+    return null;
+  }
+
+  private registerVaultEvents(): void {
+    const app = this.plugin.app;
+    const resync = (): void => {
+      // A new file may resolve a previously unresolved embed (or vice versa).
+      clearBasenameMissCache();
+      this.scheduleSweep();
+    };
+    const bind = (name: string, host: unknown): void => {
+      const emitter = host as
+        | { on?: (n: string, cb: () => void) => EventRef; offref?: (r: EventRef) => void }
+        | undefined;
+      if (!emitter || typeof emitter.on !== "function") return;
+      try {
+        const ref = emitter.on(name, resync);
+        if (ref) {
+          if (typeof this.plugin.registerEvent === "function") this.plugin.registerEvent(ref);
+          else this.manualVaultRefs.push({ ref, offref: emitter.offref?.bind(emitter) });
+        }
+      } catch {
+        /* optional event surface */
+      }
+    };
+    bind("resolved", app?.metadataCache);
+    bind("create", app?.vault);
+    bind("delete", app?.vault);
+    bind("rename", app?.vault);
+  }
+
+  /**
+   * Resolve which note an embed container belongs to. A post-processor passes
+   * `sourcePath` explicitly; for Live Preview sweeps we locate the owning
+   * workspace leaf, so a split view showing two notes with the same relative
+   * link resolves each embed against its own note rather than the active pane.
+   */
+  private resolveSourcePath(container: ParentNode, explicit?: string): string {
+    if (explicit && explicit.trim()) return explicit.trim();
+    const el =
+      (container as Node).nodeType === 1
+        ? (container as unknown as HTMLElement)
+        : container.parentElement;
+    if (!el) return "";
+    const workspace = this.plugin.app?.workspace as
+      | {
+          iterateAllLeaves?: (cb: (leaf: unknown) => void) => void;
+          getActiveFile?: () => { path?: string } | null;
+          activeLeaf?: { view?: { file?: { path?: string } } } | null;
+        }
+      | undefined;
+    let found = "";
+    if (workspace && typeof workspace.iterateAllLeaves === "function") {
+      try {
+        workspace.iterateAllLeaves((leaf) => {
+          if (found) return;
+          const view = (leaf as { view?: { containerEl?: HTMLElement; contentEl?: HTMLElement; file?: { path?: string }; getViewData?: () => string } })?.view;
+          if (!view) return;
+          const root = view.containerEl ?? view.contentEl;
+          if (!root || typeof root.contains !== "function") return;
+          if (root.contains(el)) {
+            const path = view.file?.path ?? (typeof view.getViewData === "function" ? view.getViewData() : "");
+            if (typeof path === "string" && path) found = path;
+          }
+        });
+      } catch {
+        /* iterateAllLeaves unavailable */
+      }
+    }
+    if (!found) {
+      // Detached / Live Preview DOM: the enclosing leaf cannot be located by
+      // containment, so fall back to the active note (the old behaviour).
+      try {
+        found = workspace?.getActiveFile?.()?.path ?? workspace?.activeLeaf?.view?.file?.path ?? "";
+      } catch {
+        /* optional workspace helpers */
+      }
+    }
+    return found;
+  }
+
+  /** Re-claim or release embeds after embed settings change. */
+  refreshSettings(): void {
+    if (this.disposed) return;
+    // Release every record without touching non-OmniOffice content, then let
+    // the normal sweep re-create records from the current settings (headers,
+    // height token, row/col caps, per-format toggles, native PDF fallback).
+    let released = false;
+    const releasedSpans: HTMLElement[] = [];
+    for (const record of Array.from(this.records.values())) {
+      const span = record.span;
+      this.disposeRecord(record, true);
+      this.resetSpanForReclaim(span);
+      releasedSpans.push(span);
+      released = true;
+    }
+    if (released) this.requestNativeRebuild(releasedSpans);
+    this.runSweep();
+  }
+
+  /** Ask Obsidian to rebuild reset embeds with its native renderers. */
+  private requestNativeRebuild(spans: HTMLElement[] = []): void {
+    const workspace = this.plugin.app?.workspace as
+      | {
+          trigger?: (name: string) => void;
+          iterateAllLeaves?: (cb: (leaf: unknown) => void) => void;
+        }
+      | undefined;
+    const rerendered = new Set<object>();
+    const containsSpan = (view: { [key: string]: unknown }): boolean => {
+      if (!spans.length) return true;
+      const candidates: Array<{ contains?: (node: Node) => boolean }> = [];
+      const isContainer = (value: unknown): value is { contains: (node: Node) => boolean } =>
+        !!value && typeof value === "object" && typeof (value as { contains?: unknown }).contains === "function";
+      const push = (value: unknown): void => {
+        if (isContainer(value)) candidates.push(value);
+      };
+      push(view.containerEl);
+      push(view.contentEl);
+      const preview = view.previewMode as { containerEl?: unknown } | undefined;
+      push(preview?.containerEl);
+      const editor = view.editor as { cm?: { contentDOM?: unknown } } | undefined;
+      push(editor?.cm?.contentDOM);
+      return candidates.some((root) => spans.some((span) => root === span || root.contains?.(span)));
+    };
+    const rerenderView = (view: Record<string, unknown>, preferPreview: boolean): void => {
+      if (!view || rerendered.has(view)) return;
+      rerendered.add(view);
+      const preview = view.previewMode as { rerender?: (full?: boolean) => void } | undefined;
+      const editor = view.editor as { refresh?: () => void } | undefined;
+      try {
+        if (preferPreview && typeof preview?.rerender === "function") {
+          preview.rerender(true);
+        } else if (typeof editor?.refresh === "function") {
+          // Live Preview embeds live in the editor; refresh re-creates widgets.
+          editor.refresh();
+        } else if (typeof preview?.rerender === "function") {
+          preview.rerender(true);
+        }
+      } catch {
+        /* rerender is best-effort */
+      }
+    };
+    try {
+      if (workspace && typeof workspace.iterateAllLeaves === "function") {
+        workspace.iterateAllLeaves((leaf) => {
+          const view = (leaf as { view?: Record<string, unknown> } | null)?.view;
+          if (!view || !containsSpan(view)) return;
+          const preview = (view as { previewMode?: unknown }).previewMode;
+          const getMode = (view as { getMode?: () => string }).getMode;
+          const mode =
+            typeof getMode === "function"
+              ? getMode.call(view)
+              : (view as { currentMode?: unknown }).currentMode === preview
+                ? "preview"
+                : "source";
+          rerenderView(view, mode === "preview");
+        });
+      }
+    } catch {
+      /* optional workspace iteration */
+    }
+    try {
+      workspace?.trigger?.("layout-change");
+    } catch {
+      /* ignore */
+    }
+    this.scheduleSweep();
+  }
+
+  /**
+   * Release claims of one kind and ask Obsidian to rebuild those embeds so
+   * native rendering (e.g. Obsidian's PDF embed) can take over.
+   */
+  releaseKind(kind: OmniFragmentKind): void {
+    if (this.disposed) return;
+    let released = false;
+    const releasedSpans: HTMLElement[] = [];
+    for (const record of Array.from(this.records.values())) {
+      if (record.kind !== kind) continue;
+      const span = record.span;
+      this.disposeRecord(record, true);
+      this.resetSpanForReclaim(span);
+      releasedSpans.push(span);
+      released = true;
+    }
+    if (released) {
+      // Obsidian's native embed loader picks up `.internal-embed:not(.is-loaded)`
+      // on layout changes; removing `is-loaded` lets it rebuild the embed.
+      this.sweepTimer = null;
+      this.requestNativeRebuild(releasedSpans);
+    }
+  }
+
+  /**
+   * Clear everything OmniOffice added to a span so it looks unclaimed again
+   * and Obsidian's native embed pipeline can load it.
+   */
+  private resetSpanForReclaim(span: HTMLElement): void {
+    try {
+      span.classList.remove(CLAIMED_CLASS);
+      span.classList.remove(SKIP_CLASS);
+      span.classList.remove("is-loaded");
+      delete span.dataset.omniEmbedState;
+      delete span.dataset.omniEmbedPending;
+      // The root was already removed by disposeRecord. Native Obsidian content
+      // was destroyed when OmniOffice claimed the span, so request a rebuild.
+    } catch {
+      /* detached node */
+    }
+  }
+
+  private registerWorkspaceEvents(): void {
+    const workspace = this.plugin.app?.workspace as
+      | { on?: (name: string, cb: () => void) => EventRef; offref?: (ref: EventRef) => void }
+      | undefined;
+    if (!workspace || typeof workspace.on !== "function") return;
+    const resweep = (): void => this.scheduleSweep();
+    for (const name of ["layout-change", "active-leaf-change"]) {
+      const ref = workspace.on(name, resweep);
+      if (typeof this.plugin.registerEvent === "function" && ref) {
+        this.plugin.registerEvent(ref);
+      } else {
+        this.manualWorkspaceRefs.push({ ref, offref: workspace.offref?.bind(workspace) });
+      }
+    }
   }
 
   /** Scan `container` for unclaimed Office embeds and claim them. */
@@ -190,11 +459,30 @@ export class EmbedController {
       }
       this.sweepTimer = null;
     }
-    try {
-      this.mutationObserver?.disconnect();
-    } catch {
-      /* ignore */
+    for (const { ref, offref } of this.manualWorkspaceRefs) {
+      try {
+        offref?.(ref);
+      } catch {
+        /* ignore */
+      }
     }
+    this.manualWorkspaceRefs = [];
+    for (const { ref, offref } of this.manualVaultRefs) {
+      try {
+        offref?.(ref);
+      } catch {
+        /* ignore */
+      }
+    }
+    this.manualVaultRefs = [];
+    for (const observer of this.observers.values()) {
+      try {
+        observer.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.observers.clear();
     this.mutationObserver = null;
     for (const record of Array.from(this.records.values())) {
       this.disposeRecord(record, true);
@@ -222,6 +510,9 @@ export class EmbedController {
     const ext = extensionOfSource(src);
     const kind = kindForExtension(ext);
     if (!kind) return; // Markdown / image / PDF-native etc.: not ours.
+    // When OmniOffice's PDF preview is disabled, leave `.pdf` embeds entirely
+    // to Obsidian's native PDF embed instead of replacing them with a card.
+    if (kind === "pdf" && !isKindEnabled(this.plugin, "pdf")) return;
 
     let linkpath = src;
     let fragmentRaw = "";
@@ -231,11 +522,25 @@ export class EmbedController {
       fragmentRaw = split.fragmentRaw;
     }
 
-    const file = resolveOfficeFile(this.plugin.app, linkpath, sourcePath ?? "");
+    // Resolve relative to the note that actually owns this span (per leaf),
+    // never blindly to the active file of another split pane.
+    const effectiveSource = this.resolveSourcePath(span, sourcePath);
+    const file = resolveOfficeFile(this.plugin.app, linkpath, effectiveSource);
     if (!file) {
-      // Unresolvable file: leave Obsidian's own placeholder in place.
-      cl?.add?.(SKIP_CLASS);
+      // Unresolved links stay claimable: a later metadata / vault / layout
+      // event retries them, and an unresolved relative link must never be
+      // permanently skipped just because the note context wasn't ready yet.
+      try {
+        span.dataset.omniEmbedPending = "1";
+      } catch {
+        /* detached */
+      }
       return;
+    }
+    try {
+      delete span.dataset.omniEmbedPending;
+    } catch {
+      /* ignored */
     }
 
     const alias = span.getAttribute("alt") ?? span.getAttribute("data-alt") ?? "";
@@ -253,7 +558,8 @@ export class EmbedController {
       }
     }
 
-    const root = document.createElement("div");
+    const ownerDoc: Document = span.ownerDocument ?? document;
+    const root = ownerDoc.createElement("div");
     root.className = "omni-embed";
     root.dataset.omniEmbedKind = kind;
     root.dataset.omniState = degradeMessage ? "degraded" : "loading";
@@ -264,7 +570,7 @@ export class EmbedController {
     const gate = new RenderGate();
     const record: EmbedRecord = {
       span,
-      sourcePath: sourcePath ?? "",
+      sourcePath: effectiveSource,
       root,
       stage: root,
       file,
@@ -276,6 +582,7 @@ export class EmbedController {
       observer: null,
       started: false,
       disposed: false,
+      lastTakeoverAt: 0,
     };
 
     if (degradeMessage) {
@@ -313,11 +620,14 @@ export class EmbedController {
 
     // Per-span guard against Obsidian / other plugins rewriting the children.
     if (typeof MutationObserver !== "undefined") {
-      const guard = new MutationObserver(() => this.onSpanMutated(record));
+      const guard = new (ownerDoc.defaultView?.MutationObserver ?? MutationObserver)(() =>
+        this.onSpanMutated(record),
+      );
       if (typeof guard.observe === "function") {
         guard.observe(span, { childList: true });
         record.guard = guard;
       }
+      this.ensureDocumentObserver(ownerDoc);
     }
 
     if (degradeMessage) return;
@@ -479,7 +789,27 @@ export class EmbedController {
     }
     if (record.root.parentNode === record.span) return;
 
-    // Obsidian or another plugin rewrote the span content.
+    // Another plugin (or Obsidian) took ownership of the span while we were
+    // detached: yield immediately instead of rewriting over their marker.
+    if (isForeignClaimed(record.span)) {
+      this.disposeRecord(record, true);
+      try {
+        record.span.classList.remove(CLAIMED_CLASS);
+        record.span.dataset.omniEmbedState = "yielded";
+      } catch {
+        /* detached */
+      }
+      return;
+    }
+
+    // Obsidian or another plugin rewrote the span content. Consecutive
+    // rewrites inside the settle window count as a fight; a quiet period resets
+    // the budget so a normal reload cycle never exhausts it.
+    const now = Date.now();
+    if (now - record.lastTakeoverAt > TAKEOVER_STABLE_MS) {
+      this.budget.reset(record.span);
+    }
+    record.lastTakeoverAt = now;
     if (!this.budget.allow(record.span)) {
       this.circuitBreak(record);
       return;
@@ -491,8 +821,9 @@ export class EmbedController {
   /** Stop fighting over this node and leave it to whoever keeps rewriting it. */
   private circuitBreak(record: EmbedRecord): void {
     const span = record.span;
-    this.disposeRecord(record);
+    this.disposeRecord(record, true);
     try {
+      this.resetSpanForReclaim(span);
       span.classList.add(SKIP_CLASS);
       span.dataset.omniEmbedState = "yielded";
     } catch {
@@ -564,12 +895,15 @@ export class EmbedController {
   private onMutations(mutations: MutationRecord[]): void {
     if (this.disposed) return;
     let needsSweep = false;
+    let sawRemoval = false;
     for (const mutation of mutations) {
       if (mutation.type !== "childList") continue;
       const target = mutation.target as HTMLElement | null;
       if (target && typeof target.closest === "function" && target.closest(".omni-embed")) {
         continue; // our own DOM changes
       }
+      if (target && this.records.has(target)) continue; // our own span rewrites
+      if (mutation.removedNodes && mutation.removedNodes.length > 0) sawRemoval = true;
       const added = mutation.addedNodes ? Array.from(mutation.addedNodes) : [];
       for (const node of added) {
         if ((node as { nodeType?: number }).nodeType === 3) continue; // text node
@@ -585,7 +919,7 @@ export class EmbedController {
       }
       if (needsSweep) break;
     }
-    if (needsSweep) this.scheduleSweep();
+    if (needsSweep || (sawRemoval && this.records.size > 0)) this.scheduleSweep();
   }
 
   private scheduleSweep(): void {
@@ -600,10 +934,39 @@ export class EmbedController {
     }, SWEEP_DEBOUNCE_MS);
   }
 
+  /** Disconnect observers whose popout window/document has been closed. */
+  private pruneClosedObservers(): void {
+    for (const [doc, observer] of Array.from(this.observers.entries())) {
+      let closed = false;
+      try {
+        const win = (doc as { defaultView?: { closed?: boolean } | null }).defaultView;
+        closed = win?.closed === true;
+      } catch {
+        closed = true;
+      }
+      if (!closed) continue;
+      try {
+        observer.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.observers.delete(doc);
+    }
+  }
+
   private runSweep(): void {
     if (this.disposed) return;
-    const body = typeof document !== "undefined" ? document.body ?? document.documentElement : null;
-    if (body) this.sweep(body, undefined);
-    else this.collectDisconnected();
+    this.pruneClosedObservers();
+    const docs = new Set<Document>(this.observers.keys());
+    if (typeof document !== "undefined") docs.add(document);
+    let swept = false;
+    for (const doc of docs) {
+      const body = doc?.body ?? doc?.documentElement ?? null;
+      if (body) {
+        this.sweep(body, undefined);
+        swept = true;
+      }
+    }
+    if (!swept) this.collectDisconnected();
   }
 }

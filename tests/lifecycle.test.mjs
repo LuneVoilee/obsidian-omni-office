@@ -42,7 +42,7 @@ async function boot(opts = {}) {
   if (opts.seedData) app.dataStore.set("omni-office", structuredClone(opts.seedData));
   if (opts.conflict) {
     app.viewRegistry.views.set("foreign-view", () => ({}));
-    app.viewRegistry.extensionMap.set(opts.conflict, "foreign-view");
+    app.viewRegistry.extensionMap[opts.conflict] = "foreign-view";
   }
   globalThis.__notices.length = 0;
 
@@ -73,15 +73,16 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   assert.equal(app.viewRegistry.views.has("any-viewer-file"), false, "Any Viewer view removed");
 
   const map = app.viewRegistry.extensionMap;
-  assert.equal(map.get("docx"), "docx-editor-view");
-  assert.equal(map.get("xlsx"), "spreadsheet-editor-view");
-  assert.equal(map.get("csv"), "spreadsheet-editor-view");
-  assert.equal(map.get("tsv"), "spreadsheet-editor-view");
-  assert.equal(map.get("pptx"), "pptx-view");
-  assert.equal(map.get("pdf"), "pdf-editor-view");
-  assert.equal(map.get("md"), "markdown");
+  assert.equal(map.docx, "docx-editor-view");
+  assert.equal(map.xlsx, "spreadsheet-editor-view");
+  assert.equal(map.csv, "spreadsheet-editor-view");
+  assert.equal(map.tsv, "spreadsheet-editor-view");
+  assert.equal(map.pptx, "pptx-view");
+  assert.equal(map.pdf, "pdf-editor-view");
+  assert.equal(map.md, "markdown");
+  assert.equal(app.viewRegistry.getTypeByExtension("pdf"), "pdf-editor-view");
   for (const retired of ["html", "txt", "xls", "pages", "key", "numbers"]) {
-    assert.equal(map.has(retired), false, `retired extension .${retired} must not be claimed`);
+    assert.equal(retired in map, false, `retired extension .${retired} must not be claimed`);
   }
   assert.deepEqual(globalThis.__notices, [], "no failure notices on a clean load");
 
@@ -139,12 +140,12 @@ test("PDF ownership toggle and single extension writer restore native pdf on rel
 
   await tab.setControlValue("pdfOwned", false);
   assert.equal(host.settings.pdfOwned, false);
-  assert.equal(map.get("pdf"), "pdf", "native pdf reader restored");
-  assert.equal(map.get("docx"), "docx-editor-view", "other office extensions untouched");
+  assert.equal(map.pdf, "pdf", "native pdf reader restored");
+  assert.equal(map.docx, "docx-editor-view", "other office extensions untouched");
   assert.ok(globalThis.__notices.some((n) => n.message.includes("原生")));
 
   await tab.setControlValue("pdfOwned", true);
-  assert.equal(map.get("pdf"), "pdf-editor-view");
+  assert.equal(map.pdf, "pdf-editor-view");
 
   // Settings changes persist through saveSettings and apply immediately.
   await tab.setControlValue("appearance.table.style", "minimal");
@@ -161,9 +162,9 @@ test("PDF ownership toggle and single extension writer restore native pdf on rel
 test("extension conflicts are isolated per extension and reported once", async () => {
   const { app, host } = await boot({ conflict: "docx" });
   const map = app.viewRegistry.extensionMap;
-  assert.equal(map.get("docx"), "foreign-view", "conflicting extension is never stolen");
-  assert.equal(map.get("xlsx"), "spreadsheet-editor-view");
-  assert.equal(map.get("pptx"), "pptx-view");
+  assert.equal(map.docx, "foreign-view", "conflicting extension is never stolen");
+  assert.equal(map.xlsx, "spreadsheet-editor-view");
+  assert.equal(map.pptx, "pptx-view");
   assert.ok(globalThis.__notices.length >= 1, "conflict notice shown");
   const conflictNotices = globalThis.__notices.filter((n) => n.message.includes(".docx"));
   assert.equal(conflictNotices.length, 1, "aggregated notice shown once");
@@ -199,8 +200,8 @@ test("legacy v0.1 envelope migrates language, pdf ownership, table stripes and O
 
   // pdf was handed to the native reader; other formats still claimed.
   const map = app.viewRegistry.extensionMap;
-  assert.equal(map.get("pdf"), "pdf");
-  assert.equal(map.get("docx"), "docx-editor-view");
+  assert.equal(map.pdf, "pdf");
+  assert.equal(map.docx, "docx-editor-view");
 
   // Commands use the persisted language immediately.
   const openCmd = app.commands.get("omni-office:open-current-file");
@@ -221,8 +222,8 @@ test("unload releases every view, command, tab, listener and restores native pdf
   assert.equal(app.setting.tabs.length, 0);
   assert.equal(app.commands.size, 0);
   assert.equal(app.viewRegistry.views.size, 2, "only initial core views remain");
-  assert.equal(app.viewRegistry.extensionMap.get("pdf"), "pdf");
-  assert.equal(app.viewRegistry.extensionMap.size, 2, "only pdf + md mappings remain");
+  assert.equal(app.viewRegistry.extensionMap.pdf, "pdf");
+  assert.equal(app.viewRegistry.ownerCount(), 2, "only pdf + md mappings remain");
   assert.equal(app.postProcessors.length, 0);
   assert.equal(app.workspace.countListeners("file-menu"), 0);
 });

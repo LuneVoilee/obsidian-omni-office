@@ -61,62 +61,126 @@ export interface SheetWindow {
   r1: number;
   c1: number;
   truncated: boolean;
+  empty: boolean;
+}
+
+export type SheetWindowSource = Pick<SheetData, "rowCount" | "colCount"> &
+  Partial<Pick<SheetData, "cells" | "merges">>;
+
+/**
+ * Actual used row/col counts. Editors pad `rowCount`/`colCount` to a minimum
+ * (40x26) for editing room; read-only embeds must not show that empty padding,
+ * so tighten the bounds to the furthest occupied cell or merge.
+ */
+export function effectiveSheetSize(sheet: SheetWindowSource): { rows: number; cols: number } {
+  let rows = Math.max(0, Math.floor(sheet.rowCount) || 0);
+  let cols = Math.max(0, Math.floor(sheet.colCount) || 0);
+  if (!sheet.cells && !sheet.merges) return { rows, cols };
+
+  let maxRow = -1;
+  let maxCol = -1;
+  if (sheet.cells) {
+    for (const key of Object.keys(sheet.cells)) {
+      const comma = key.indexOf(",");
+      if (comma < 0) continue;
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
+      if (r > maxRow) maxRow = r;
+      if (c > maxCol) maxCol = c;
+    }
+  }
+  for (const m of sheet.merges ?? []) {
+    if (m.endRow > maxRow) maxRow = m.endRow;
+    if (m.endCol > maxCol) maxCol = m.endCol;
+  }
+  const usedRows = maxRow >= 0 ? maxRow + 1 : 0;
+  const usedCols = maxCol >= 0 ? maxCol + 1 : 0;
+  rows = rows > 0 ? Math.min(rows, Math.max(1, usedRows)) : Math.max(1, usedRows);
+  cols = cols > 0 ? Math.min(cols, Math.max(1, usedCols)) : Math.max(1, usedCols);
+  if (maxRow < 0 && maxCol < 0) {
+    // Completely empty sheet: render a single placeholder cell instead of 40x26 empties.
+    rows = Math.min(rows, 1);
+    cols = Math.min(cols, 1);
+  }
+  return { rows, cols };
+}
+
+/**
+ * True when the source carries no occupied cell or merge at all (editor
+ * padding alone does not count as data). Sources that only declare
+ * rowCount/colCount are treated as dimensions, not as an empty sheet.
+ */
+export function isEmptySheet(sheet: SheetWindowSource): boolean {
+  if (sheet.cells && Object.keys(sheet.cells).length > 0) return false;
+  if (sheet.merges && sheet.merges.length > 0) return false;
+  if (sheet.cells !== undefined || sheet.merges !== undefined) return true;
+  return Math.floor(sheet.rowCount) <= 0 || Math.floor(sheet.colCount) <= 0;
 }
 
 /** Compute the visible window for a sheet given the fragment and row/col caps. */
 export function computeSheetWindow(
-  sheet: Pick<SheetData, "rowCount" | "colCount">,
+  sheet: SheetWindowSource,
   fragment: ParsedFragment | undefined,
   maxRows: number,
   maxCols: number,
 ): SheetWindow {
+  const size = effectiveSheetSize(sheet);
+  const rowCount = size.rows;
+  const colCount = size.cols;
+  const lastRow = Math.max(0, rowCount - 1);
+  const lastCol = Math.max(0, colCount - 1);
   let r0 = 0;
   let c0 = 0;
-  let r1 = Math.max(0, sheet.rowCount - 1);
-  let c1 = Math.max(0, sheet.colCount - 1);
+  let r1 = lastRow;
+  let c1 = lastCol;
 
   if (fragment && fragment.type === "sheetRange") {
     const range = fragment.range;
-    if (fragment.sheet) {
-      // sheet name does not affect the numeric window
-    }
+    // Clamp the requested start too: a fragment like `#A999:A1000` on a short
+    // sheet must not produce r0 > r1 (which renders an empty, note-less table).
     if (fragment.isRowForm) {
-      r0 = Math.max(0, range.sr - 1);
-      r1 = Math.min(sheet.rowCount - 1, Math.max(r0, range.er - 1));
+      r0 = Math.max(0, Math.min(lastRow, range.sr - 1));
+      r1 = Math.max(r0, Math.min(lastRow, range.er - 1));
     } else {
-      r0 = Math.max(0, range.sr - 1);
-      r1 = Math.min(sheet.rowCount - 1, Math.max(r0, range.er - 1));
-      c0 = Math.max(0, range.sc - 1);
-      if (range.ec > 0) c1 = Math.min(sheet.colCount - 1, Math.max(c0, range.ec - 1));
+      r0 = Math.max(0, Math.min(lastRow, range.sr - 1));
+      r1 = Math.max(r0, Math.min(lastRow, range.er - 1));
+      c0 = Math.max(0, Math.min(lastCol, range.sc - 1));
+      if (range.ec > 0) c1 = Math.max(c0, Math.min(lastCol, range.ec - 1));
     }
   }
 
+  const rowsCap = Math.max(1, Math.floor(maxRows) || 1);
+  const colsCap = Math.max(1, Math.floor(maxCols) || 1);
   const rowsSpan = r1 - r0 + 1;
   const colsSpan = c1 - c0 + 1;
   let truncated = false;
-  if (rowsSpan > maxRows) {
-    r1 = r0 + maxRows - 1;
+  if (rowsSpan > rowsCap) {
+    r1 = r0 + rowsCap - 1;
     truncated = true;
   }
-  if (colsSpan > maxCols) {
-    c1 = c0 + maxCols - 1;
+  if (colsSpan > colsCap) {
+    c1 = c0 + colsCap - 1;
     truncated = true;
   }
-  if (r1 > sheet.rowCount - 1 || c1 > sheet.colCount - 1) truncated = true;
-  return { r0, c0, r1, c1, truncated };
+  return { r0, c0, r1, c1, truncated, empty: isEmptySheet(sheet) };
 }
 
-function findSheet(workbook: WorkbookData, name?: string): { sheet: SheetData; index: number } {
-  if (name) {
-    const needle = name.trim().toLowerCase();
-    const index = workbook.sheets.findIndex((s) => s.name.trim().toLowerCase() === needle);
-    if (index >= 0) return { sheet: workbook.sheets[index], index };
-  }
-  const index = Math.min(
+function findSheet(
+  workbook: WorkbookData,
+  name?: string,
+): { sheet: SheetData; index: number; missing: boolean } {
+  const fallbackIndex = Math.min(
     Math.max(0, workbook.activeSheetIndex || 0),
     Math.max(0, workbook.sheets.length - 1),
   );
-  return { sheet: workbook.sheets[index], index };
+  if (name) {
+    const needle = name.trim().toLowerCase();
+    const index = workbook.sheets.findIndex((s) => s.name.trim().toLowerCase() === needle);
+    if (index >= 0) return { sheet: workbook.sheets[index], index, missing: false };
+    return { sheet: workbook.sheets[fallbackIndex], index: fallbackIndex, missing: true };
+  }
+  return { sheet: workbook.sheets[fallbackIndex], index: fallbackIndex, missing: false };
 }
 
 function cellText(cell?: CellData): string {
@@ -143,10 +207,19 @@ function styleCell(td: HTMLTableCellElement, cell?: CellData): void {
   if (style.fontSize) td.style.fontSize = `${style.fontSize}pt`;
   if (style.fontFamily) td.style.fontFamily = style.fontFamily;
   if (style.wrap) td.classList.add("omni-cell-wrap");
-  if (style.borderTop) td.style.borderTop = style.borderTop;
-  if (style.borderBottom) td.style.borderBottom = style.borderBottom;
-  if (style.borderLeft) td.style.borderLeft = style.borderLeft;
-  if (style.borderRight) td.style.borderRight = style.borderRight;
+  // Source borders travel as custom properties so table skins can hide them
+  // without fighting inline declarations (inline styles beat plain CSS).
+  let hasBorder = false;
+  const setBorder = (side: string, value: string | undefined): void => {
+    if (!value) return;
+    td.style.setProperty(`--omni-cell-border-${side}`, value);
+    hasBorder = true;
+  };
+  setBorder("top", style.borderTop);
+  setBorder("bottom", style.borderBottom);
+  setBorder("left", style.borderLeft);
+  setBorder("right", style.borderRight);
+  if (hasBorder) td.dataset.hasBorder = "1";
   if (style.color) {
     td.style.setProperty("--omni-cell-color", style.color);
     td.dataset.hasColor = "1";
@@ -190,18 +263,20 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
   }
   if (ctx.isStale() || !workbook) return;
 
-  const wb: WorkbookData = workbook;
+  let wb: WorkbookData | null = workbook;
   ctx.registerDispose(() => {
     // Drop heavy references once the embed is disposed.
-    workbook = null;
+    wb = null;
   });
 
-  let activeIndex = findSheet(wb, fragmentSheetName(ctx.fragment)).index;
+  let activeIndex = findSheet(workbook, fragmentSheetName(ctx.fragment)).index;
 
   const renderInto = (): void => {
     if (ctx.isStale()) return;
+    const book = wb;
+    if (!book) return;
     ctx.stage.replaceChildren();
-    const sheet = wb.sheets[activeIndex] ?? wb.sheets[0];
+    const sheet = book.sheets[activeIndex] ?? book.sheets[0];
     if (!sheet) {
       ctx.stage.appendChild(createNote(t("embedSheetNoData")));
       return;
@@ -209,13 +284,31 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
 
     const maxRows = ctx.plugin.settings.embeds.maxRows;
     const maxCols = ctx.plugin.settings.embeds.maxCols;
-    const window = computeSheetWindow(sheet, ctx.fragment, maxRows, maxCols);
+    // A sheet-scoped range fragment only applies while that sheet is active;
+    // switching tabs must not clip the other sheets to the first sheet's range.
+    const rangeSheet =
+      ctx.fragment && ctx.fragment.type === "sheetRange" ? ctx.fragment.sheet : undefined;
+    const fragmentApplies =
+      !rangeSheet ||
+      rangeSheet.trim().toLowerCase() === sheet.name.trim().toLowerCase();
+    const window = computeSheetWindow(
+      sheet,
+      fragmentApplies ? ctx.fragment : undefined,
+      maxRows,
+      maxCols,
+    );
+    const requestedSheet = fragmentSheetName(ctx.fragment);
+    const missingSheet =
+      !!requestedSheet &&
+      !book.sheets.some(
+        (s) => s.name.trim().toLowerCase() === requestedSheet.trim().toLowerCase(),
+      );
 
     // Lightweight sheet switcher for multi-sheet workbooks.
-    if (wb.sheets.length > 1) {
+    if (book.sheets.length > 1) {
       const tabs = document.createElement("div");
       tabs.className = "omni-embed-sheet-tabs";
-      wb.sheets.forEach((s, idx) => {
+      book.sheets.forEach((s, idx) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = `omni-embed-sheet-tab${idx === activeIndex ? " is-active" : ""}`;
@@ -231,6 +324,14 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       ctx.stage.appendChild(tabs);
     }
 
+    if (missingSheet && requestedSheet) {
+      ctx.stage.appendChild(createNote(t("embedSheetMissing", requestedSheet, sheet.name)));
+    }
+    if (window.empty) {
+      ctx.stage.appendChild(createNote(t("embedSheetNoData")));
+      return;
+    }
+
     const scroll = document.createElement("div");
     scroll.className = "omni-sheet-scroll";
     const table = document.createElement("table");
@@ -241,15 +342,17 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     for (let c = window.c0; c <= window.c1; c++) {
       tableWidth += sheet.colWidths[c] || 85;
     }
-    table.style.width = `${tableWidth}px`;
+    // Sizes travel as custom properties so density/compact CSS can rescale
+    // rows and columns without fighting inline layout values.
+    table.style.setProperty("--omni-table-w", `${tableWidth}px`);
 
     const colgroup = document.createElement("colgroup");
     const cornerCol = document.createElement("col");
-    cornerCol.style.width = `${rowHeaderWidth}px`;
+    cornerCol.style.setProperty("--omni-col-w", `${rowHeaderWidth}px`);
     colgroup.appendChild(cornerCol);
     for (let c = window.c0; c <= window.c1; c++) {
       const col = document.createElement("col");
-      col.style.width = `${sheet.colWidths[c] || 85}px`;
+      col.style.setProperty("--omni-col-w", `${sheet.colWidths[c] || 85}px`);
       colgroup.appendChild(col);
     }
     table.appendChild(colgroup);
@@ -273,7 +376,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     for (let r = window.r0; r <= window.r1; r++) {
       const tr = document.createElement("tr");
       const height = sheet.rowHeights[r] || 24;
-      tr.style.height = `${height}px`;
+      tr.style.setProperty("--omni-row-h", `${height}px`);
       const rowHead = document.createElement("th");
       rowHead.className = "sheet-row-header";
       rowHead.textContent = String(r + 1);
@@ -286,7 +389,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         td.className = "sheet-cell";
         td.dataset.row = String(r);
         td.dataset.col = String(c);
-        td.style.width = `${sheet.colWidths[c] || 85}px`;
+        td.style.setProperty("--omni-col-w", `${sheet.colWidths[c] || 85}px`);
         const span = layout.spans.get(key);
         if (span) {
           if (span.colSpan > 1) td.colSpan = span.colSpan;
@@ -307,12 +410,14 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       const note = document.createElement("div");
       note.className = "omni-embed-note";
       const text = document.createElement("span");
+      // Report the real occupied size, not the editor's 40x26 padding.
+      const total = effectiveSheetSize(sheet);
       text.textContent = t(
         "embedTruncated",
         window.r1 - window.r0 + 1,
         window.c1 - window.c0 + 1,
-        sheet.rowCount,
-        sheet.colCount,
+        total.rows,
+        total.cols,
       );
       note.appendChild(text);
       const openBtn = document.createElement("button");
