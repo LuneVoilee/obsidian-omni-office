@@ -9,7 +9,7 @@ const load = Module._load;
 Module._load = function (id, ...args) {
   return id === "obsidian" ? stub : load.call(this, id, ...args);
 };
-const { needsPaneMigration, showSheetDeleteDialog } = await loadSource("src/core/sheet-delete.ts")
+const { metadataObstruction, needsPaneMigration, showSheetDeleteDialog } = await loadSource("src/core/sheet-delete.ts")
   .finally(() => { Module._load = load; });
 
 test("whole sheet deletion never moves pane anchors, local grid shifts still require migration", () => {
@@ -25,6 +25,21 @@ test("whole sheet deletion never moves pane anchors, local grid shifts still req
       assert.equal(needsPaneMigration(doc, true, axis), true);
     }
   }
+});
+
+test("sheet deletion checks actual extension and hyperlink references, not unrelated metadata", () => {
+  const parse = body => new DOMParser().parseFromString(
+    `<worksheet xmlns:x="urn:test">${body}</worksheet>`, "application/xml",
+  );
+  const doc = parse(`<sheetProtection/><ignoredErrors/><rowBreaks/><colBreaks/><sortState/>
+    <extLst><ext><x:f>Other!A1</x:f><x:f>Sheet10!B2</x:f></ext></extLst>
+    <hyperlinks><hyperlink location="'Tax Table'!C3"/></hyperlinks>`);
+  assert.equal(metadataObstruction(doc, false, "sheet", "Sheet1"), undefined);
+  assert.equal(metadataObstruction(doc, false, "sheet", "sheet10"), "extLst");
+  assert.equal(metadataObstruction(doc, false, "sheet", "Tax Table"), "hyperlinks");
+  assert.equal(metadataObstruction(doc, true, "sheet", "Data"), "sheetProtection");
+  assert.equal(metadataObstruction(doc, true, "row", "Data"), "extLst");
+  assert.equal(metadataObstruction(parse("<extLst/>"), true, "sheet", "Sheet10"), undefined);
 });
 
 test("only the destructive action gets the sheet delete style and invokes removal", (t) => {
