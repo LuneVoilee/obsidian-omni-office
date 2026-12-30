@@ -4,7 +4,7 @@ import {
   Notice,
   PluginSettingTab,
   type SettingDefinition,
-  type SettingDefinitionGroup,
+  type SettingDefinitionPage,
   type SettingDefinitionItem,
 } from "obsidian";
 import type OmniOfficePlugin from "./main";
@@ -17,14 +17,7 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
-/**
- * Single Omni Office settings page. Six groups cover language, appearance &
- * skins (including the shared table style layer), inline embeds, format
- * ownership / PDF and PowerPoint defaults. Every control reads and writes the
- * nested OmniOfficeSettings object directly through `getControlValue` /
- * `setControlValue` so the declarative definitions stay the single source of
- * truth for labels, descriptions and search indexing.
- */
+/** Native subpages keep all controls in one tab and in Obsidian's search index. */
 export class OmniOfficeSettingTab extends PluginSettingTab {
   private readonly host: OmniOfficePlugin;
 
@@ -34,21 +27,24 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
-    return [
-      this.generalGroup(),
-      this.appearanceGroup(),
-      this.embedsGroup(),
-      this.formatsGroup(),
-      this.pptxGroup(),
-      this.shortcutGroup(),
-    ];
+    return [{
+      type: "group",
+      items: [
+        this.generalPage(),
+        this.appearancePage(),
+        this.embedsPage(),
+        this.formatsPage(),
+        this.pptxPage(),
+        this.shortcutPage(),
+      ],
+    }];
   }
 
-  private shortcutGroup(): SettingDefinitionGroup {
+  private shortcutPage(): SettingDefinitionPage {
     const localized = (en: string, zh: string) => getCurrentLanguage() === "zh" ? zh : en;
     return {
-      type: "group",
-      heading: localized("Spreadsheet shortcuts", "表格快捷键"),
+      type: "page",
+      name: localized("Spreadsheet shortcuts", "表格快捷键"),
       items: bindings.map(({ chord, en, zh }) => ({
         name: localized(en, zh),
         desc: localized(`Default ${chord}`, `默认 ${chord}`),
@@ -86,10 +82,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     };
   }
 
-  private generalGroup(): SettingDefinitionGroup {
+  private generalPage(): SettingDefinitionPage {
     return {
-      type: "group",
-      heading: t("groupGeneral"),
+      type: "page",
+      name: t("groupGeneral"),
       items: [
         this.dropdown("language", t("langName"), t("langDesc"), {
           auto: t("langAuto"),
@@ -100,10 +96,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     };
   }
 
-  private appearanceGroup(): SettingDefinitionGroup {
+  private appearancePage(): SettingDefinitionPage {
     return {
-      type: "group",
-      heading: t("groupAppearance"),
+      type: "page",
+      name: t("groupAppearance"),
       items: [
         this.dropdown("appearance.tabSkin", t("tabSkinName"), t("tabSkinDesc"), {
           "office-native": t("skinOfficeNative"),
@@ -148,10 +144,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     };
   }
 
-  private embedsGroup(): SettingDefinitionGroup {
+  private embedsPage(): SettingDefinitionPage {
     return {
-      type: "group",
-      heading: t("groupEmbeds"),
+      type: "page",
+      name: t("groupEmbeds"),
       items: [
         this.toggle("embeds.enableDocx", t("embedDocxName"), t("embedFormatDesc")),
         this.toggle("embeds.enableSheet", t("embedSheetName"), t("embedFormatDesc")),
@@ -165,14 +161,14 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     };
   }
 
-  private formatsGroup(): SettingDefinitionGroup {
+  private formatsPage(): SettingDefinitionPage {
     const profileOptions: Record<string, string> = {};
     for (const profile of this.host.settings.office.pdfProfiles) {
       profileOptions[profile.id] = profile.name || profile.id;
     }
     return {
-      type: "group",
-      heading: t("groupFormats"),
+      type: "page",
+      name: t("groupFormats"),
       items: [
         this.toggle("pdfOwned", t("pdfOwnedName"), t("pdfOwnedDesc")),
         this.toggle("office.pdfAutoSave", t("pdfAutoSaveName"), t("pdfAutoSaveDesc")),
@@ -187,10 +183,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     };
   }
 
-  private pptxGroup(): SettingDefinitionGroup {
+  private pptxPage(): SettingDefinitionPage {
     return {
-      type: "group",
-      heading: t("groupPptx"),
+      type: "page",
+      name: t("groupPptx"),
       items: [
         this.dropdown("office.pptxDefaultViewMode", t("pptxViewModeName"), t("pptxViewModeDesc"), {
           single: t("pptxModeSingle"),

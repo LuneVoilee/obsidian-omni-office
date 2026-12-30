@@ -60,7 +60,7 @@ layer. A checklist for capturing real UI screenshots from your build lives in
   extension is claimed by someone else, or when the plugin unloads. Turning
   ownership or the PDF embed preview off also hands already-claimed PDF embeds
   back to Obsidian's native embed.
-- **Single settings surface** — one **Omni Office** tab with six groups
+- **Settings menu** — one **Omni Office** tab with six categories
   (General & Language, Appearance & Skins, Inline Embeds, Formats & PDF,
   Presentation, Spreadsheet shortcuts) replaces the old multi-tab setup. Existing v0.1 `data.json`
   files migrate automatically.
@@ -172,14 +172,14 @@ Rules:
 
 ### Settings
 
-**Settings → Omni Office** contains six groups:
+Open **Settings → Omni Office** and select a category to view its settings. Use the back arrow to return to the menu.
 
 1. **General & Language** — interface language (`auto` / 中文 / English).
 2. **Appearance & Skins** — tab skin, embed skin, default paper, and table
    style (style, stripes, density, radius, cell-color override).
 3. **Inline Embeds** — per-format embed toggles (DOCX, sheets, PPTX, PDF),
    header visibility, max height, and read-only row/column caps.
-4. **Formats & PDF** — PDF tab ownership toggle, PDF auto-save, default PDF
+4. **File ownership & PDF** — PDF tab ownership toggle, PDF auto-save, default PDF
    color-scheme profile, and the fallback CMap URL.
 5. **Presentation** — PPTX default view mode, transitions, speed and slide
    badge display.
