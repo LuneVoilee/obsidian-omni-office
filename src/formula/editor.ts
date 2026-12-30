@@ -100,7 +100,6 @@ export class FormulaTools {
   private picked?: Pick;
   private active = 0;
   private composing = false;
-  private navigated = false;
   private abort = new AbortController();
   private get caret() {
     return this.input.selectionStart ?? this.input.value.length;
@@ -139,7 +138,13 @@ export class FormulaTools {
         this.anchorTools();
         if (this.origin) this.search();
       }, opts);
-      field.addEventListener("compositionstart", () => { this.composing = true; }, opts);
+      field.addEventListener("selectionchange", () => {
+        if (this.input === field) this.syncPointer();
+      }, opts);
+      field.addEventListener("compositionstart", () => {
+        this.composing = true;
+        this.syncPointer();
+      }, opts);
       field.addEventListener("compositionend", () => {
         this.composing = false;
         this.search();
@@ -156,6 +161,7 @@ export class FormulaTools {
       field.addEventListener("mousedown", () => { this.picked = undefined; }, opts);
       field.addEventListener("keydown", (e) => this.key(e), opts);
       field.addEventListener("blur", (e) => {
+        this.root.removeClass("omni-picking");
         this.menu.hidden = true;
         // Moving between editors must bypass the formula bar's native blur commit.
         if (e.relatedTarget === input || e.relatedTarget === this.inline) {
@@ -254,6 +260,7 @@ export class FormulaTools {
     this.layer.toggleClass("is-right", bounds.right - rect.left < 365);
   }
   destroy() {
+    this.root.removeClass("omni-picking");
     this.resize?.disconnect();
     this.abort.abort();
     this.drag = this.picked = undefined;
@@ -266,6 +273,7 @@ export class FormulaTools {
     if (this.origin) return;
     this.origin = { index: this.controls.book.activeSheetIndex, cell: { ...this.controls.active() } };
     this.mirror();
+    this.syncPointer();
   }
   get editing() {
     return !!this.origin;
@@ -280,7 +288,11 @@ export class FormulaTools {
   get picking() {
     return !!this.origin && this.canPoint;
   }
+  private syncPointer() {
+    this.root.toggleClass("omni-picking", !this.composing && this.input.ownerDocument.activeElement === this.input && this.picking);
+  }
   finish(cancel = false) {
+    this.root.removeClass("omni-picking");
     const saved = this.origin;
     this.origin = undefined;
     this.drag = this.picked = undefined;
@@ -321,13 +333,12 @@ export class FormulaTools {
     if (!this.menu.hidden && items.length) {
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         stop();
-        this.navigated = true;
         this.active = (this.active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
         items.forEach((b, i) => b.classList.toggle("is-active", i === this.active));
         items[this.active].scrollIntoView({ block: "nearest" });
         return;
       }
-      if (e.key === "Tab" || (e.key === "Enter" && this.navigated)) {
+      if (e.key === "Tab" || e.key === "Enter") {
         stop();
         items[this.active].click();
         return;
@@ -380,6 +391,7 @@ export class FormulaTools {
         const pick = this.currentPick;
         this.insert(head + this.input.value.slice(pos), head.length);
         if (pick) this.picked = { ...pick, end: head.length };
+        this.syncPointer();
       }
     }
   }
@@ -388,11 +400,11 @@ export class FormulaTools {
       book = this.controls.book,
       left = input.value.slice(0, this.caret),
       prefix = left.match(/[\p{L}_.][\p{L}\d_.]*$/u)?.[0] ?? "";
+    this.syncPointer();
     this.highlight();
     this.menu.empty();
     this.menu.hidden = true;
     this.active = 0;
-    this.navigated = false;
     const fn = left.match(/([A-Z.]+)\([^()]*$/i)?.[1]?.toUpperCase();
     const spec = fn ? HyperFormula.getFunctionPlugin(fn)?.implementedFunctions[fn] : undefined;
     this.hint.textContent = spec
@@ -498,6 +510,7 @@ export class FormulaTools {
     this.insert(text + tail, text.length);
     pick.end = text.length;
     this.picked = pick;
+    this.syncPointer();
   }
   private highlight() {
     if (!this.origin) return;

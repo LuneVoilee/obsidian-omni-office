@@ -1348,3 +1348,16 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
 .omni-sheet-zoom button:nth-child(2) { width: 44px; }
 .omni-sheet-find { display: flex; align-items: center; gap: 8px; order: -1; padding: 4px 8px; background: var(--background-secondary); font-size: var(--font-ui-small); }
 .omni-sheet-find input { flex: 1; min-width: 0; }
+
+.sheet-editor-root.omni-picking td.sheet-cell,
+.sheet-editor-root.omni-picking td.sheet-cell * { cursor: crosshair; }
+.sheet-grid-container :is(.omni-col-guide, .omni-row-guide) {
+  position: absolute;
+  pointer-events: none;
+  z-index: 32;
+  box-sizing: border-box;
+}
+.sheet-grid-container .omni-col-guide { border-inline: 1px dashed var(--omni-accent); }
+.sheet-grid-container .omni-row-guide { border-block: 1px dashed var(--omni-accent); }
+.sheet-grid-container:has(.omni-col-guide) * { cursor: col-resize; }
+.sheet-grid-container:has(.omni-row-guide) * { cursor: row-resize; }

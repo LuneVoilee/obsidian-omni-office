@@ -1,3 +1,4 @@
+import { checkSheetGestures } from "./sheet-gestures.mjs";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { existsSync } from "node:fs";
@@ -31,7 +32,7 @@ const source = await build({
       import { renderSheetEmbed } from './src/embed/renderers/sheet';
       import { applyTabAppearance,applyEmbedAppearance } from './src/core/appearance';
       window.messages=[];
-      const app={workspace:{on:(_,fn)=>window.changeTheme=fn},vault:{readBinary:async()=>data}};
+      const app={workspace:{on:(_,fn)=>window.changeTheme=fn},vault:{readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}};
       const host={app,settings:{appearance:{tabSkin:'office-native',embedSkin:'compact-flat',defaultPaper:'light',sheetFollowTheme:true,table:{cellOverride:'preserve'}},embeds:{maxRows:100,maxCols:30,embedMaxHeight:420}},
         decorateEditorView(view){applyTabAppearance(view.contentEl,this.settings);view.contentEl.dataset.omniEditorKind='sheet'}};
       window.openBook=async bytes=>{
@@ -130,6 +131,9 @@ try {
     assert.equal(mismatch, null);
   }
   await checkFrame(cell(0,0));
+  await checkSheetGestures(page, cell, get(".sheet-formula-input"), get(".sheet-cell-editor"));
+  await page.evaluate(() => view.requestSave());
+  await cell(0,0).click();
   const grid = get(".sheet-editor-root .sheet-grid-container");
   const scale = get(".omni-sheet-zoom button").nth(1);
   const wheel = (deltaY,ctrlKey=true,n=1) => grid.evaluate((el,[deltaY,ctrlKey,n]) => {

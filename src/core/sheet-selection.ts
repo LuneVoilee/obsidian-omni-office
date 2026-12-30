@@ -1,4 +1,5 @@
 import { GridAxis } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-axis";
+import { bindResizePreview } from "./sheet-resize";
 import { SheetZoom } from "./sheet-zoom";
 import { SpreadsheetGrid, type SpreadsheetGridDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-grid";
 import type { SheetData } from "../../vendor/office-suite/src/domain/spreadsheet";
@@ -31,12 +32,18 @@ export function dataEdge(sheet: SheetData, row: number, col: number, axis: Axis,
 export class SelectionGrid extends SpreadsheetGrid {
   readonly zoom = new SheetZoom();
 
+  private stopResize?: () => void;
+
   override render(...args: Parameters<SpreadsheetGrid["render"]>) {
+    this.stopResize?.();
     this.zoom.attach(args[0], args[1]);
     super.render(...args);
+    if (!this.readOnly) this.stopResize = bindResizePreview(args[0], args[1], args[2], headerIndex);
   }
 
   override destroy() {
+    this.stopResize?.();
+    this.stopResize = undefined;
     this.zoom.dispose();
     super.destroy();
   }
