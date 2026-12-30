@@ -17,6 +17,7 @@ import {
 import { NamespacedStore } from "./core/storage";
 import { installXlsxNamespaceFix } from "./core/xlsx-namespace";
 import { installSpreadsheetGridFix } from "./core/sheet-grid-fix";
+import { installFormulaEngineFix } from "./core/formula-engine-fix";
 import { getViewRegistryInternal, type ViewRegistryInternal } from "./util/internal-types";
 import { OmniOfficeSettingTab } from "./settings-tab";
 import { t } from "./i18n";
@@ -51,6 +52,7 @@ export default class OmniOfficePlugin extends Plugin {
   async onload(): Promise<void> {
     installXlsxNamespaceFix();
     installSpreadsheetGridFix();
+    installFormulaEngineFix(this.app);
     this.vr = getViewRegistryInternal(this.app);
     this.store = new NamespacedStore(this);
     await this.store.init();
