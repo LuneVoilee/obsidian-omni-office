@@ -303,9 +303,11 @@ export class PdfDocumentAdapter {
   // ==================== Serialization & Saving ====================
 
   /**
-   * Serializes in-memory annotations into PDF /Annots dictionaries and saves to Uint8Array.
+   * Serializes the current in-memory state WITHOUT committing save state.
+   * Preview / PDF.js reload paths must use this: only a successful disk write
+   * followed by `markSaved()` may clear the dirty flag.
    */
-  async save(): Promise<Uint8Array> {
+  async serialize(): Promise<Uint8Array> {
     const pageCount = this.pdfDoc.getPageCount();
 
     for (let i = 0; i < pageCount; i++) {
@@ -314,21 +316,32 @@ export class PdfDocumentAdapter {
       PdfAnnotationSerializer.syncPageAnnotations(this.pdfDoc, page, pageAnnots);
     }
 
-    const savedBytes = await this.pdfDoc.save();
+    return this.pdfDoc.save();
+  }
+
+  /** Commit a successful write: remember the persisted bytes and clear dirty. */
+  markSaved(savedBytes: Uint8Array): void {
     this.originalBytes = savedBytes.buffer.slice(
       savedBytes.byteOffset,
       savedBytes.byteOffset + savedBytes.byteLength
     ) as ArrayBuffer;
     this.isDirty = false;
+  }
+
+  /** Legacy convenience: serialize and immediately mark saved. */
+  async save(): Promise<Uint8Array> {
+    const savedBytes = await this.serialize();
+    this.markSaved(savedBytes);
     return savedBytes;
   }
 
   /**
-   * Returns current binary buffer representation (e.g. for reloading in PDF.js).
+   * Returns current binary buffer representation (e.g. for reloading in
+   * PDF.js). Never clears dirty state — previewing is not saving.
    */
   async getBytes(): Promise<ArrayBuffer> {
     if (this.isDirty) {
-      const saved = await this.save();
+      const saved = await this.serialize();
       return saved.buffer.slice(saved.byteOffset, saved.byteOffset + saved.byteLength) as ArrayBuffer;
     }
     return this.originalBytes;

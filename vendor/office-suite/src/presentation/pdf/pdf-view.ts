@@ -74,6 +74,8 @@ export class PdfView
 
   private pdfjsLib: any = null;
   private pdfjsDoc: any = null;
+  private disablePdfCmapOptions = false;
+  private cmapRetryPending = false;
   private toolbar = new PdfToolbar();
   private notePopover: PdfNotePopover;
 
@@ -108,6 +110,15 @@ export class PdfView
   private hasPendingSave = false;
   private isInternalSaving = false;
   private lastInternalSaveTime = 0;
+  private saveQueue: Promise<void> = Promise.resolve();
+  private editRevision = 0;
+  private selectionOutsideHandler: ((e: PointerEvent) => void) | null = null;
+  private cmapRetryTimer: number | null = null;
+  private reloadChain: Promise<void> = Promise.resolve();
+  private vaultModifyRef: any = null;
+  private deepLinkSubpath = "";
+  private sessionCleaned = true;
+  private externalConflict: { path: string; at: number } | null = null;
 
   // Zoom & Pinch Gestures State
   private isGesturePinching = false;
@@ -168,6 +179,16 @@ export class PdfView
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    // A previous session (file switch) must not leave listeners, selection
+    // bars or render timers behind.
+    if (!this.sessionCleaned) {
+      await this.cleanupSession(true);
+    }
+    this.sessionCleaned = false;
+    this.disablePdfCmapOptions = false;
+    this.cmapRetryPending = false;
+    this.externalConflict = null;
+    this.deepLinkSubpath = "";
     this.contentEl.empty();
     this.contentEl.addClass("pdf-editor-root");
 
@@ -263,19 +284,18 @@ export class PdfView
     // Handle deep-link target if leaf URL has #page=N
     this.handleDeepLinkNavigation();
 
-    // Listen for external sync file modifications (e.g. Obsidian Sync from another computer)
-    this.registerEvent(
-      this.app.vault.on("modify", async (modifiedFile) => {
-        if (
-          modifiedFile.path === this.file?.path &&
-          !this.isInternalSaving &&
-          Date.now() - this.lastInternalSaveTime > 2500 &&
-          this.pdfDoc
-        ) {
-          await this.reloadFromExternalSync();
-        }
-      })
-    );
+    // Listen for external sync file modifications (e.g. Obsidian Sync from another computer).
+    // Re-registering per load must release the previous subscription.
+    this.vaultModifyRef = this.app.vault.on("modify", async (modifiedFile) => {
+      if (
+        modifiedFile.path === this.file?.path &&
+        !this.isInternalSaving &&
+        Date.now() - this.lastInternalSaveTime > 2500 &&
+        this.pdfDoc
+      ) {
+        await this.reloadFromExternalSync();
+      }
+    });
 
     window.addEventListener("blur", this.onWindowBlur);
     this.contentEl.addEventListener("keydown", this.onKeyDown);
@@ -320,19 +340,61 @@ export class PdfView
     if (this.pdfDoc?.dirty) void this.saveNow();
   };
 
-  async onUnloadFile(file: TFile): Promise<void> {
+  /**
+   * Idempotent per-document teardown. Both `onUnloadFile` and `onClose` funnel
+   * through here so closing a tab can never skip page/pdf.js/listener cleanup.
+   */
+  private async cleanupSession(flushSave: boolean): Promise<void> {
+    if (this.sessionCleaned) return;
+    this.sessionCleaned = true;
     window.removeEventListener("blur", this.onWindowBlur);
     this.contentEl.removeEventListener("keydown", this.onKeyDown);
+    const unregisterColorSchemeListener = this.unregisterColorSchemeListener;
+    this.unregisterColorSchemeListener?.();
+    this.unregisterColorSchemeListener = undefined;
+    void unregisterColorSchemeListener;
+    const modifyRef = this.vaultModifyRef;
+    this.vaultModifyRef = null;
+    try {
+      if (modifyRef) {
+        const vault = this.app.vault as unknown as {
+          offref?: (ref: unknown) => void;
+          off?: (name: string, cb: unknown) => void;
+        };
+        if (typeof vault.offref === "function") vault.offref(modifyRef);
+        else if (typeof modifyRef.__dispose === "function") modifyRef.__dispose();
+      }
+    } catch {
+      /* ignore */
+    }
+    this.externalConflict = null;
     if (this.scrollRafId !== null) {
       window.cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
     }
     this.cachedPageTops = [];
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     if (this.wheelZoomDebounceTimer) window.clearTimeout(this.wheelZoomDebounceTimer);
     if (this.touchCooldownTimer) window.clearTimeout(this.touchCooldownTimer);
-    if (this.pdfDoc?.dirty) await this.saveNow();
+    if (this.cmapRetryTimer !== null) {
+      window.clearTimeout(this.cmapRetryTimer);
+      this.cmapRetryTimer = null;
+    }
+    this.cmapRetryPending = false;
 
+    if (flushSave) {
+      try {
+        if (this.pdfDoc?.dirty) await this.saveNow();
+        await this.saveQueue;
+      } catch (err) {
+        console.warn("Failed to flush PDF save on close:", err);
+      }
+    }
+
+    this.pagesScrollEl?.removeEventListener("scroll", this.onScroll);
     this.pagesScrollEl?.removeEventListener("wheel", this.onWheel);
     this.pagesScrollEl?.removeEventListener("touchstart", this.onTouchStart);
     window.removeEventListener("touchmove", this.onTouchMove);
@@ -343,19 +405,98 @@ export class PdfView
     this.pagesScrollEl?.removeEventListener("gesturechange", this.onGestureChange as any);
     this.pagesScrollEl?.removeEventListener("gestureend", this.onGestureEnd as any);
 
+    if (this.selectionOutsideHandler) {
+      window.removeEventListener("pointerdown", this.selectionOutsideHandler);
+      this.selectionOutsideHandler = null;
+    }
+    this.selectionBarEl?.remove();
+    this.selectionBarEl = null;
+    this.selectionColorsWrap = null;
+    this.selectedTextInfo = null;
+
     this.notePopover.hide();
     this.toolbar.dispose();
     for (const pv of this.pageViews.values()) {
-      pv.dispose();
+      try {
+        pv.dispose();
+      } catch {
+        /* ignore */
+      }
     }
     this.pageViews.clear();
+    this.currentRenderId++;
 
-    if (this.pdfjsDoc) {
-      this.pdfjsDoc.destroy();
-      this.pdfjsDoc = null;
+    const pdfjs = this.pdfjsDoc;
+    this.pdfjsDoc = null;
+    if (pdfjs) {
+      try {
+        void Promise.resolve(pdfjs.destroy()).catch(() => undefined);
+      } catch {
+        /* ignore */
+      }
     }
     this.pdfDoc = null;
+    this.pagesScrollEl = null;
     this.pagesContainerEl = null;
+    this.mainContainerEl = null;
+    this.rootEl = null;
+    this.toolbarEl = null;
+    this.pendingFragment = null;
+    this.deepLinkSubpath = "";
+  }
+
+  /** Reload the current PDF after host pdf.js options (CMap URL) changed. */
+  async reloadForHostSettingsChange(): Promise<void> {
+    const file = this.file;
+    const targetDoc = this.pdfDoc;
+    if (!targetDoc || !file) return;
+    const run = this.reloadChain.then(async () => {
+      if (this.sessionCleaned || this.file !== file || this.pdfDoc !== targetDoc) return;
+      try {
+        const bytes = await targetDoc.getBytes();
+        if (this.sessionCleaned || this.file !== file || this.pdfDoc !== targetDoc) return;
+        const previous = this.pdfjsDoc;
+        this.pdfjsDoc = null;
+        if (previous) {
+          try {
+            await previous.destroy();
+          } catch {
+            /* ignore */
+          }
+        }
+        this.disablePdfCmapOptions = false;
+        const next = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
+        if (this.sessionCleaned || this.file !== file || this.pdfDoc !== targetDoc) {
+          try {
+            await next.destroy();
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        this.pdfjsDoc = next;
+        await this.renderAllPages(false);
+      } catch (err) {
+        console.warn("Failed to reload PDF for updated CMap options:", err);
+      }
+    });
+    this.reloadChain = run.catch(() => undefined);
+    return run;
+  }
+
+  async onUnloadFile(_file: TFile): Promise<void> {
+    await this.cleanupSession(true);
+  }
+
+  async onClose(): Promise<void> {
+    // FileView.onClose() would call loadFile(null) -> onUnloadFile(); call our
+    // shared idempotent teardown directly so page disposal and PDF.js destroy
+    // always run, then let the parent finish its own bookkeeping.
+    await this.cleanupSession(true);
+    const parentClose = (FileView.prototype as unknown as { onClose?: () => Promise<void> | void }).onClose;
+    if (typeof parentClose === "function") {
+      await parentClose.call(this);
+    }
   }
 
   // ==================== Page Rendering & Layout ====================
@@ -380,6 +521,7 @@ export class PdfView
         }
       }
       this.updateCachedPageTops();
+      this.flushPendingFragment();
       return;
     }
 
@@ -408,6 +550,22 @@ export class PdfView
     }
 
     this.updateCachedPageTops();
+    this.flushPendingFragment();
+  }
+
+  /** Apply a fragment that arrived while pages were still being created. */
+  private flushPendingFragment(): void {
+    const pending = this.pendingFragment;
+    if (!pending || pending.type !== "pages" || this.pageViews.size === 0) return;
+    this.pendingFragment = null;
+    const count = this.pdfDoc?.getPageCount() || this.pageViews.size;
+    const target = Math.max(0, this.pageViews.size ? Math.min(count - 1, Math.floor(pending.start) - 1) : 0);
+    const pv = this.pageViews.get(target);
+    if (pv) {
+      pv.element.scrollIntoView({ block: "start" });
+      this.currentPage = target + 1;
+      this.toolbar.setPageData(this.currentPage, count);
+    }
   }
 
   private updateCachedPageTops(): void {
@@ -451,35 +609,58 @@ export class PdfView
     }
   };
 
-  private handleDeepLinkNavigation(): void {
-    // Check if leaf state has subpath or URL params
-    const state = this.leaf.getViewState();
-    const subpath = (state.state as any)?.subpath || "";
+  /** Obsidian hands wikilink subpaths (including eState subpaths) to the view here. */
+  setEphemeralState(state: { subpath?: string; [key: string]: unknown } | null | undefined): void {
+    const subpath = typeof state?.subpath === "string" ? state.subpath : "";
     if (!subpath) return;
+    this.handleSubpath(subpath);
+  }
 
+  private handleSubpath(subpath: string): void {
+    this.deepLinkSubpath = subpath;
     const pageMatch = subpath.match(/page=(\d+)/);
     if (pageMatch) {
       const pageNum = parseInt(pageMatch[1], 10);
-      this.scrollToPage(pageNum - 1);
+      if (Number.isFinite(pageNum) && pageNum > 0) {
+        if (!this.pdfDoc || this.pageViews.size === 0) {
+          this.pendingFragment = { type: "pages", start: pageNum, end: pageNum };
+        } else {
+          this.scrollToPage(pageNum - 1);
+        }
+      }
     }
-
     const annotMatch = subpath.match(/annot=([a-zA-Z0-9_-]+)/);
     if (annotMatch) {
       const annotId = annotMatch[1];
-      window.setTimeout(() => this.pulseAnnotation(annotId), 300);
+      window.setTimeout(() => {
+        if (!this.sessionCleaned) this.pulseAnnotation(annotId);
+      }, 300);
     }
+  }
+
+  private handleDeepLinkNavigation(): void {
+    // Check both the persisted view state and Obsidian's ephemeral state
+    // (wikilinks pass `#page=N` through eState.subpath).
+    const state = this.leaf.getViewState();
+    let subpath = (state.state as any)?.subpath || this.deepLinkSubpath || "";
+    const eState = (typeof (this as any).getEphemeralState === "function"
+      ? (this as any).getEphemeralState()
+      : undefined) as { subpath?: string } | undefined;
+    if (!subpath && eState?.subpath) subpath = eState.subpath;
+    if (subpath) this.handleSubpath(subpath);
   }
 
   /** Scroll to a 1-based page requested by an embed deep link. */
   applyFragment(fragment: ViewFragment): void {
     if (fragment.type !== "pages") return;
-    if (!this.pdfDoc) {
+    if (!this.pdfDoc || this.pageViews.size === 0) {
       this.pendingFragment = fragment;
       return;
     }
     const count = this.pdfDoc.getPageCount();
     const target = Math.max(0, Math.min(count - 1, Math.floor(fragment.start) - 1));
     this.scrollToPage(target);
+    this.pendingFragment = null;
   }
 
   scrollToPage(pageIndex: number): void {
@@ -488,6 +669,8 @@ export class PdfView
       pv.element.scrollIntoView({ behavior: "smooth", block: "start" });
       this.currentPage = pageIndex + 1;
       this.toolbar.setPageData(this.currentPage, this.pdfDoc?.getPageCount() || 1);
+    } else if (this.pdfDoc) {
+      this.pendingFragment = { type: "pages", start: pageIndex + 1, end: pageIndex + 1 };
     }
   }
 
@@ -500,6 +683,15 @@ export class PdfView
   // ==================== Text Selection Floating Toolbar ====================
 
   private buildTextSelectionBar(): void {
+    // Never stack multiple bars/listeners (file switch, reload, re-render).
+    if (this.selectionOutsideHandler) {
+      window.removeEventListener("pointerdown", this.selectionOutsideHandler);
+      this.selectionOutsideHandler = null;
+    }
+    this.selectionBarEl?.remove();
+    this.selectionBarEl = null;
+    this.selectionColorsWrap = null;
+
     const bar = document.createElement("div");
     bar.className = "pdf-selection-action-bar is-hidden";
 
@@ -590,14 +782,16 @@ export class PdfView
     document.body.appendChild(bar);
     this.selectionBarEl = bar;
 
-    // Dismiss bar when clicking outside
-    window.addEventListener("pointerdown", (e) => {
+    // Dismiss bar when clicking outside. The handler is stored so it can be
+    // removed on unload/close/file switch (no anonymous window listeners).
+    this.selectionOutsideHandler = (e: PointerEvent) => {
       if (this.selectionBarEl && !this.selectionBarEl.classList.contains("is-hidden")) {
         if (!this.selectionBarEl.contains(e.target as Node)) {
           this.hideSelectionBar();
         }
       }
-    });
+    };
+    window.addEventListener("pointerdown", this.selectionOutsideHandler);
   }
 
   private selectedTextInfo: {
@@ -1355,19 +1549,6 @@ export class PdfView
     }
   }
 
-  async onClose(): Promise<void> {
-    this.unregisterColorSchemeListener?.();
-    if (this.saveTimer) {
-      window.clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
-    await this.requestSave();
-    this.toolbar.dispose();
-    this.notePopover.hide();
-    this.selectionBarEl?.remove();
-    this.pageViews.clear();
-  }
-
   // ==================== PdfSidebarDelegate Implementation ====================
 
   onSelectPage(pageIndex: number): void {
@@ -1546,19 +1727,89 @@ export class PdfView
     const pdfjsLib = await this.getPdfJsLibrary();
     this.pdfjsLib = pdfjsLib;
     const host = this.getPlugin();
-    const extra = host?.pdfDocumentOptions?.() ?? {};
+    const baseExtra = this.disablePdfCmapOptions ? {} : host?.pdfDocumentOptions?.() ?? {};
+    const extra: Record<string, unknown> = { ...baseExtra };
+    const BaseCMapFactory = extra.CMapReaderFactory;
+    if (!this.disablePdfCmapOptions && typeof BaseCMapFactory === "function") {
+      const view = this;
+      // pdf.js fetches CMap tables lazily while rendering pages; watch the
+      // factory so a real-world miss can still trigger the no-CMap retry.
+      extra.CMapReaderFactory = class extends (BaseCMapFactory as new (opts: unknown) => {
+        fetch(params: { name: string }): Promise<unknown>;
+      }) {
+        async fetch(params: { name: string }): Promise<unknown> {
+          try {
+            return await super.fetch(params);
+          } catch (err) {
+            view.scheduleCmapFallbackRetry();
+            throw err;
+          }
+        }
+      };
+    }
+    const startTask = (plain: boolean): Promise<any> => {
+      const task = pdfjsLib.getDocument(
+        plain ? { data: new Uint8Array(bytes) } : { data: new Uint8Array(bytes), ...extra }
+      );
+      return Promise.resolve(task.promise).catch((err) => {
+        // A rejected loading task leaks its worker unless destroyed.
+        try {
+          task.destroy?.();
+        } catch {
+          /* ignore */
+        }
+        throw err;
+      });
+    };
     try {
-      return await pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...extra }).promise;
+      return await startTask(false);
     } catch (err) {
       if (Object.keys(extra).length === 0) throw err;
-      try {
-        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
-        host?.notifyPdfCmapFallback?.(String((err as Error)?.message ?? err));
-        return doc;
-      } catch {
-        throw err;
-      }
+      this.disablePdfCmapOptions = true;
+      const doc = await startTask(true);
+      host?.notifyPdfCmapFallback?.(String((err as Error)?.message ?? err));
+      return doc;
     }
+  }
+
+  private scheduleCmapFallbackRetry(): void {
+    if (
+      this.disablePdfCmapOptions ||
+      this.cmapRetryPending ||
+      this.sessionCleaned ||
+      this.cmapRetryTimer !== null
+    ) {
+      return;
+    }
+    this.cmapRetryPending = true;
+    const filePath = this.file?.path ?? "";
+    const generation = this.currentRenderId;
+    this.cmapRetryTimer = window.setTimeout(() => {
+      this.cmapRetryTimer = null;
+      if (
+        this.sessionCleaned ||
+        this.disablePdfCmapOptions ||
+        (this.file?.path ?? "") !== filePath
+      ) {
+        this.cmapRetryPending = false;
+        return;
+      }
+      this.disablePdfCmapOptions = true;
+      // Serialize reloads; a second failure signal during a pending reload is
+      // ignored rather than starting a parallel render.
+      this.reloadChain = this.reloadChain
+        .catch(() => undefined)
+        .then(async () => {
+          if (this.sessionCleaned || this.currentRenderId !== generation) return;
+          try {
+            await this.reloadDocumentRendering();
+          } catch (err) {
+            console.warn("Failed to reload PDF without CMap options:", err);
+          } finally {
+            this.cmapRetryPending = false;
+          }
+        });
+    }, 150);
   }
 
   private async getPdfJsLibrary(): Promise<any> {
@@ -1591,13 +1842,17 @@ export class PdfView
   private async reloadDocumentRendering(): Promise<void> {
     if (!this.pdfDoc) return;
     const bytes = await this.pdfDoc.getBytes();
-    const pdfjsLib = await this.getPdfJsLibrary();
-    if (this.pdfjsDoc) {
-      this.pdfjsDoc.destroy();
+    if (this.sessionCleaned) return;
+    const previous = this.pdfjsDoc;
+    this.pdfjsDoc = null;
+    if (previous) {
+      try {
+        await previous.destroy();
+      } catch {
+        /* ignore */
+      }
     }
-    this.pdfjsDoc = await pdfjsLib.getDocument({
-      data: new Uint8Array(bytes.slice(0)),
-    }).promise;
+    this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
 
     this.toolbar.setPageData(this.currentPage, this.pdfDoc.getPageCount());
     await this.renderAllPages();
@@ -1619,6 +1874,7 @@ export class PdfView
   // ==================== Persistence & Saving ====================
 
   private scheduleSave(delay = 400): void {
+    this.editRevision++;
     this.toolbar.updateSaveStatus(true);
     if (!this.autoSaveEnabled) return;
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
@@ -1629,65 +1885,123 @@ export class PdfView
   }
 
   private async saveNow(): Promise<void> {
-    if (!this.pdfDoc || !this.file) return;
-    if (this.isSaving) {
-      this.hasPendingSave = true;
-      return;
-    }
-    this.isSaving = true;
-    this.toolbar.updateSaveStatus(true, true);
-    this.isInternalSaving = true;
-    this.lastInternalSaveTime = Date.now();
-    try {
-      const bytes = await this.pdfDoc.save();
-      await this.app.vault.modifyBinary(
-        this.file,
-        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-      );
+    const task = async (): Promise<void> => {
+      const doc = this.pdfDoc;
+      const file = this.file;
+      if (!doc || !file || !doc.dirty) return;
+      const revision = this.editRevision;
+      this.isSaving = true;
+      this.toolbar.updateSaveStatus(true, true);
+      this.isInternalSaving = true;
       this.lastInternalSaveTime = Date.now();
-      this.toolbar.updateSaveStatus(false);
-    } catch (err) {
-      console.error("Failed to save PDF:", err);
-      new Notice(`Failed to save PDF ${this.file.name}: ${(err as Error).message}`);
-    } finally {
-      this.isSaving = false;
-      window.setTimeout(() => {
-        this.isInternalSaving = false;
-      }, 2000);
-      if (this.hasPendingSave) {
-        this.hasPendingSave = false;
-        // Avoid chaining full PDF serializations while the user is still editing/drawing.
-        this.scheduleSave(1000);
+      try {
+        // Serialize first; dirty is only cleared after the disk write succeeds
+        // and only when no newer edit arrived meanwhile.
+        const bytes = await doc.serialize();
+        const buffer = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength
+        ) as ArrayBuffer;
+        await this.app.vault.modifyBinary(file, buffer);
+        this.lastInternalSaveTime = Date.now();
+        if (revision === this.editRevision) {
+          doc.markSaved(bytes);
+          this.externalConflict = null;
+          this.toolbar.updateSaveStatus(false);
+        } else {
+          // Newer edits happened during the write: stay dirty and save again.
+          this.toolbar.updateSaveStatus(true);
+          this.scheduleSave(400);
+        }
+      } catch (err) {
+        // Failure keeps dirty=true so a later requestSave retries normally.
+        console.error("Failed to save PDF:", err);
+        new Notice(`Failed to save PDF ${file.name}: ${(err as Error).message}`);
+        this.toolbar.updateSaveStatus(true);
+      } finally {
+        this.isSaving = false;
+        window.setTimeout(() => {
+          this.isInternalSaving = false;
+        }, 2000);
       }
-    }
+    };
+    this.saveQueue = this.saveQueue.then(task, task);
+    return this.saveQueue;
   }
 
   async requestSave(): Promise<void> {
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     if (this.pdfDoc?.dirty) await this.saveNow();
+    else await this.saveQueue;
   }
 
   /**
-   * Reloads document binary from disk when modified externally (e.g. via Obsidian Sync on another computer).
+   * Reloads document binary from disk when modified externally (e.g. via
+   * Obsidian Sync on another computer). Runs through the same queue and
+   * revision contract as saving: if local edits are pending the current
+   * document is kept and the change enters conflict handling instead of being
+   * silently discarded. After the async read/parse the file session and edit
+   * revision are checked again before swapping the document.
    */
   private async reloadFromExternalSync(): Promise<void> {
-    if (!this.file) return;
-    try {
-      const bytes = await this.app.vault.readBinary(this.file);
-      this.pdfDoc = await PdfDocumentAdapter.load(bytes);
-      if (this.pdfjsDoc) {
-        this.pdfjsDoc.destroy();
+    const file = this.file;
+    if (!file) return;
+    const task = async (): Promise<void> => {
+      if (this.sessionCleaned || this.file !== file) return;
+      const currentDoc = this.pdfDoc;
+      if (!currentDoc) return;
+      const revision = this.editRevision;
+      const mtimeBefore = (file as any).stat?.mtime ?? 0;
+      let bytes: ArrayBuffer;
+      let incoming: PdfDocumentAdapter;
+      try {
+        bytes = await this.app.vault.readBinary(file);
+        incoming = await PdfDocumentAdapter.load(bytes);
+      } catch (err) {
+        console.warn("Failed to reload PDF from external sync:", err);
+        return;
       }
-      this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
-
-      await this.enrichAnnotationsFromPdfJs();
-
-      this.toolbar.setPageData(this.currentPage, this.pdfDoc.getPageCount());
-      await this.renderAllPages();
-      new Notice(`PDF annotations synchronized from ${this.file.name}`);
-    } catch (err) {
-      console.warn("Failed to reload PDF from external sync:", err);
-    }
+      // Re-check everything that may have changed while reading/parsing.
+      if (this.sessionCleaned || this.file !== file || this.pdfDoc !== currentDoc) return;
+      if (this.editRevision !== revision || currentDoc.dirty) {
+        this.externalConflict = { path: file.path, at: Date.now() };
+        new Notice(
+          `PDF ${file.name} changed on disk, but this tab has unsaved local edits. Local changes were kept.`
+        );
+        return;
+      }
+      const mtimeAfter = (file as any).stat?.mtime ?? mtimeBefore;
+      if (mtimeBefore && mtimeAfter && mtimeAfter !== mtimeBefore) {
+        // The file changed again while parsing; ignore this stale snapshot.
+        return;
+      }
+      this.externalConflict = null;
+      this.pdfDoc = incoming;
+      const previousPdfjs = this.pdfjsDoc;
+      this.pdfjsDoc = null;
+      if (previousPdfjs) {
+        try {
+          await previousPdfjs.destroy();
+        } catch {
+          /* ignore */
+        }
+      }
+      try {
+        this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
+        await this.enrichAnnotationsFromPdfJs();
+        this.toolbar.setPageData(this.currentPage, this.pdfDoc.getPageCount());
+        await this.renderAllPages();
+        new Notice(`PDF annotations synchronized from ${file.name}`);
+      } catch (err) {
+        console.warn("Failed to reload PDF from external sync:", err);
+      }
+    };
+    const run = this.saveQueue.then(task, task);
+    this.saveQueue = run.catch(() => undefined);
+    return run;
   }
 
   /**

@@ -1,5 +1,5 @@
 import { loadPdfJs } from "obsidian";
-import { buildPdfDocumentOptions } from "../../pdf/cmaps";
+import { buildPdfDocumentOptions, isCMapLoadError } from "../../pdf/cmaps";
 import { OPEN_END, type ParsedFragment } from "../fragment";
 import type { EmbedRenderContext } from "../types";
 import { t } from "../../i18n";
@@ -27,8 +27,13 @@ export function computePdfPageRange(total: number, fragment?: ParsedFragment): P
 }
 
 type PdfJsLib = {
-  getDocument: (options: Record<string, unknown>) => { promise: Promise<PdfJsDocument> };
+  getDocument: (options: Record<string, unknown>) => PdfLoadingTask;
 };
+
+interface PdfLoadingTask {
+  promise: Promise<PdfJsDocument>;
+  destroy?: () => Promise<void> | void;
+}
 
 interface PdfJsDocument {
   numPages: number;
@@ -72,9 +77,16 @@ async function getPdfLibrary(): Promise<PdfJsLib> {
 
 /**
  * Lightweight read-only PDF embed (pdfjs-only): never touches pdf-lib or the
- * editable PdfDocumentAdapter. Renders a single page into a <canvas> with the
- * device pixel ratio capped at 2, and tears everything down on dispose
- * (renderTask.cancel → page.cleanup → pdfDoc.destroy → canvas cleared).
+ * editable PdfDocumentAdapter. Renders one page into a <canvas> with the
+ * device pixel ratio capped at 2.
+ *
+ * Concurrency contract:
+ *  - one serialized render pipeline owns `renderTask`, `currentPage`, `doc`,
+ *    `loadingTask` and every timer;
+ *  - every render request gets a sequence number; only the newest request may
+ *    write to the canvas, stale `getPage()` completions are discarded;
+ *  - close / failure / page switch all funnel through the same cleanup path;
+ *  - a pdf.js loading task is always retained and destroyed on failure/unload.
  */
 export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
   const bytes = await ctx.plugin.app.vault.readBinary(ctx.file);
@@ -83,33 +95,106 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
   const lib = await getPdfLibrary();
   if (ctx.isStale()) return;
 
-  const cmapOptions = buildPdfDocumentOptions(ctx.plugin.settings.pdfCmapUrl);
-  let pdfDoc: PdfJsDocument | null = null;
-  try {
-    pdfDoc = await lib.getDocument({ data: new Uint8Array(bytes), ...cmapOptions }).promise;
-  } catch (err) {
-    if (ctx.isStale()) return;
-    if (Object.keys(cmapOptions).length === 0) throw err;
-    try {
-      pdfDoc = await lib.getDocument({ data: new Uint8Array(bytes) }).promise;
-      ctx.plugin.onPdfCmapFallback(String((err as Error)?.message ?? err));
-    } catch (retryErr) {
-      if (ctx.isStale()) return;
-      throw retryErr;
-    }
-  }
-  if (ctx.isStale() || !pdfDoc) {
-    if (pdfDoc) releaseSafely(() => pdfDoc?.destroy());
+  const copyBytes = (): Uint8Array => new Uint8Array(bytes.slice(0));
+  let loadingTask: PdfLoadingTask | null = null;
+  let doc: PdfJsDocument | null = null;
+  let disposed = false;
+  let cmapDegraded = false;
+  let cmapFallbackTried = false;
+  let cmapFailureReason: string | null = null;
+  let cmapFailureFlag = false;
+
+  const onFactoryFailure = (reason: string): void => {
+    cmapFailureFlag = true;
+    cmapFailureReason = reason;
+    ctx.plugin.onPdfCmapFallback(reason);
+  };
+
+  const buildOptions = (plain: boolean): Record<string, unknown> => {
+    if (plain) return {};
+    return buildPdfDocumentOptions(ctx.plugin.settings.pdfCmapUrl, onFactoryFailure);
+  };
+
+  const destroyedTasks = new WeakSet<PdfLoadingTask>();
+  const destroyedDocs = new WeakSet<PdfJsDocument>();
+  const destroyLoadingTask = (task: PdfLoadingTask | null): void => {
+    if (!task || destroyedTasks.has(task)) return;
+    destroyedTasks.add(task);
+    releaseSafely(() => task.destroy?.());
+  };
+
+  const destroyDocument = (target: PdfJsDocument | null): void => {
+    if (!target || destroyedDocs.has(target)) return;
+    destroyedDocs.add(target);
+    releaseSafely(() => target.destroy());
+  };
+
+  // Register teardown before starting the loading task: closing the embed
+  // while pdf.js is still opening must destroy the in-flight task immediately
+  // instead of waiting for its promise to settle.
+  let disposeImpl: (() => void) | null = null;
+  const disposeEarly = (): void => {
+    disposed = true;
+    const task = loadingTask;
+    loadingTask = null;
+    destroyLoadingTask(task);
+  };
+  disposeImpl = disposeEarly;
+  ctx.registerDispose(() => {
+    disposeImpl?.();
+  });
+  if (ctx.isStale() || disposed) {
+    disposeImpl = null;
+    disposeEarly();
     return;
   }
 
-  const doc = pdfDoc;
-  const total = Math.max(1, doc.numPages || 1);
+  const openDocument = async (plain: boolean): Promise<PdfJsDocument> => {
+    const task = lib.getDocument({ data: copyBytes(), ...buildOptions(plain) });
+    loadingTask = task;
+    try {
+      const opened = await task.promise;
+      if (loadingTask === task) loadingTask = null;
+      return opened;
+    } catch (err) {
+      if (loadingTask === task) loadingTask = null;
+      destroyLoadingTask(task);
+      throw err;
+    }
+  };
+
+  try {
+    doc = await openDocument(false);
+  } catch (err) {
+    if (ctx.isStale() || disposed) {
+      destroyDocument(doc);
+      return;
+    }
+    // Initial getDocument failure (e.g. invalid cMapUrl rejected by 5.x) —
+    // retry once without CMap options, then surface the real error.
+    try {
+      doc = await openDocument(true);
+      cmapDegraded = true;
+      cmapFallbackTried = true;
+      ctx.plugin.onPdfCmapFallback(String((err as Error)?.message ?? err));
+    } catch (retryErr) {
+      if (ctx.isStale() || disposed) return;
+      throw retryErr;
+    }
+  }
+  if (ctx.isStale() || disposed || !doc) {
+    destroyDocument(doc);
+    const pendingTask = loadingTask;
+    loadingTask = null;
+    destroyLoadingTask(pendingTask);
+    return;
+  }
+
+  // Keep the document reference in the closure; `activeDoc` is swapped on fallback.
+  let activeDoc: PdfJsDocument = doc;
+  const total = Math.max(1, activeDoc.numPages || 1);
   const range = computePdfPageRange(total, ctx.fragment);
   let current = range.start;
-  let disposed = false;
-  let renderTask: ReturnType<PdfJsPage["render"]> | null = null;
-  let currentPage: PdfJsPage | null = null;
 
   const viewportEl = document.createElement("div");
   viewportEl.className = "omni-pdf-viewport";
@@ -118,6 +203,9 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
   viewportEl.appendChild(canvas);
   ctx.stage.appendChild(viewportEl);
 
+  const noteEl = document.createElement("div");
+  noteEl.className = "omni-embed-note omni-pdf-note is-hidden";
+
   let pager: HTMLElement | null = null;
   let counterEl: HTMLElement | null = null;
   let prevBtn: HTMLButtonElement | null = null;
@@ -125,13 +213,28 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
 
   const updatePager = (): void => {
     if (counterEl) {
-      counterEl.textContent = t("embedPageCounter", current, range.end - range.start + 1);
+      counterEl.textContent = t("embedPageCounter", current - range.start + 1, range.end - range.start + 1);
     }
     if (prevBtn) prevBtn.disabled = current <= range.start;
     if (nextBtn) nextBtn.disabled = current >= range.end;
   };
 
-  const cancelCurrent = async (): Promise<void> => {
+  const showDegradedNote = (): void => {
+    if (cmapDegraded) return;
+    cmapDegraded = true;
+    noteEl.textContent = t("embedPdfOfflineNote");
+    noteEl.classList.remove("is-hidden");
+    if (!noteEl.parentNode) ctx.stage.appendChild(noteEl);
+  };
+
+  let renderTask: ReturnType<PdfJsPage["render"]> | null = null;
+  let currentPage: PdfJsPage | null = null;
+  let renderChain: Promise<void> = Promise.resolve();
+  let requestSeq = 0;
+  let appliedSeq = 0;
+
+  /** Cancel the active pdf.js render and wait for its promise to settle. */
+  const cancelActiveRender = async (): Promise<void> => {
     const task = renderTask;
     renderTask = null;
     if (task) {
@@ -153,24 +256,22 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
     }
   };
 
-  const renderCurrent = async (): Promise<void> => {
-    if (disposed || ctx.isStale()) return;
-    await cancelCurrent();
-    if (disposed || ctx.isStale()) return;
+  const renderPage = async (seq: number, targetDoc: PdfJsDocument): Promise<void> => {
+    await cancelActiveRender();
+    if (disposed || ctx.isStale() || seq !== requestSeq) return;
 
     let page: PdfJsPage | null = null;
     try {
-      page = await doc.getPage(current);
-      if (disposed || ctx.isStale()) {
+      page = await targetDoc.getPage(current);
+      if (disposed || ctx.isStale() || seq !== requestSeq) {
         releaseSafely(() => page?.cleanup());
         return;
       }
       currentPage = page;
       const base = page.getViewport({ scale: 1 });
-      const available = Math.max(
-        160,
-        (viewportEl.clientWidth || ctx.root.clientWidth || 640) - 2,
-      );
+      const layoutWidth = viewportEl.clientWidth || ctx.root.clientWidth || 640;
+      lastLayoutWidth = layoutWidth;
+      const available = Math.max(160, layoutWidth - 2);
       const scale = Math.min(available / Math.max(1, base.width), 2);
       const dpr = Math.min(
         2,
@@ -188,12 +289,65 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       renderTask = task;
       await task.promise;
       if (renderTask === task) renderTask = null;
+      if (disposed || ctx.isStale() || seq !== requestSeq) return;
+      if (cmapFailureFlag) showDegradedNote();
     } catch (err) {
       if ((err as { name?: string } | null)?.name === "RenderingCancelledException") return;
-      if (disposed || ctx.isStale()) return;
+      if (disposed || ctx.isStale() || seq !== requestSeq) return;
+      // CMap tables are fetched lazily during page rendering. If the factory
+      // reported a miss (3.x swallows it into ErrorFont) or the render threw a
+      // CMap error, mark the document degraded with a visible note.
+      if (cmapFailureFlag || isCMapLoadError(err)) {
+        showDegradedNote();
+      }
       throw err;
     }
-    updatePager();
+    if (seq === requestSeq) {
+      appliedSeq = seq;
+      updatePager();
+    }
+  };
+
+  /** Latest-wins render request; serialized behind any active render. */
+  const requestRender = (): Promise<void> => {
+    if (disposed || ctx.isStale()) return Promise.resolve();
+    const seq = ++requestSeq;
+    const docRef = activeDoc;
+    renderChain = renderChain
+      .catch(() => undefined)
+      .then(async () => {
+        if (disposed || ctx.isStale() || seq !== requestSeq) return;
+        try {
+          await renderPage(seq, docRef);
+        } catch (err) {
+          if (seq === requestSeq && !disposed && !ctx.isStale()) {
+            if (!cmapFallbackTried && (cmapFailureFlag || isCMapLoadError(err))) {
+              cmapFallbackTried = true;
+              try {
+                await cancelActiveRender();
+                const plainDoc = await openDocument(true);
+                if (disposed || ctx.isStale() || seq !== requestSeq) {
+                  destroyDocument(plainDoc);
+                  return;
+                }
+                // Swap the active document for subsequent renders as well.
+                if (activeDoc !== plainDoc) destroyDocument(activeDoc);
+                activeDoc = plainDoc;
+                doc = plainDoc;
+                if (cmapFailureReason) ctx.plugin.onPdfCmapFallback(cmapFailureReason);
+                showDegradedNote();
+                await renderPage(seq, plainDoc);
+                return;
+              } catch (retryErr) {
+                if (seq === requestSeq) throw retryErr;
+                return;
+              }
+            }
+            throw err;
+          }
+        }
+      });
+    return renderChain;
   };
 
   if (range.end > range.start) {
@@ -215,7 +369,7 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       if (current > range.start) {
         current--;
         updatePager();
-        renderCurrent().catch((err) => console.warn("[OmniOffice] PDF embed page render failed:", err));
+        void requestRender().catch((err) => console.warn("[OmniOffice] PDF embed page render failed:", err));
       }
     });
     nextBtn.addEventListener("click", (ev) => {
@@ -224,7 +378,7 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       if (current < range.end) {
         current++;
         updatePager();
-        renderCurrent().catch((err) => console.warn("[OmniOffice] PDF embed page render failed:", err));
+        void requestRender().catch((err) => console.warn("[OmniOffice] PDF embed page render failed:", err));
       }
     });
     pager.appendChild(prevBtn);
@@ -234,10 +388,45 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
     updatePager();
   }
 
-  ctx.registerDispose(() => {
+  let lastLayoutWidth = -1;
+  let resizeObserver: ResizeObserver | null = null;
+  let resizeTimer: number | null = null;
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => {
+      if (disposed || ctx.isStale()) return;
+      if (lastLayoutWidth < 0) return;
+      const width = viewportEl.clientWidth || ctx.root.clientWidth || 0;
+      if (width <= 0 || Math.abs(width - lastLayoutWidth) < 1) return;
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        if (disposed || ctx.isStale()) return;
+        void requestRender().catch((err) => console.warn("[OmniOffice] PDF embed resize render failed:", err));
+      }, 80);
+    });
+    resizeObserver.observe(viewportEl);
+  }
+
+  disposeImpl = () => {
     disposed = true;
+    requestSeq++;
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    if (resizeTimer !== null) {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
+    const docToDestroy = activeDoc;
+    const taskToDestroy = loadingTask;
     const task = renderTask;
+    const page = currentPage;
     renderTask = null;
+    currentPage = null;
+    doc = null;
+    loadingTask = null;
     if (task) {
       try {
         task.cancel();
@@ -245,35 +434,24 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
         /* ignore */
       }
     }
-    const page = currentPage;
-    currentPage = null;
-    if (page) {
-      // Defer cleanup until the cancelled render promise settles so pdf.js
-      // never cleans a page while a render is still writing to the canvas.
-      if (task) {
-        void Promise.resolve(task.promise)
-          .catch(() => undefined)
-          .then(() => {
-            releaseSafely(() => page.cleanup());
-          });
-      } else {
-        releaseSafely(() => page.cleanup());
-      }
-    }
-    if (task) {
-      void Promise.resolve(task.promise)
-        .catch(() => undefined)
-        .then(() => {
-          releaseSafely(() => doc.destroy());
-        });
-    } else {
-      releaseSafely(() => doc.destroy());
-    }
+    void Promise.resolve(task?.promise)
+      .catch(() => undefined)
+      .then(() => {
+        if (page) releaseSafely(() => page.cleanup());
+        destroyDocument(docToDestroy);
+        destroyLoadingTask(taskToDestroy);
+      });
     canvas.width = 0;
     canvas.height = 0;
     viewportEl.replaceChildren();
-    pdfDoc = null;
-  });
+  };
+  if (disposed || ctx.isStale()) {
+    disposeImpl();
+    return;
+  }
 
-  await renderCurrent();
+  // First render must fail loudly (controller shows the error card and never
+  // marks a failed embed as ready).
+  await requestRender();
+  void appliedSeq;
 }
