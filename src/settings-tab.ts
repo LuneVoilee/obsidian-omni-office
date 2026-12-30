@@ -1,8 +1,29 @@
-import { App, PluginSettingTab, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import {
+  App,
+  Notice,
+  PluginSettingTab,
+  type SettingDefinition,
+  type SettingDefinitionGroup,
+  type SettingDefinitionItem,
+} from "obsidian";
 import type OmniOfficePlugin from "./main";
-import { ROUTABLE_EXTENSIONS, type ExtensionHandler } from "./core/routing";
-import { t } from "./i18n";
+import { DEFAULT_SETTINGS } from "./settings";
+import { configureI18n, t } from "./i18n";
 
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+/**
+ * Single OmniOffice settings page. Five groups cover language, appearance &
+ * skins (including the shared table style layer), inline embeds, format
+ * ownership / PDF and PowerPoint defaults. Every control reads and writes the
+ * nested OmniOfficeSettings object directly through `getControlValue` /
+ * `setControlValue` so the declarative definitions stay the single source of
+ * truth for labels, descriptions and search indexing.
+ */
 export class OmniOfficeSettingTab extends PluginSettingTab {
   private readonly host: OmniOfficePlugin;
 
@@ -12,34 +33,378 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
-    const items: SettingDefinition[] = ROUTABLE_EXTENSIONS.map((ext) => {
-      const options: Record<string, string> = ext === "pdf"
-        ? { office: t("handlerOfficePdf"), native: t("handlerNativePdf") }
-        : { office: t("handlerOfficeEditor"), "any-viewer": t("handlerAnyViewer") };
-      return {
-        name: `.${ext}`,
-        desc: t("extDesc", ext),
-        control: { type: "dropdown" as const, key: ext, defaultValue: "office", options },
-      };
-    });
-
     return [
-      {
-        name: t("settingsRoutingHeading"),
-        desc: t("settingsRoutingDesc"),
-        render: (setting) => {
-          setting.setName(t("settingsRoutingHeading")).setDesc(t("settingsRoutingDesc"));
-        },
-      },
-      ...items,
+      this.generalGroup(),
+      this.appearanceGroup(),
+      this.embedsGroup(),
+      this.formatsGroup(),
+      this.pptxGroup(),
     ];
   }
 
-  override getControlValue(key: string): unknown {
-    return this.host.routing.handlers[key] ?? "office";
+  private generalGroup(): SettingDefinitionGroup {
+    return {
+      type: "group",
+      heading: t("groupGeneral"),
+      items: [
+        this.dropdown("language", t("langName"), t("langDesc"), {
+          auto: t("langAuto"),
+          zh: t("langZh"),
+          en: t("langEn"),
+        }),
+      ],
+    };
   }
 
-  override setControlValue(key: string, value: unknown): Promise<void> {
-    return this.host.setRoutingHandler(key, value as ExtensionHandler);
+  private appearanceGroup(): SettingDefinitionGroup {
+    return {
+      type: "group",
+      heading: t("groupAppearance"),
+      items: [
+        this.dropdown("appearance.tabSkin", t("tabSkinName"), t("tabSkinDesc"), {
+          "office-native": t("skinOfficeNative"),
+          "obsidian-native": t("skinObsidianNative"),
+          "compact-flat": t("skinCompactFlat"),
+        }),
+        this.dropdown("appearance.embedSkin", t("embedSkinName"), t("embedSkinDesc"), {
+          "office-native": t("skinOfficeNative"),
+          "obsidian-native": t("skinObsidianNative"),
+          "compact-flat": t("skinCompactFlat"),
+        }),
+        this.dropdown("appearance.defaultPaper", t("defaultPaperName"), t("defaultPaperDesc"), {
+          light: t("paperLight"),
+          dark: t("paperDark"),
+          sepia: t("paperSepia"),
+        }),
+        { name: t("groupTable"), desc: "", render: (setting) => { setting.setHeading(); } },
+        this.dropdown("appearance.table.style", t("tableStyleName"), t("tableStyleDesc"), {
+          spreadsheet: t("tableStyleSpreadsheet"),
+          horizontal: t("tableStyleHorizontal"),
+          minimal: t("tableStyleMinimal"),
+        }),
+        this.dropdown("appearance.table.stripes", t("tableStripesName"), t("tableStripesDesc"), {
+          on: t("stripesOn"),
+          off: t("stripesOff"),
+        }),
+        this.dropdown("appearance.table.density", t("densityName"), t("densityDesc"), {
+          comfortable: t("densityComfortable"),
+          compact: t("densityCompact"),
+        }),
+        this.dropdown("appearance.table.radius", t("radiusName"), t("radiusDesc"), {
+          default: t("radiusDefault"),
+          rounded: t("radiusRounded"),
+          flat: t("radiusFlat"),
+          square: t("radiusSquare"),
+        }),
+        this.dropdown("appearance.table.cellOverride", t("cellOverrideName"), t("cellOverrideDesc"), {
+          preserve: t("overridePreserve"),
+          theme: t("overrideTheme"),
+        }),
+      ],
+    };
+  }
+
+  private embedsGroup(): SettingDefinitionGroup {
+    return {
+      type: "group",
+      heading: t("groupEmbeds"),
+      items: [
+        this.toggle("embeds.enableDocx", t("embedDocxName"), t("embedFormatDesc")),
+        this.toggle("embeds.enableSheet", t("embedSheetName"), t("embedFormatDesc")),
+        this.toggle("embeds.enablePptx", t("embedPptxName"), t("embedFormatDesc")),
+        this.toggle("embeds.enablePdf", t("embedPdfName"), t("embedFormatDesc")),
+        this.toggle("embeds.showHeader", t("showHeaderName"), t("showHeaderDesc")),
+        this.number("embeds.embedMaxHeight", t("embedMaxHeightName"), t("embedMaxHeightDesc"), 100, 2000, 20),
+        this.number("embeds.maxRows", t("maxRowsName"), t("maxRowsDesc"), 10, 500, 1),
+        this.number("embeds.maxCols", t("maxColsName"), t("maxColsDesc"), 5, 100, 1),
+      ],
+    };
+  }
+
+  private formatsGroup(): SettingDefinitionGroup {
+    const profileOptions: Record<string, string> = {};
+    for (const profile of this.host.settings.office.pdfProfiles) {
+      profileOptions[profile.id] = profile.name || profile.id;
+    }
+    return {
+      type: "group",
+      heading: t("groupFormats"),
+      items: [
+        this.toggle("pdfOwned", t("pdfOwnedName"), t("pdfOwnedDesc")),
+        this.toggle("office.pdfAutoSave", t("pdfAutoSaveName"), t("pdfAutoSaveDesc")),
+        this.dropdown(
+          "office.pdfDefaultProfileId",
+          t("pdfDefaultProfileName"),
+          t("pdfDefaultProfileDesc"),
+          profileOptions,
+        ),
+        this.text("pdfCmapUrl", t("pdfCmapUrlName"), t("pdfCmapUrlDesc"), DEFAULT_SETTINGS.pdfCmapUrl),
+      ],
+    };
+  }
+
+  private pptxGroup(): SettingDefinitionGroup {
+    return {
+      type: "group",
+      heading: t("groupPptx"),
+      items: [
+        this.dropdown("office.pptxDefaultViewMode", t("pptxViewModeName"), t("pptxViewModeDesc"), {
+          single: t("pptxModeSingle"),
+          scroll: t("pptxModeScroll"),
+          grid: t("pptxModeGrid"),
+        }),
+        this.dropdown("office.pptxDefaultTransition", t("pptxTransitionName"), t("pptxTransitionDesc"), {
+          auto: t("pptxTransitionAuto"),
+          fade: t("pptxTransitionFade"),
+          push: t("pptxTransitionPush"),
+          wipe: t("pptxTransitionWipe"),
+          zoom: t("pptxTransitionZoom"),
+          flip: t("pptxTransitionFlip"),
+          cut: t("pptxTransitionCut"),
+        }),
+        this.dropdown("office.pptxTransitionSpeed", t("pptxSpeedName"), t("pptxSpeedDesc"), {
+          fast: t("pptxSpeedFast"),
+          medium: t("pptxSpeedMedium"),
+          slow: t("pptxSpeedSlow"),
+        }),
+        this.toggle("office.pptxShowSlideNumberBadge", t("pptxBadgeName"), t("pptxBadgeDesc")),
+      ],
+    };
+  }
+
+  private dropdown(
+    key: string,
+    name: string,
+    desc: string,
+    options: Record<string, string>,
+  ): SettingDefinition {
+    return {
+      name,
+      desc,
+      control: { type: "dropdown", key, options, defaultValue: this.getControlValue(key) as string },
+    };
+  }
+
+  private toggle(key: string, name: string, desc: string): SettingDefinition {
+    return {
+      name,
+      desc,
+      control: { type: "toggle", key, defaultValue: Boolean(this.getControlValue(key)) },
+    };
+  }
+
+  private text(key: string, name: string, desc: string, placeholder: string): SettingDefinition {
+    return {
+      name,
+      desc,
+      control: {
+        type: "text",
+        key,
+        placeholder,
+        defaultValue: this.stringValue(key),
+      },
+    };
+  }
+
+  private number(
+    key: string,
+    name: string,
+    desc: string,
+    min: number,
+    max: number,
+    step: number,
+  ): SettingDefinition {
+    return {
+      name,
+      desc,
+      control: {
+        type: "number",
+        key,
+        min,
+        max,
+        step,
+        defaultValue: Number(this.getControlValue(key) ?? min),
+      },
+    };
+  }
+
+  private stringValue(key: string): string {
+    const value = this.getControlValue(key);
+    return typeof value === "string" ? value : "";
+  }
+
+  override getControlValue(key: string): unknown {
+    const settings = this.host.settings;
+    switch (key) {
+      case "language":
+        return settings.language;
+      case "appearance.tabSkin":
+        return settings.appearance.tabSkin;
+      case "appearance.embedSkin":
+        return settings.appearance.embedSkin;
+      case "appearance.defaultPaper":
+        return settings.appearance.defaultPaper;
+      case "appearance.table.style":
+        return settings.appearance.table.style;
+      case "appearance.table.stripes":
+        return settings.appearance.table.stripes;
+      case "appearance.table.density":
+        return settings.appearance.table.density;
+      case "appearance.table.radius":
+        return settings.appearance.table.radius;
+      case "appearance.table.cellOverride":
+        return settings.appearance.table.cellOverride;
+      case "embeds.enableDocx":
+        return settings.embeds.enableDocx;
+      case "embeds.enableSheet":
+        return settings.embeds.enableSheet;
+      case "embeds.enablePptx":
+        return settings.embeds.enablePptx;
+      case "embeds.enablePdf":
+        return settings.embeds.enablePdf;
+      case "embeds.showHeader":
+        return settings.embeds.showHeader;
+      case "embeds.embedMaxHeight":
+        return settings.embeds.embedMaxHeight;
+      case "embeds.maxRows":
+        return settings.embeds.maxRows;
+      case "embeds.maxCols":
+        return settings.embeds.maxCols;
+      case "pdfOwned":
+        return settings.pdfOwned;
+      case "pdfCmapUrl":
+        return settings.pdfCmapUrl;
+      case "office.pdfAutoSave":
+        return settings.office.pdfAutoSave;
+      case "office.pdfDefaultProfileId":
+        return settings.office.pdfDefaultProfileId;
+      case "office.pptxDefaultViewMode":
+        return settings.office.pptxDefaultViewMode;
+      case "office.pptxDefaultTransition":
+        return settings.office.pptxDefaultTransition;
+      case "office.pptxTransitionSpeed":
+        return settings.office.pptxTransitionSpeed;
+      case "office.pptxShowSlideNumberBadge":
+        return settings.office.pptxShowSlideNumberBadge;
+      default:
+        return undefined;
+    }
+  }
+
+  override async setControlValue(key: string, value: unknown): Promise<void> {
+    const settings = this.host.settings;
+    switch (key) {
+      case "language": {
+        settings.language = value === "zh" || value === "en" ? value : "auto";
+        configureI18n(() => this.host.settings.language);
+        await this.host.applySettingsChanged({ language: true });
+        this.refresh();
+        return;
+      }
+      case "appearance.tabSkin":
+      case "appearance.embedSkin":
+      case "appearance.defaultPaper": {
+        const field = key.slice("appearance.".length) as
+          | "tabSkin"
+          | "embedSkin"
+          | "defaultPaper";
+        (settings.appearance as unknown as Record<string, unknown>)[field] = String(value);
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
+      }
+      case "appearance.table.style":
+        settings.appearance.table.style = value as typeof settings.appearance.table.style;
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
+      case "appearance.table.stripes":
+        settings.appearance.table.stripes = value as typeof settings.appearance.table.stripes;
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
+      case "appearance.table.density":
+        settings.appearance.table.density = value as typeof settings.appearance.table.density;
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
+      case "appearance.table.radius":
+        settings.appearance.table.radius = value as typeof settings.appearance.table.radius;
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
+      case "appearance.table.cellOverride":
+        settings.appearance.table.cellOverride = value as typeof settings.appearance.table.cellOverride;
+        await this.host.applySettingsChanged({ appearance: true });
+        if (settings.appearance.table.cellOverride === "theme") {
+          new Notice(t("cellOverrideThemeNotice"));
+        }
+        return;
+      case "embeds.enableDocx":
+      case "embeds.enableSheet":
+      case "embeds.enablePptx":
+      case "embeds.enablePdf":
+      case "embeds.showHeader": {
+        const name = key.slice("embeds.".length) as
+          | "enableDocx"
+          | "enableSheet"
+          | "enablePptx"
+          | "enablePdf"
+          | "showHeader";
+        settings.embeds[name] = Boolean(value);
+        await this.host.applySettingsChanged({});
+        return;
+      }
+      case "embeds.embedMaxHeight":
+        settings.embeds.embedMaxHeight = clamp(value, 100, 2000, DEFAULT_SETTINGS.embeds.embedMaxHeight);
+        await this.host.applySettingsChanged({});
+        return;
+      case "embeds.maxRows":
+        settings.embeds.maxRows = clamp(value, 10, 500, DEFAULT_SETTINGS.embeds.maxRows);
+        await this.host.applySettingsChanged({});
+        return;
+      case "embeds.maxCols":
+        settings.embeds.maxCols = clamp(value, 5, 100, DEFAULT_SETTINGS.embeds.maxCols);
+        await this.host.applySettingsChanged({});
+        return;
+      case "pdfOwned":
+        await this.host.setPdfOwned(Boolean(value));
+        return;
+      case "pdfCmapUrl": {
+        const text = (typeof value === "string" ? value : "").trim();
+        settings.pdfCmapUrl = text || DEFAULT_SETTINGS.pdfCmapUrl;
+        await this.host.applySettingsChanged({});
+        return;
+      }
+      case "office.pdfAutoSave":
+        settings.office.pdfAutoSave = Boolean(value);
+        await this.host.applySettingsChanged({});
+        return;
+      case "office.pdfDefaultProfileId":
+        settings.office.pdfDefaultProfileId = String(value);
+        await this.host.applySettingsChanged({});
+        this.host.notifyColorSchemeChanged();
+        return;
+      case "office.pptxDefaultViewMode":
+        settings.office.pptxDefaultViewMode = value as typeof settings.office.pptxDefaultViewMode;
+        await this.host.applySettingsChanged({});
+        return;
+      case "office.pptxDefaultTransition":
+        settings.office.pptxDefaultTransition = String(value);
+        await this.host.applySettingsChanged({});
+        return;
+      case "office.pptxTransitionSpeed":
+        settings.office.pptxTransitionSpeed = value as typeof settings.office.pptxTransitionSpeed;
+        await this.host.applySettingsChanged({});
+        return;
+      case "office.pptxShowSlideNumberBadge":
+        settings.office.pptxShowSlideNumberBadge = Boolean(value);
+        await this.host.applySettingsChanged({});
+        return;
+      default:
+        await this.host.applySettingsChanged({});
+    }
+  }
+
+  /** Re-render after a language switch so all labels refresh immediately. */
+  private refresh(): void {
+    const self = this as unknown as { update?: () => void; display?: () => void };
+    if (typeof self.update === "function") self.update();
+    else if (typeof self.display === "function") self.display();
   }
 }
