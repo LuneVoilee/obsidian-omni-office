@@ -14,13 +14,18 @@ attributions that must travel with redistributed builds.
 - **Usage:** The single underlying engine of OmniOffice. All `.docx`, `.xlsx`,
   `.csv`, `.tsv`, `.pptx` and `.pdf` tab editing and inline `![[...]]` embeds
   are rendered and persisted by this stack. The subtree carries upstream commit
-  history and is kept as close to upstream as possible; the small local
-  adaptations are limited to: host-injected PDF document options (offline CMap
-  support), explicit workbook context in the spreadsheet formula engine,
-  listener/leak fixes in the DOCX image view, spreadsheet grid and PPTX
-  slideshow, and host-plugin lookup through the `omni-office` id instead of the
-  standalone id. Modified source files remain available under
-  `vendor/office-suite/` in this repository.
+  history and is kept as close to upstream as possible; the local adaptations
+  are limited to: host-injected PDF document options (offline CMap + loading
+  task lifecycle), explicit workbook context in the spreadsheet formula engine
+  (1904 epoch, whole-column/row references, sparse ranges), patch-in-place
+  OOXML saving and read-only guards for structures the editor cannot safely
+  round-trip, serialized save queues in every editor view, deep-link handling
+  in the PDF/DOCX/PPTX views, listener/leak and cleanup fixes in the DOCX image
+  view / table menu / spreadsheet grid / PPTX slideshow and toolbar, PPTX
+  hyperlink protocol allow-listing, PPTX selection outline consuming
+  `--omni-accent` (with the Obsidian accent as fallback), and host-plugin
+  lookup through the `omni-office` id instead of the standalone id. Modified
+  source files remain available under `vendor/office-suite/` in this repository.
 
 ## 2. Any Viewer (historical attribution — MIT)
 
@@ -71,23 +76,43 @@ SOFTWARE.
 
 ## 4. Bundled JavaScript libraries
 
-These packages are compiled into `main.js` (the JavaScript bundle written by
-the build):
+The production esbuild metafile (`.build-metafile.json`) is the source of truth
+for what actually ships inside `main.js`. The generated
+[`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) lists every bundled
+package below with its version, declared license, upstream source and the
+complete license text from its package; that file (plus this notice and
+`LICENSE`) is attached to every GitHub Release.
 
-| Package | License | Copyright |
-| --- | --- | --- |
-| `jszip` | MIT OR GPL-3.0-or-later | Stuart Knightley and contributors |
-| `pdf-lib` | MIT | Andrew Dillon and contributors |
-| `prosemirror-*` (model, view, state, commands, history, inputrules, keymap, schema-list, tables) | MIT | Marijn Haverbeke and contributors |
+| Package | License |
+| --- | --- |
+| `@pdf-lib/standard-fonts` | MIT |
+| `@pdf-lib/upng` | MIT |
+| `jszip` | MIT OR GPL-3.0-or-later |
+| `orderedmap` | MIT |
+| `pako` | MIT AND Zlib |
+| `pdf-lib` | MIT |
+| `prosemirror-commands` | MIT |
+| `prosemirror-history` | MIT |
+| `prosemirror-inputrules` | MIT |
+| `prosemirror-keymap` | MIT |
+| `prosemirror-model` | MIT |
+| `prosemirror-schema-list` | MIT |
+| `prosemirror-state` | MIT |
+| `prosemirror-transform` | MIT |
+| `prosemirror-view` | MIT |
+| `rope-sequence` | MIT |
+| `tslib` | 0BSD |
+| `w3c-keyname` | MIT |
 
-Their transitive dependencies included in the bundle keep their respective
-MIT / BSD-2-Clause / Apache-2.0 licenses; license texts are available from the
-corresponding `node_modules/<package>/LICENSE` files after `npm install` and
-from the upstream package repositories.
+The embedded Adobe CMap `.bcmap` tables in `src/pdf/cmaps.ts` are reproduced
+in the same generated file together with the Adobe CMap Resources license, and
+the Office Suite engine's GPL-3.0-or-later text is the repository root
+`LICENSE` / `vendor/office-suite/LICENSE`.
 
 Build- and test-time only tools (not redistributed in `main.js`):
 `typescript` (Apache-2.0), `esbuild` (MIT), `eslint` and plugins (MIT),
-`@xmldom/xmldom` (MIT), `obsidian` typings (MIT), `pdfjs-dist` typings.
+`@xmldom/xmldom` (MIT), `obsidian` typings (MIT), `pdfjs-dist` (Apache-2.0;
+used as a reference test fixture only).
 
 ## 5. Obsidian API
 

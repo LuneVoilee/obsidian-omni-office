@@ -74,13 +74,23 @@ const mainOptions = {
   treeShaking: true,
   outfile: path.join(__dirname, "main.js"),
   minify: prod,
+  metafile: true,
   plugins: [stylePlugin],
 };
 
 buildStyles();
 
 if (prod) {
-  await esbuild.build(mainOptions);
+  const result = await esbuild.build(mainOptions);
+  // The production metafile is the single source of truth for which
+  // third-party packages actually ship in main.js; scripts/licenses.mjs reads
+  // it to generate THIRD_PARTY_LICENSES.md.
+  if (result.metafile) {
+    fs.writeFileSync(
+      path.join(__dirname, ".build-metafile.json"),
+      JSON.stringify({ inputs: Object.keys(result.metafile.inputs), outputs: result.metafile.outputs }, null, 2),
+    );
+  }
 } else {
   const ctx = await esbuild.context(mainOptions);
   await ctx.watch();
