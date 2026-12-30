@@ -8,6 +8,7 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
     "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
     "test": "node --test tests/*.test.mjs && npm run test:upstream && npm run test:office",
     "test:upstream": "node vendor/any-viewer/scripts/fragment.test.mjs && node vendor/any-viewer/scripts/iwork.test.mjs && node vendor/any-viewer/scripts/links.test.mjs && node vendor/any-viewer/scripts/decode.test.mjs && node vendor/any-viewer/scripts/style-settings.test.mjs && node vendor/any-viewer/scripts/nav-contract.test.mjs",
     "test:office": "npm --prefix vendor/office-suite test",
