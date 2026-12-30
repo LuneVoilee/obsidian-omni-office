@@ -3,7 +3,8 @@ name: Build & Release
 on:
   push:
     tags:
-      - "*"
+      - "v*.*.*"
+      - "*.*.*"
   workflow_dispatch:
 
 permissions:
@@ -22,33 +23,41 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Validate manifest and versions against tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
+          if [[ "${TAG_VERSION}" != "${MANIFEST_VERSION}" ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) does not match manifest.json version (${MANIFEST_VERSION})."
+            exit 1
+          fi
+          if ! node -e "const v=require('./versions.json'); process.exit(v[process.argv[1]] ? 0 : 1)" "${MANIFEST_VERSION}"; then
+            echo "::error::versions.json has no mapping for ${MANIFEST_VERSION}."
+            exit 1
+          fi
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint, typecheck, test and build
-        run: |
-          npm run lint
-          npm run build
-          npm test
+      - name: Run quality gate
+        run: node scripts/preflight.mjs --skip-git-clean
 
-      - name: Verify built files and manifest consistency
+      - name: Verify release artifacts
+        shell: bash
         run: |
           for f in main.js manifest.json styles.css exceljs.js pptx.js docx-md.js; do
-            test -f "$f"
-          done
-          TAG="${GITHUB_REF#refs/tags/}"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            MANIFEST_VERSION=$(node -p "require('./manifest.json').version")
-            if [ "$TAG" != "$MANIFEST_VERSION" ]; then
-              echo "::error::Tag $TAG does not match manifest.json version $MANIFEST_VERSION"
+            if [[ ! -f "$f" ]]; then
+              echo "::error::Missing build artifact: $f"
               exit 1
             fi
-          fi
+          done
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: office-any-viewer-build
+          name: omni-office-release
           path: |
             main.js
             manifest.json
