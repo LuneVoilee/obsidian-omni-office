@@ -207,6 +207,7 @@ export class XlsxDocument {
   private originalWsDocs: Map<string, Document>;
   private sheetsMeta: SheetMeta[] = [];
   /** Loaded state per sheet id: cells whose content still matches are written verbatim. */
+  private readonly loadedSheetIds = new Set<string>();
   private baselineById = new Map<string, SheetData>();
   private wbDoc: Document | null = null;
   private wbRelsDoc: Document | null = null;
@@ -462,6 +463,8 @@ export class XlsxDocument {
             formatted,
             style,
             rawStyleIndex,
+            ...(formula && vEl && value != null && (vEl.textContent || cellType === "str")
+              ? { excelCache: { formula, value, error: cellType === "e" } } : {}),
           };
         }
       }
@@ -528,7 +531,10 @@ export class XlsxDocument {
     instance.stylesDoc = stylesDoc;
     instance.contentTypesDoc = contentTypesDoc;
     instance.readOnlyReasons = readOnlyReasons;
-    for (const s of sheets) instance.baselineById.set(s.id, cloneSheet(s));
+    for (const s of sheets) {
+      instance.loadedSheetIds.add(s.id);
+      instance.baselineById.set(s.id, cloneSheet(s));
+    }
     return instance;
   }
 
@@ -572,6 +578,21 @@ export class XlsxDocument {
       throw new Error(
         `This workbook was opened read-only (${this.readOnlyReasons[0]}) and cannot be saved safely.`
       );
+    }
+    for (const sheet of data.sheets) {
+      const original = this.baselineById.get(sheet.id);
+      if (original && original.name !== sheet.name) {
+        // Existing sheets can have opaque references in preserved package parts.
+        // Only allow an unreferenced sheet created by this session to be renamed.
+        const name = original.name.toLowerCase().replace(/'/g, "''");
+        const referenced = data.sheets.some(s => Object.values(s.cells).some(cell => {
+          const formula = cell.formula?.toLowerCase();
+          return formula?.includes(`${name}!`) || formula?.includes(`'${name}'!`);
+        }));
+        if (this.loadedSheetIds.has(sheet.id) || referenced) {
+          throw new Error("Unsafe worksheet rename: references cannot be migrated");
+        }
+      }
     }
     this.workbookData = data;
     if (!this.wbDoc || !this.wbRelsDoc) {

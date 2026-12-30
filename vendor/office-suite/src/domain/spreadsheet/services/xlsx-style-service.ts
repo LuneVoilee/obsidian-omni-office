@@ -428,6 +428,7 @@ export class XlsxStyleService {
   }
 
   private resolveNumberFormat(numFmtId: number): string | undefined {
+    if (numFmtId === 49) return "@";
     if (numFmtId === 0) return undefined;
     if (
       (numFmtId >= 5 && numFmtId <= 8) ||
@@ -453,7 +454,9 @@ export class XlsxStyleService {
     }
 
     const custom = this.numFmts.get(numFmtId);
+    if (custom === "@") return "@";
     if (custom) {
+      if (/^\$?0(?:\.0{1,15})?%?$/.test(custom)) return custom;
       if (custom.includes("$") || custom.includes("€") || custom.includes("£") || custom.includes("¥")) {
         return "currency";
       }
@@ -659,6 +662,14 @@ export class XlsxStyleService {
 
   private resolveNumFmtId(format?: string): number {
     if (!format) return 0;
+    if (format === "@" || format === "text") return 49;
+    if (/^\$?0(?:\.0{1,15})?%?$/.test(format)) {
+      for (const [id, code] of this.numFmts) if (code === format) return id;
+      let id = 164;
+      while (this.numFmts.has(id)) id++;
+      this.numFmts.set(id, format);
+      return id;
+    }
     switch (format) {
       case "currency":
         return 7;

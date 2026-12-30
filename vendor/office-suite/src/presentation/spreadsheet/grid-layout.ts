@@ -86,7 +86,7 @@ export function computeGridTableWidth(sheet: Pick<SheetData, "colCount" | "colWi
 }
 
 /** Apply the fixed table width and the workbook's merged-cell layout to a rendered grid. */
-export function applySheetGridLayout(table: HTMLTableElement, sheet: SheetData): void {
+export function applySheetGridLayout(table: HTMLTableElement, sheet: SheetData, row = 0, col = 0): void {
   table.setCssStyles({ width: `${computeGridTableWidth(sheet)}px` });
 
   const layout = computeGridMergeLayout(sheet.merges, sheet.rowCount, sheet.colCount);
@@ -94,7 +94,7 @@ export function applySheetGridLayout(table: HTMLTableElement, sheet: SheetData):
 
   const cells = new Map<string, HTMLTableCellElement>();
   table.querySelectorAll<HTMLTableCellElement>("td.sheet-cell[data-row][data-col]").forEach((td) => {
-    cells.set(cellKey(Number(td.dataset.row), Number(td.dataset.col)), td);
+    cells.set(cellKey(Number(td.dataset.row) - row, Number(td.dataset.col) - col), td);
   });
   for (const [key, span] of layout.spans) {
     const td = cells.get(key);

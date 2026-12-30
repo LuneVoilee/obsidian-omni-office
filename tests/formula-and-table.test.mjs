@@ -194,3 +194,28 @@ test("large ranges keep their size: COUNTIF blanks and INDEX beyond the populate
   // SUMIF over a sparse large range sums matching populated cells only.
   assert.equal(evalExpr('=SUMIF(A1:A20000,">0",A1:A20000)'), 1);
 });
+
+test("sparse million-row grid renders a bounded window and cancels an interrupted resize", () => {
+  const { document } = installFakeDom();
+  const container = document.createElement("div");
+  const sheet = spreadsheet.createDefaultSheet("a", "Sheet", 1048576, 16384);
+  sheet.cells["1048575,16383"] = { value: "last" };
+  sheet.rowHeights[300] = 60;
+  sheet.colWidths[10] = 128;
+  const grid = new SpreadsheetGrid();
+  const listeners = new Map();
+  document.addEventListener = (name, fn) => listeners.set(name, fn);
+  document.removeEventListener = (name, fn) => { if (listeners.get(name) === fn) listeners.delete(name); };
+  grid.render(container, sheet, {});
+  assert.ok(container.querySelectorAll("td").length < 2000);
+  grid.selectCell(1048575, 16383, sheet);
+  assert.equal(container.querySelector('td[data-row="1048575"][data-col="16383"]').textContent, "last");
+  assert.ok(container.querySelectorAll("td").length < 2000);
+  container.querySelector(".sheet-col-resizer").onmousedown({ preventDefault() {}, stopPropagation() {}, clientX: 100 });
+  assert.equal(listeners.size, 2);
+  listeners.get("mousemove")({ clientX: 120 });
+  grid.destroy();
+  assert.equal(listeners.size, 0);
+  assert.equal(container.onscroll, null);
+  assert.deepEqual(sheet.colWidths, { 10: 128 });
+});

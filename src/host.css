@@ -513,6 +513,24 @@
   background: var(--omni-bg);
 }
 
+/* Keep virtual scroll coordinates aligned with the declared row and column sizes. */
+[data-omni-surface].sheet-editor-root .sheet-virtual-canvas .sheet-table {
+  table-layout: fixed;
+  border-collapse: separate;
+  margin: 0;
+}
+
+[data-omni-surface].sheet-editor-root .sheet-virtual-canvas td.sheet-cell {
+  padding-block: 0;
+}
+
+.sheet-virtual-canvas .sheet-virtual-value {
+  display: block;
+  max-height: calc(var(--omni-visible-cell-height, 24px) - 2px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 [data-omni-surface].sheet-editor-root .sheet-table {
   background: var(--omni-table-bg);
   color: var(--omni-table-fg);

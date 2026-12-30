@@ -1,9 +1,10 @@
-import { CellCoord, coordToA1, a1ToCoord, CellData } from "../../domain/spreadsheet";
+import { cellEditText, CellCoord, coordToA1, a1ToCoord, CellData } from "../../domain/spreadsheet";
 
 export interface FormulaBarDelegate {
   onAddressEnter(coord: CellCoord): void;
   onFormulaInput(value: string): void;
   onFormulaEnter(): void;
+  onFormulaBlur(): void;
 }
 
 export class FormulaBar {
@@ -42,6 +43,7 @@ export class FormulaBar {
       placeholder: "Enter value or formula (=SUM(A1:B5))",
     });
 
+    this.formulaInput.onblur = () => delegate.onFormulaBlur();
     this.formulaInput.oninput = () => {
       delegate.onFormulaInput(this.formulaInput!.value);
     };
@@ -58,13 +60,7 @@ export class FormulaBar {
       this.cellAddressInput.value = coordToA1(activeCoord.row, activeCoord.col);
     }
     if (this.formulaInput) {
-      if (cell) {
-        this.formulaInput.value =
-          cell.formula ||
-          (cell.value !== undefined && cell.value !== null ? String(cell.value) : "");
-      } else {
-        this.formulaInput.value = "";
-      }
+      this.formulaInput.value = cellEditText(cell);
     }
   }
 

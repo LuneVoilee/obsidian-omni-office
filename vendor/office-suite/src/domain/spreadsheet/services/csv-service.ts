@@ -53,10 +53,7 @@ function detectDelimiter(text: string): string {
 }
 
 export class CsvService {
-  parse(text: string, delimiter?: string): WorkbookData {
-    // Detect delimiter if not provided (ignore commas inside quoted fields).
-    if (!delimiter) delimiter = detectDelimiter(text);
-
+  parseRows(text: string, delimiter: string, clipboard = false): CsvSourceRow[] {
     const sourceRows: CsvSourceRow[] = [];
     let currentFields: CsvSourceRow["fields"] = [];
     let currentRaw = "";
@@ -102,7 +99,7 @@ export class CsvService {
           continue;
         }
       } else {
-        if (char === '"') {
+        if (char === '"' && (!clipboard || currentRaw === "")) {
           inQuotes = true;
           rowStarted = true;
           currentRaw += char;
@@ -131,15 +128,22 @@ export class CsvService {
       }
     }
 
-    if (rowStarted || currentFields.length > 0 || currentRaw.length > 0 || currentDecoded.length > 0) {
+    if (clipboard || rowStarted || currentFields.length > 0 || currentRaw.length > 0 || currentDecoded.length > 0) {
       pushRow("");
     }
 
+    return sourceRows;
+  }
+
+  parse(text: string, delimiter?: string): WorkbookData {
+    if (!delimiter) delimiter = detectDelimiter(text);
+    const sourceRows = this.parseRows(text, delimiter);
     const firstRowEnd = sourceRows.find((r) => r.end)?.end;
     const eol = firstRowEnd || "\n";
     const trailingNewline = sourceRows.length > 0 && sourceRows[sourceRows.length - 1].end !== "";
 
-    const maxCols = Math.max(10, ...sourceRows.map((r) => r.fields.length));
+    let maxCols = 10;
+    for (const row of sourceRows) maxCols = Math.max(maxCols, row.fields.length);
     const maxRows = Math.max(25, sourceRows.length + 5);
 
     const sheetCells: SheetData["cells"] = {};

@@ -1,3 +1,4 @@
+import { formatCellValue } from "../models/cell";
 import type { CellData, CellValue } from "../models/cell";
 import type { SheetData, WorkbookData } from "../models/workbook";
 import { parseFormula, type BinaryOperator, type FormulaNode } from "./parser";
@@ -52,6 +53,8 @@ interface EvalState {
 }
 
 interface EvalContext {
+  // Scoped to this formula, including nested calls but not referenced cells.
+  unsupported?: boolean;
   state: EvalState;
   sheet: SheetData;
 }
@@ -151,7 +154,17 @@ function getCellValue(sheet: SheetData, row: number, col: number, state: EvalSta
   let result: Value;
   try {
     const ast = getAst(cell.formula);
-    const evaluated = evaluateNode(ast, { state, sheet });
+    const ctx: EvalContext = { state, sheet };
+    const evaluated = evaluateNode(ast, ctx);
+    const imported = cell.excelCache;
+    if (ctx.unsupported && imported?.formula === cell.formula) {
+      const value = imported.error ? err(String(imported.value)) : imported.value;
+      cache.set(key, value);
+      cell.value = imported.value;
+      cell.formatted = typeof imported.value === "number" && !cell.style?.numberFormat
+        ? String(imported.value) : formatDisplayValue(value, cell.style?.numberFormat, state.workbook?.date1904);
+      return value;
+    }
     let scalar = scalarize(evaluated, state);
     if (scalar === undefined || scalar === null) scalar = 0;
     result = scalar;
@@ -191,7 +204,7 @@ export function formatDisplayValue(value: Value, numberFormat?: string, date1904
     if (numberFormat === "date") {
       return serialToDateString(value, date1904);
     }
-    return value.toLocaleString();
+    return formatCellValue(value, numberFormat);
   }
   return String(value);
 }
@@ -218,6 +231,7 @@ function evaluateNode(node: FormulaNode, ctx: EvalContext): EvalResult {
     case "blank":
       return undefined;
     case "name":
+      ctx.unsupported = true;
       return err("#NAME?");
     case "ref": {
       const target = resolveSheet(node.sheet, ctx);
@@ -1948,7 +1962,10 @@ registerFunction("NOW", nowFunc);
 
 function evaluateFunction(name: string, args: FormulaNode[], ctx: EvalContext): Value {
   const fn = FUNCTIONS.get(name.toUpperCase());
-  if (!fn) return err("#NAME?");
+  if (!fn) {
+    ctx.unsupported = true;
+    return err("#NAME?");
+  }
   try {
     const result = fn(args, ctx);
     if (result instanceof FormulaError) return result;

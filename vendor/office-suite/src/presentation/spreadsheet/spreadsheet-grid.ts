@@ -1,9 +1,11 @@
+import { GridAxis } from "./grid-axis";
 import {
   SheetData,
   WorkbookData,
   CellCoord,
   CellRange,
   CellData,
+  cellEditText,
   cellKey,
   coordToA1,
   evaluateSheetFormulas,
@@ -38,7 +40,13 @@ export class SpreadsheetGrid {
   private readonly onWindowMouseUp = (): void => {
     this.isSelecting = false;
   };
-  private mouseUpBound = false;
+  private selectionWindow?: Window;
+  private cancelDrag?: () => void;
+  private reveal?: (row: number, col: number) => void;
+  private resize?: ResizeObserver;
+  private finishEdit?: () => void;
+  private sheet?: SheetData;
+
 
   render(
     container: HTMLElement,
@@ -46,14 +54,68 @@ export class SpreadsheetGrid {
     delegate: SpreadsheetGridDelegate,
     workbook?: WorkbookData
   ): void {
+    const same = this.sheet === sheet;
+    if (this.sheet && !same && this.sheet.id !== sheet.id) {
+      this.activeCell = { row: 0, col: 0 };
+      this.selectionRange = { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
+    }
+    const top = same ? container.scrollTop || 0 : 0;
+    const left = same ? container.scrollLeft || 0 : 0;
+    this.unbind();
+    this.sheet = sheet;
     this.container = container;
     container.empty();
-
     evaluateSheetFormulas(sheet, workbook);
     this.bindWindowMouseUp();
+    this.bindKeyboardEvents(container, sheet, delegate);
+    const rows = new GridAxis(sheet.rowCount, 24, sheet.rowHeights);
+    const cols = new GridAxis(sheet.colCount, 85, sheet.colWidths);
+    if (sheet.rowCount * sheet.colCount <= 5000) {
+      this.paint(container, sheet, delegate, 0, 0, rows.count, cols.count, 0, 0);
+      container.scrollTop = top;
+      container.scrollLeft = left;
+      return;
+    }
+    const canvas = container.createDiv({ cls: "sheet-virtual-canvas" });
+    canvas.setCssStyles({ position: "relative", width: `${45 + cols.offset(cols.count)}px`, height: `${24 + rows.offset(rows.count)}px` });
+    container.scrollTop = top;
+    container.scrollLeft = left;
+    let r0 = -1, c0 = -1, r1 = -1, c1 = -1;
+    const update = () => {
+      if (this.container !== container || this.sheet !== sheet) return;
+      const y = container.scrollTop || 0, x = container.scrollLeft || 0;
+      const first = rows.at(y), start = cols.at(x);
+      const last = rows.at(y + (container.clientHeight || 720));
+      const end = cols.at(x + (container.clientWidth || 1200));
+      if (first >= r0 && start >= c0 && last < r1 && end < c1) return;
+      if (this.finishEdit) { this.finishEdit(); return; }
+      this.cancelDrag?.();
+      r0 = Math.max(0, first - 8);
+      c0 = Math.max(0, start - 4);
+      r1 = Math.min(rows.count, last + 10);
+      c1 = Math.min(cols.count, end + 6);
+      canvas.empty();
+      this.paint(canvas, sheet, delegate, r0, c0, r1, c1, rows.offset(r0), cols.offset(c0));
+    };
+    this.reveal = (r, c) => {
+      const y = rows.offset(r), x = cols.offset(c);
+      if (y < container.scrollTop || rows.offset(r + 1) + 24 > container.scrollTop + (container.clientHeight || 720)) container.scrollTop = y;
+      if (x < container.scrollLeft || cols.offset(c + 1) + 45 > container.scrollLeft + (container.clientWidth || 1200)) container.scrollLeft = x;
+      update();
+    };
+    container.onscroll = update;
+    if (typeof ResizeObserver !== "undefined") {
+      this.resize = new ResizeObserver(update);
+      this.resize.observe(container);
+    }
+    update();
+  }
 
+  private paint(container: HTMLElement, sheet: SheetData, delegate: SpreadsheetGridDelegate,
+                r0: number, c0: number, r1: number, c1: number, top: number, left: number): void {
     const table = container.createEl("table", { cls: "sheet-table omni-table" });
     this.tableEl = table;
+    if (this.reveal) table.setCssStyles({ position: "absolute", top: `${top}px`, left: `${left}px` });
 
     // Header Row (A, B, C...)
     const thead = table.createEl("thead");
@@ -66,7 +128,7 @@ export class SpreadsheetGrid {
       delegate.onSelectionChange(this.activeCell, this.selectionRange);
     };
 
-    for (let c = 0; c < sheet.colCount; c++) {
+    for (let c = c0; c < c1; c++) {
       const th = headerRow.createEl("th", { cls: "sheet-col-header" });
       th.setText(coordToA1(0, c).replace(/\d+/, ""));
       const width = sheet.colWidths[c] || 85;
@@ -75,13 +137,13 @@ export class SpreadsheetGrid {
       // Col resize handle
       if (!this.readOnly) {
         const resizer = th.createDiv({ cls: "sheet-col-resizer" });
-        this.bindColResizer(resizer, c, sheet, delegate);
+        this.bindResizer(resizer, c, true, sheet, delegate);
       }
     }
 
     // Body Rows
     const tbody = table.createEl("tbody");
-    for (let r = 0; r < sheet.rowCount; r++) {
+    for (let r = r0; r < r1; r++) {
       const tr = tbody.createEl("tr");
       const rowHeight = sheet.rowHeights[r] || 24;
       tr.style.height = `${rowHeight}px`;
@@ -91,10 +153,10 @@ export class SpreadsheetGrid {
       rowTh.setText(String(r + 1));
       if (!this.readOnly) {
         const rowResizer = rowTh.createDiv({ cls: "sheet-row-resizer" });
-        this.bindRowResizer(rowResizer, r, sheet, delegate);
+        this.bindResizer(rowResizer, r, false, sheet, delegate);
       }
 
-      for (let c = 0; c < sheet.colCount; c++) {
+      for (let c = c0; c < c1; c++) {
         const td = tr.createEl("td", { cls: "sheet-cell" });
         td.dataset.row = String(r);
         td.dataset.col = String(c);
@@ -104,47 +166,80 @@ export class SpreadsheetGrid {
 
         this.applyCellStylesToDOM(td, sheet.cells[cellKey(r, c)]);
         this.renderCellContent(td, sheet.cells[cellKey(r, c)]);
-
-        // Events
-        td.onmousedown = (e) => {
-          if (e.button !== 0) return;
-          this.isSelecting = true;
-          this.selectCell(r, c, sheet, e.shiftKey);
-          delegate.onSelectionChange(this.activeCell, this.selectionRange);
-        };
-
-        td.onmouseenter = () => {
-          if (this.isSelecting) {
-            this.expandSelectionTo(r, c);
-            delegate.onSelectionChange(this.activeCell, this.selectionRange);
-          }
-        };
-
-        td.ondblclick = () => {
-          if (this.readOnly) return;
-          this.startInCellEdit(r, c, td, sheet, delegate);
-        };
       }
     }
-
-    applySheetGridLayout(table, sheet);
-
+    const target = (event: MouseEvent) => (event.target as HTMLElement).closest<HTMLTableCellElement>("td.sheet-cell");
+    table.onmousedown = event => {
+      const td = target(event);
+      if (!td || event.button !== 0 || this.isEditing) return;
+      this.isSelecting = true;
+      this.selectCell(Number(td.dataset.row), Number(td.dataset.col), sheet, event.shiftKey);
+      delegate.onSelectionChange(this.activeCell, this.selectionRange);
+    };
+    table.onmouseover = event => {
+      if (!this.isSelecting) return;
+      const td = target(event);
+      if (!td) return;
+      this.expandSelectionTo(Number(td.dataset.row), Number(td.dataset.col));
+      delegate.onSelectionChange(this.activeCell, this.selectionRange);
+    };
+    table.ondblclick = event => {
+      const td = target(event);
+      if (td && !this.isEditing) this.startInCellEdit(Number(td.dataset.row), Number(td.dataset.col), td, sheet, delegate);
+    };
+    const colWidths: Record<number, number> = {};
+    for (let c = c0; c < c1; c++) colWidths[c - c0] = sheet.colWidths[c];
+    const merges = sheet.merges?.filter(m => m.startRow >= r0 && m.startCol >= c0 && m.startRow < r1 && m.startCol < c1)
+      .map(m => ({ startRow: m.startRow - r0, endRow: m.endRow - r0, startCol: m.startCol - c0, endCol: m.endCol - c0 }));
+    applySheetGridLayout(table, { ...sheet, rowCount: r1 - r0, colCount: c1 - c0, colWidths, merges }, r0, c0);
+    if (this.reveal) {
+      // A wrapped or oversized value must not push subsequent rows below their scroll offsets.
+      table.querySelectorAll<HTMLTableCellElement>("td.sheet-cell").forEach(td => {
+        if (!td.textContent) return;
+        const r = Number(td.dataset.row);
+        let height = 0;
+        for (let i = 0; i < (td.rowSpan || 1); i++) height += sheet.rowHeights[r + i] || 24;
+        td.style.setProperty("--omni-visible-cell-height", `${height}px`);
+      });
+    }
     this.updateSelectionHighlights();
-    this.bindKeyboardEvents(container, sheet, delegate);
+  }
+
+  commitEdit(): void { this.finishEdit?.(); }
+
+  private unbind(): void {
+    this.cancelDrag?.();
+    this.resize?.disconnect();
+    this.resize = undefined;
+    this.reveal = undefined;
+    this.finishEdit = undefined;
+    this.isEditing = false;
+    if (this.container) this.container.onscroll = this.container.onkeydown = null;
   }
 
   private bindWindowMouseUp(): void {
-    if (this.mouseUpBound) return;
-    this.mouseUpBound = true;
-    window.addEventListener("mouseup", this.onWindowMouseUp);
+    const win = this.container?.ownerDocument?.defaultView ?? window;
+    if (this.selectionWindow === win) return;
+    this.releaseSelectionWindow();
+    this.selectionWindow = win;
+    win.addEventListener("mouseup", this.onWindowMouseUp);
+    win.addEventListener("blur", this.onWindowMouseUp);
+  }
+
+  private releaseSelectionWindow(): void {
+    this.selectionWindow?.removeEventListener("mouseup", this.onWindowMouseUp);
+    this.selectionWindow?.removeEventListener("blur", this.onWindowMouseUp);
+    this.selectionWindow = undefined;
+    this.isSelecting = false;
   }
 
   /** Release global listeners and DOM references when the owning view closes. */
   destroy(): void {
-    if (this.mouseUpBound) {
-      window.removeEventListener("mouseup", this.onWindowMouseUp);
-      this.mouseUpBound = false;
-    }
+    this.unbind();
+    this.releaseSelectionWindow();
+    this.sheet = undefined;
+    this.activeCell = { row: 0, col: 0 };
+    this.selectionRange = { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
     this.container = null;
     this.tableEl = null;
     this.isSelecting = false;
@@ -154,6 +249,12 @@ export class SpreadsheetGrid {
   renderCellContent(td: HTMLTableCellElement, cell?: CellData): void {
     if (!cell) {
       td.setText("");
+      return;
+    }
+    if (this.reveal) {
+      td.empty();
+      const content = td.createSpan({ cls: "sheet-virtual-value" });
+      content.setText(String(cell.formatted || cell.value || (cell.value === 0 || cell.value === false ? cell.value : cell.formula ?? "")));
       return;
     }
     if (cell.formatted !== undefined && cell.formatted !== null && cell.formatted !== "") {
@@ -240,6 +341,7 @@ export class SpreadsheetGrid {
     row = Math.max(0, Math.min(sheet.rowCount - 1, row));
     col = Math.max(0, Math.min(sheet.colCount - 1, col));
 
+    this.reveal?.(row, col);
     this.activeCell = { row, col };
     if (!extend) {
       this.selectionRange = { startRow: row, startCol: col, endRow: row, endCol: col };
@@ -299,13 +401,12 @@ export class SpreadsheetGrid {
     this.isEditing = true;
     const key = cellKey(row, col);
     const cell = sheet.cells[key];
-    const initialText =
-      initialChar !== undefined
-        ? initialChar
-        : cell?.formula || (cell?.value !== undefined && cell?.value !== null ? String(cell.value) : "");
+    const initialText = cellEditText(cell);
 
     td.empty();
-    const input = td.createEl("input", { type: "text", cls: "sheet-cell-editor", value: initialText });
+    const input = td.createEl("input", { type: "text", cls: "sheet-cell-editor", value: initialChar ?? initialText });
+    // A single-line HTML input normalizes embedded line breaks.
+    const unchanged = initialChar === undefined ? input.value : initialText;
     input.focus();
     if (initialChar === undefined) {
       input.select();
@@ -316,9 +417,15 @@ export class SpreadsheetGrid {
     const finishEdit = () => {
       if (!this.isEditing) return;
       this.isEditing = false;
+      this.finishEdit = undefined;
+      if (input.value === unchanged) {
+        this.renderCellContent(td, cell);
+        return;
+      }
       delegate.onCellEditFinished(row, col, input.value);
     };
 
+    this.finishEdit = finishEdit;
     input.onblur = finishEdit;
     input.onkeydown = (e) => {
       e.stopPropagation();
@@ -328,7 +435,9 @@ export class SpreadsheetGrid {
         delegate.onSelectionChange(this.activeCell, this.selectionRange);
       } else if (e.key === "Escape") {
         this.isEditing = false;
-        this.render(this.container!, sheet, delegate);
+        this.finishEdit = undefined;
+        this.renderCellContent(td, cell);
+        this.container?.focus();
       } else if (e.key === "Tab") {
         e.preventDefault();
         finishEdit();
@@ -420,61 +529,37 @@ export class SpreadsheetGrid {
     };
   }
 
-  private bindColResizer(
-    resizer: HTMLElement,
-    colIdx: number,
-    sheet: SheetData,
-    delegate: SpreadsheetGridDelegate
-  ): void {
-    resizer.onmousedown = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startX = e.clientX;
-      const startWidth = sheet.colWidths[colIdx] || 85;
-
-      const onMouseMove = (moveEv: MouseEvent) => {
-        const newWidth = Math.max(30, startWidth + (moveEv.clientX - startX));
-        sheet.colWidths[colIdx] = newWidth;
-        this.render(this.container!, sheet, delegate);
+  private bindResizer(handle: HTMLElement, index: number, column: boolean, sheet: SheetData, delegate: SpreadsheetGridDelegate): void {
+    handle.onmousedown = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.cancelDrag?.();
+      const document = handle.ownerDocument;
+      const win = document.defaultView ?? window;
+      const initial = column ? sheet.colWidths[index] || 85 : sheet.rowHeights[index] || 24;
+      let size = initial;
+      const move = (e: MouseEvent) => {
+        const delta = column ? e.clientX - event.clientX : e.clientY - event.clientY;
+        size = Math.max(column ? 30 : 18, initial + delta);
+        handle.style.transform = `${column ? "translateX" : "translateY"}(${size - initial}px)`;
       };
-
-      const onMouseUp = () => {
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", onMouseUp);
-        delegate.onColumnResized(colIdx, sheet.colWidths[colIdx]);
+      const cancel = () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", finish);
+        win.removeEventListener("blur", cancel);
+        handle.style.transform = "";
+        this.cancelDrag = undefined;
       };
-
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", onMouseUp);
-    };
-  }
-
-  private bindRowResizer(
-    resizer: HTMLElement,
-    rowIdx: number,
-    sheet: SheetData,
-    delegate: SpreadsheetGridDelegate
-  ): void {
-    resizer.onmousedown = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startY = e.clientY;
-      const startHeight = sheet.rowHeights[rowIdx] || 24;
-
-      const onMouseMove = (moveEv: MouseEvent) => {
-        const newHeight = Math.max(18, startHeight + (moveEv.clientY - startY));
-        sheet.rowHeights[rowIdx] = newHeight;
-        this.render(this.container!, sheet, delegate);
+      const finish = () => {
+        cancel();
+        if (size === initial || this.sheet !== sheet) return;
+        if (column) delegate.onColumnResized(index, size);
+        else delegate.onRowResized(index, size);
       };
-
-      const onMouseUp = () => {
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", onMouseUp);
-        delegate.onRowResized(rowIdx, sheet.rowHeights[rowIdx]);
-      };
-
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", onMouseUp);
+      this.cancelDrag = cancel;
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", finish);
+      win.addEventListener("blur", cancel);
     };
   }
 }

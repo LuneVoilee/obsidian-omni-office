@@ -36,8 +36,10 @@ export function repairStylesCellStyleXfs(xml: string): string {
   const block = /<cellStyleXfs\b[^>]*\/>|<cellStyleXfs\b[^>]*>[\s\S]*?<\/cellStyleXfs>/.exec(xml);
   if (!block || !/\bcount="0"/.test(block[0])) return xml;
 
-  const referenced = Array.from(xml.matchAll(/<cellStyle\b[^>]*\bxfId="(\d+)"/g), (m) => Number(m[1]));
-  const count = referenced.length > 0 ? Math.max(...referenced) + 1 : 1;
+  let count = 1;
+  for (const match of xml.matchAll(/<cellStyle\b[^>]*\bxfId="(\d+)"/g)) {
+    count = Math.max(count, Number(match[1]) + 1);
+  }
   const baseXfs = Array.from(
     { length: count },
     () => '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
