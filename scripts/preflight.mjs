@@ -116,7 +116,7 @@ if (!versions) {
   }
   // Obsidian expects the Release tag to equal manifest.version (no `v`
   // prefix). Legacy `vX.Y.Z` tags and tags imported from an upstream remote
-  // (`refs/remotes/upstream-*/tags/*`) are not OmniOffice release tags.
+  // (`refs/remotes/upstream-*/tags/*`) are not Omni Office release tags.
   try {
     const localTags = execSync("git tag -l", { cwd: root, encoding: "utf8", shell: true })
       .split(/\r?\n/)
@@ -125,9 +125,9 @@ if (!versions) {
     const stray = [];
     const ignoredUpstream = [];
     for (const tag of localTags) {
-      // OmniOffice release namespace: bare `X.Y.Z`.
+      // Omni Office release namespace: bare `X.Y.Z`.
       if (/^\d+\.\d+\.\d+$/.test(tag)) continue;
-      // Legacy pre-1.0 OmniOffice tags used a `v` prefix; they do not collide
+      // Legacy pre-1.0 Omni Office tags used a `v` prefix; they do not collide
       // with the bare `X.Y.Z` release namespace.
       if (/^v\d+\.\d+\.\d+$/.test(tag)) continue;
       let fromUpstream = false;

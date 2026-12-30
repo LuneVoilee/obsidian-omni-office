@@ -27,7 +27,7 @@ import { renderPdfEmbed } from "./renderers/pdf";
 import { renderPptxEmbed } from "./renderers/pptx";
 import { renderSheetEmbed } from "./renderers/sheet";
 
-/** Unclaimed Obsidian embed spans that may belong to OmniOffice. */
+/** Unclaimed Obsidian embed spans that may belong to Omni Office. */
 export const UNCLAIMED_EMBED_SELECTOR =
   ".internal-embed:not(.omni-embed-done):not(.omni-embed-skip)";
 
@@ -125,7 +125,7 @@ function isKindEnabled(plugin: OmniOfficePlugin, kind: OmniFragmentKind): boolea
     case "pptx":
       return embeds.enablePptx;
     case "pdf":
-      // PDF embeds are only ours while OmniOffice owns the PDF extension; when
+      // PDF embeds are only ours while Omni Office owns the PDF extension; when
       // ownership is handed back, Obsidian's native embed must take over.
       return embeds.enablePdf && Boolean(plugin.settings.pdfOwned);
   }
@@ -302,7 +302,7 @@ export class EmbedController {
   /** Re-claim or release embeds after embed settings change. */
   refreshSettings(): void {
     if (this.disposed) return;
-    // Release every record without touching non-OmniOffice content, then let
+    // Release every record without touching non-Omni Office content, then let
     // the normal sweep re-create records from the current settings (headers,
     // height token, row/col caps, per-format toggles, native PDF fallback).
     let released = false;
@@ -414,7 +414,7 @@ export class EmbedController {
   }
 
   /**
-   * Clear everything OmniOffice added to a span so it looks unclaimed again
+   * Clear everything Omni Office added to a span so it looks unclaimed again
    * and Obsidian's native embed pipeline can load it.
    */
   private resetSpanForReclaim(span: HTMLElement): void {
@@ -425,7 +425,7 @@ export class EmbedController {
       delete span.dataset.omniEmbedState;
       delete span.dataset.omniEmbedPending;
       // The root was already removed by disposeRecord. Native Obsidian content
-      // was destroyed when OmniOffice claimed the span, so request a rebuild.
+      // was destroyed when Omni Office claimed the span, so request a rebuild.
     } catch {
       /* detached node */
     }
@@ -611,7 +611,7 @@ export class EmbedController {
     const ext = extensionOfSource(src);
     const kind = kindForExtension(ext);
     if (!kind) return; // Markdown / image / PDF-native etc.: not ours.
-    // When OmniOffice's PDF preview is disabled, leave `.pdf` embeds entirely
+    // When Omni Office's PDF preview is disabled, leave `.pdf` embeds entirely
     // to Obsidian's native PDF embed instead of replacing them with a card.
     if (kind === "pdf" && !isKindEnabled(this.plugin, "pdf")) return;
     if (
@@ -872,7 +872,7 @@ export class EmbedController {
       record.root.dataset.omniState = "ready";
     } catch (err) {
       if (ctx.isStale()) return;
-      console.warn("[OmniOffice] embed render failed:", err);
+      console.warn("[Omni Office] embed render failed:", err);
       const message = String((err as Error)?.message ?? err);
       clearChildren(record.stage);
       record.stage.appendChild(
@@ -972,7 +972,7 @@ export class EmbedController {
       try {
         fn();
       } catch (err) {
-        console.warn("[OmniOffice] embed disposer failed:", err);
+        console.warn("[Omni Office] embed disposer failed:", err);
       }
     }
 

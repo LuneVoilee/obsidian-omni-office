@@ -1,7 +1,7 @@
 {
   "name": "omni-office",
   "version": "1.0.0",
-  "description": "OmniOffice: single-engine viewer & editor for Word, Excel, PowerPoint, CSV/TSV and PDF files with read-only inline embeds and a unified skin system.",
+  "description": "Omni Office: single-engine viewer & editor for Word, Excel, PowerPoint, CSV/TSV and PDF files with read-only inline embeds and a unified skin system.",
   "private": true,
   "main": "main.js",
   "scripts": {

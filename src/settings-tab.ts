@@ -17,7 +17,7 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
 }
 
 /**
- * Single OmniOffice settings page. Five groups cover language, appearance &
+ * Single Omni Office settings page. Five groups cover language, appearance &
  * skins (including the shared table style layer), inline embeds, format
  * ownership / PDF and PowerPoint defaults. Every control reads and writes the
  * nested OmniOfficeSettings object directly through `getControlValue` /

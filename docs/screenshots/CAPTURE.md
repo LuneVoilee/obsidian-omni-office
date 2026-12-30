@@ -9,7 +9,7 @@ Files currently referenced by `README.md` / `README.zh-CN.md`:
 
 ## Real UI screenshots to capture from a deployed build
 
-Capture these in Obsidian after reloading with **OmniOffice** enabled and save
+Capture these in Obsidian after reloading with **Omni Office** enabled and save
 them into `docs/screenshots/`, then insert them into both READMEs right after
 the existing screenshot entry using matching captions (verify every `![](...)`
 path exists — the preflight gate fails on dead image links):
@@ -22,8 +22,8 @@ path exists — the preflight gate fails on dead image links):
 - `skin-compare.png` — the same spreadsheet shown with `office-native` vs
   `compact-flat` skin, and `light` vs `dark` paper.
 - `table-styles.png` — a sheet embed in `spreadsheet`, `horizontal` and
-  `minimal` table styles (Settings → OmniOffice → Appearance & Skins).
-- `settings-panel.png` — the single **OmniOffice** settings tab showing its
+  `minimal` table styles (Settings → Omni Office → Appearance & Skins).
+- `settings-panel.png` — the single **Omni Office** settings tab showing its
   five groups.
 - `style-settings.png` — the Style Settings plugin panel listing the
-  `OmniOffice` token group.
+  `Omni Office` token group.

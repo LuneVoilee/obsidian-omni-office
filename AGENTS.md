@@ -1,6 +1,6 @@
-# AGENTS.md — OmniOffice（单引擎二次开发仓库）
+# AGENTS.md — Omni Office（单引擎二次开发仓库）
 
-本仓库是单一 Obsidian 插件 **OmniOffice**（id `omni-office`，v1.0.0 起）：
+本仓库是单一 Obsidian 插件 **Omni Office**（id `omni-office`，v1.0.0 起）：
 
 - 唯一底层引擎：Office Suite（GPL-3.0-or-later）→ `vendor/office-suite`（remote `upstream-office-suite`，branch `main`）。
 - `.docx/.xlsx/.csv/.tsv/.pptx/.pdf` 的标签页编辑与 `![[...]]` 只读内嵌全部共用该引擎。Any Viewer 已移除（MIT 版权声明保留在 `THIRD_PARTY_NOTICES.md`）。
@@ -12,7 +12,7 @@
 2. 二开功能写 `src/`；调整上游行为优先用宿主包装：`src/views.ts` 的四个视图子类 + `src/main.ts` 的 `HostBridge`（实现 `OfficeHost`）。
 3. **硬红线**：`main.js` 与 `package.json` 生产依赖不得出现 `docx-preview`、`exceljs`、`xlsx`/`SheetJS`、`pptx-preview`、`mammoth`、`turndown`；不得新增第二个渲染器或恢复 Any Viewer。
 4. **单一写入方**：扩展名映射只由 `ExtensionOwnership`（`src/core/extensions.ts`）写入；皮肤只通过 `--omni-*` + `data-omni-*` 生效，绝不在皮肤路径改写 `.xlsx` XML 样式。
-5. 命令统一 `OmniOffice:` 前缀，设置只保留 `OmniOfficeSettingTab` 一个标签页。
+5. 命令统一 `Omni Office:` 前缀，设置只保留 `OmniOfficeSettingTab` 一个标签页。
 
 ## 交付前必跑门禁
 

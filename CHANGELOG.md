@@ -50,7 +50,7 @@ Single-engine architecture, unified skin system, and read-only inline embeds.
   full disposal — records, observers per document, vault/workspace events,
   PDF tasks and DOM — when nodes are removed (including ancestor-only removal),
   on layout/leaf changes, or on plugin unload.
-- PDF embeds stay with Obsidian's native embed when OmniOffice's PDF preview or
+- PDF embeds stay with Obsidian's native embed when Omni Office's PDF preview or
   PDF ownership is turned off, and already-claimed PDF embeds are released back
   to the native renderer.
 - Size syntax `|300`, `|x200`, `|300x200` and `|width:50%`; fragment badges and
@@ -97,7 +97,7 @@ Single-engine architecture, unified skin system, and read-only inline embeds.
 
 ### Settings, commands and ownership
 
-- Single settings tab **OmniOffice** with five groups: General & Language,
+- Single settings tab **Omni Office** with five groups: General & Language,
   Appearance & Skins, Inline Embeds, Formats & PDF, Presentation.
 - Settings changes apply to already-open content: skin/paper tokens refresh live,
   embed height and row/column caps re-render live embeds, per-format embed
@@ -108,7 +108,7 @@ Single-engine architecture, unified skin system, and read-only inline embeds.
   contract (`getTypeByExtension` / `registerExtensions`), records the original
   mapping, only releases mappings it still owns, and restores Obsidian's native
   `pdf` view at unload.
-- All 13 commands use the `OmniOffice:` prefix; legacy command ids and names
+- All 13 commands use the `Omni Office:` prefix; legacy command ids and names
   removed.
 - Deep links: tab opening reuses an existing leaf for the same file, hands the
   fragment to the view once ready via `applyFragment()` / ephemeral state

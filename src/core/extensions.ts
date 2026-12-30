@@ -13,14 +13,14 @@ export interface ExtensionSyncResult {
  * Matches Obsidian's real ViewRegistry contract: `extensionMap` is a plain
  * object (not a Map) and `getTypeByExtension(ext)` is the authoritative owner
  * query. Every claim is verified through that query, every release checks that
- * the current owner is still OmniOffice before unregistering, and a replaced
+ * the current owner is still Omni Office before unregistering, and a replaced
  * native `.pdf` mapping is only restored when it was actually replaced by us.
  */
 export class ExtensionOwnership {
   private readonly claims = new Map<string, string>();
   private readonly registry: ViewRegistryInternal | null;
   private lastConflictKey = "";
-  /** Original owner recorded when OmniOffice replaces an existing `.pdf` mapping. */
+  /** Original owner recorded when Omni Office replaces an existing `.pdf` mapping. */
   private replacedOriginal: { ext: string; viewType: string | undefined } | null = null;
 
   constructor(
@@ -54,7 +54,7 @@ export class ExtensionOwnership {
     return Boolean(this.registry && typeof this.registry.registerExtensions === "function");
   }
 
-  /** Restore the exact mapping that existed before OmniOffice took `.pdf`. */
+  /** Restore the exact mapping that existed before Omni Office took `.pdf`. */
   private restoreReplacedPdf(onlyIfReleasedByUs: boolean): void {
     const original = this.replacedOriginal;
     if (!original) {
@@ -65,7 +65,7 @@ export class ExtensionOwnership {
         try {
           this.registry?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
         } catch (err) {
-          console.warn("[OmniOffice] failed to restore native pdf view:", err);
+          console.warn("[Omni Office] failed to restore native pdf view:", err);
         }
       } else if (current === NATIVE_PDF_VIEW_TYPE) {
         /* already native */
@@ -87,7 +87,7 @@ export class ExtensionOwnership {
         try {
           this.registry?.unregisterExtensions?.(["pdf"]);
         } catch (err) {
-          console.warn("[OmniOffice] failed to clear temporary pdf mapping:", err);
+          console.warn("[Omni Office] failed to clear temporary pdf mapping:", err);
         }
       }
       this.replacedOriginal = null;
@@ -103,7 +103,7 @@ export class ExtensionOwnership {
       try {
         this.registry?.registerExtensions?.(["pdf"], original.viewType);
       } catch (err) {
-        console.warn("[OmniOffice] failed to restore original pdf view:", err);
+        console.warn("[Omni Office] failed to restore original pdf view:", err);
       }
     }
     this.replacedOriginal = null;
@@ -132,7 +132,7 @@ export class ExtensionOwnership {
         try {
           this.registry?.unregisterExtensions?.(ownedByUs);
         } catch (err) {
-          console.warn("[OmniOffice] unregisterExtensions failed:", err);
+          console.warn("[Omni Office] unregisterExtensions failed:", err);
         }
       }
       if (stale.includes("pdf") && !desired.has("pdf")) {
@@ -177,7 +177,7 @@ export class ExtensionOwnership {
         try {
           this.registry?.unregisterExtensions?.([ext]);
         } catch (err) {
-          console.warn(`[OmniOffice] could not release existing .${ext}:`, err);
+          console.warn(`[Omni Office] could not release existing .${ext}:`, err);
           result.conflicts.push(ext);
           continue;
         }
@@ -186,7 +186,7 @@ export class ExtensionOwnership {
       try {
         this.registry?.registerExtensions?.([ext], viewType);
       } catch (err) {
-        console.warn(`[OmniOffice] could not claim .${ext}:`, err);
+        console.warn(`[Omni Office] could not claim .${ext}:`, err);
       }
       // Verify through the public query rather than trusting the call.
       if (this.readOwner(ext) === viewType) {
@@ -220,7 +220,7 @@ export class ExtensionOwnership {
       try {
         this.registry?.unregisterExtensions?.(owned);
       } catch (err) {
-        console.warn("[OmniOffice] failed to release extensions on unload:", err);
+        console.warn("[Omni Office] failed to release extensions on unload:", err);
       }
     }
     if (this.replacedOriginal) {
@@ -229,7 +229,7 @@ export class ExtensionOwnership {
       try {
         this.registry?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
       } catch (err) {
-        console.warn("[OmniOffice] failed to restore native pdf view:", err);
+        console.warn("[Omni Office] failed to restore native pdf view:", err);
       }
     }
   }

@@ -1,7 +1,7 @@
 /**
  * Fragment (display-syntax) parser for `![[file#fragment]]` embeds.
  *
- * Grammar by OmniOffice renderer kind — case-insensitive, `~` canonical for
+ * Grammar by Omni Office renderer kind — case-insensitive, `~` canonical for
  * ranges (`-` accepted), fragments must precede the `|alias` (Obsidian grammar):
  *   docx  : `page=N` / `N` / `page=N~M` / `N~M`, or any other text = heading
  *           fragment (`#章节标题`, matched case-insensitively);
@@ -45,7 +45,7 @@ const PAGE_BARE = /^(\d+)(?:[~-](\d*))?$/;
 const CELL_RANGE = /^([A-Za-z]{1,3})(\d+):([A-Za-z]{1,3})(\d+)$/;
 const ROW_RANGE = /^(\d+):(\d+)$/;
 
-/** Map a file extension to its OmniOffice fragment/renderer kind. */
+/** Map a file extension to its Omni Office fragment/renderer kind. */
 export function kindForExtension(ext: string): OmniFragmentKind | null {
   switch (ext.toLowerCase()) {
     case "docx":

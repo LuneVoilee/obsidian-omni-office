@@ -1,5 +1,5 @@
 /* ==========================================================================
-   OmniOffice — unified token layer, skins, paper, table styles & embed chrome
+   Omni Office — unified token layer, skins, paper, table styles & embed chrome
    --------------------------------------------------------------------------
    One rendering engine (Office Suite) + one CSS Token layer.
    - Colors, surfaces, radii, spacing and typography are driven by --omni-*.
@@ -9,7 +9,7 @@
    - Cell fills/colors rendered by the engine arrive as CSS variables
      (`--omni-cell-fill` / `--omni-cell-color` + `data-has-fill` /
      `data-has-color`); the workbook XML/style data is never rewritten.
-   - Style Settings users can tune the core tokens from the `OmniOffice` block
+   - Style Settings users can tune the core tokens from the `Omni Office` block
      at the bottom of this file.
    ========================================================================== */
 
@@ -1017,7 +1017,7 @@
 # --omni-ss-*), and the internal --omni-* tokens consume it through
 # var(--omni-ss-*, <mode default>). This keeps user overrides effective
 # across paper modes and skins.
-name: OmniOffice
+name: Omni Office
 id: omni-office
 settings:
   -

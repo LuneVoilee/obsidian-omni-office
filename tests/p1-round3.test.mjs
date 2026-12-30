@@ -72,7 +72,7 @@ test("P1-02 two consecutive real plugin startups preserve legacy-only fields in 
   const HostPlugin = HostPluginModule.default ?? HostPluginModule;
   const manifest = {
     id: "omni-office",
-    name: "OmniOffice",
+    name: "Omni Office",
     version: "1.0.0",
     minAppVersion: "1.13.0",
     description: "test",
@@ -133,7 +133,7 @@ test("P1-04 Style Settings block parses with js-yaml/yaml and gives all 15 items
   const end = css.indexOf("*/", start);
   const block = css.slice(start + "/* @settings".length, end);
   const doc = YAML.parse(block);
-  assert.equal(doc.name, "OmniOffice", "top-level group keeps name");
+  assert.equal(doc.name, "Omni Office", "top-level group keeps name");
   assert.equal(doc.id, "omni-office");
   assert.ok(Array.isArray(doc.settings));
   assert.equal(doc.settings.length, 15);

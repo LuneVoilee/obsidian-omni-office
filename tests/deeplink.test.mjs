@@ -266,13 +266,13 @@ test("spreadsheet view accepts ordinary wikilink ephemeral subpaths", async () =
 });
 
 test("native PDF handoff carries #page=N via eState or ephemeral state", async () => {
-  // New leaf when OmniOffice does not own PDF.
+  // New leaf when Omni Office does not own PDF.
   {
     const env = makeOpenHost({ pdfOwned: false });
     const pdf = file("paper.pdf");
     await open.openOfficeFile(env.host, pdf, parseFragment("3", "pdf"));
     const leaf = env.createdLeaves[0];
-    assert.equal(leaf.viewState, null, "does not use OmniOffice view state");
+    assert.equal(leaf.viewState, null, "does not use Omni Office view state");
     assert.deepEqual(leaf.openFileCalls, [
       { file: pdf, opts: { active: true, eState: { subpath: "#page=3" } } },
     ]);
@@ -301,7 +301,7 @@ test("native PDF handoff carries #page=N via eState or ephemeral state", async (
     ]);
   }
 
-  // When OmniOffice owns PDF, it opens its own view and hands over the page fragment.
+  // When Omni Office owns PDF, it opens its own view and hands over the page fragment.
   {
     const env = makeOpenHost({ pdfOwned: true });
     const pdf = file("owned.pdf");

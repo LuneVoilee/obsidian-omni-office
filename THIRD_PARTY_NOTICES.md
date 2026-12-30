@@ -1,6 +1,6 @@
-# Third-Party Notices — OmniOffice
+# Third-Party Notices — Omni Office
 
-OmniOffice as a whole is distributed under the **GNU General Public License,
+Omni Office as a whole is distributed under the **GNU General Public License,
 version 3 or later (GPL-3.0-or-later)** — see the root `LICENSE` file.
 This file records the third-party components, their licenses, and the
 attributions that must travel with redistributed builds.
@@ -11,7 +11,7 @@ attributions that must travel with redistributed builds.
 - **Copyright:** Vishal Rashmika and Office Suite contributors
 - **License:** GPL-3.0-or-later (full text in `vendor/office-suite/LICENSE`,
   identical to the root `LICENSE`)
-- **Usage:** The single underlying engine of OmniOffice. All `.docx`, `.xlsx`,
+- **Usage:** The single underlying engine of Omni Office. All `.docx`, `.xlsx`,
   `.csv`, `.tsv`, `.pptx` and `.pdf` tab editing and inline `![[...]]` embeds
   are rendered and persisted by this stack. The subtree carries upstream commit
   history and is kept as close to upstream as possible; the local adaptations
@@ -29,7 +29,7 @@ attributions that must travel with redistributed builds.
 
 ## 2. Any Viewer (historical attribution — MIT)
 
-OmniOffice v0.1.x was a merge of Any Viewer and Office Suite. Starting with
+Omni Office v0.1.x was a merge of Any Viewer and Office Suite. Starting with
 v1.0.0 the Any Viewer runtime, its reader views, its lazy chunks and its
 non-Office formats were removed; all Office rendering now comes from the single
 Office Suite engine above. The original MIT notice is retained below because
@@ -116,12 +116,12 @@ used as a reference test fixture only).
 
 ## 5. Obsidian API
 
-OmniOffice targets the Obsidian plugin API. Obsidian itself is proprietary
+Omni Office targets the Obsidian plugin API. Obsidian itself is proprietary
 software and is **not** included or relicensed by this project; the `obsidian`
 npm package is a type declaration dependency only.
 
 ## 6. Full source availability
 
-Because OmniOffice and its embedded engine are GPL-3.0-or-later, any published
+Because Omni Office and its embedded engine are GPL-3.0-or-later, any published
 build must be accompanied by the complete corresponding source (this repository,
 including the `vendor/office-suite/` subtree) and these notices.

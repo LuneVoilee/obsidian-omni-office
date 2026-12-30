@@ -6,7 +6,7 @@ on:
       # Obsidian's community directory requires the Release tag to equal
       # manifest.version (e.g. `1.0.0`), without a `v` prefix. Upstream Office
       # Suite tags live under refs/remotes/upstream-office-suite/tags/* and
-      # must never trigger an OmniOffice release.
+      # must never trigger an Omni Office release.
       - "[0-9]*.[0-9]*.[0-9]*"
   workflow_dispatch:
 

@@ -1,12 +1,12 @@
-# OmniOffice
+# Omni Office
 
 [English](README.md) | **简体中文**
 
-**一个插件、一套 Office 引擎、一层统一皮肤。** OmniOffice（`omni-office`）让你在 Obsidian 里直接打开并编辑 Word、Excel、PowerPoint、CSV/TSV 与 PDF，在笔记里用 `![[文件#片段|尺寸]]` 只读内嵌预览，并让标签页与内嵌共享同一套 CSS Token 皮肤层。不存在第二套渲染器：标签页编辑与内嵌预览都构建在同一套内置 [Office Suite](https://github.com/VishalRashmika/office-suite) 引擎之上。
+**一个插件、一套 Office 引擎、一层统一皮肤。** Omni Office（`omni-office`）让你在 Obsidian 里直接打开并编辑 Word、Excel、PowerPoint、CSV/TSV 与 PDF，在笔记里用 `![[文件#片段|尺寸]]` 只读内嵌预览，并让标签页与内嵌共享同一套 CSS Token 皮肤层。不存在第二套渲染器：标签页编辑与内嵌预览都构建在同一套内置 [Office Suite](https://github.com/VishalRashmika/office-suite) 引擎之上。
 
 ## 截图
 
-![OmniOffice 单引擎架构示意图](docs/screenshots/architecture.svg)
+![Omni Office 单引擎架构示意图](docs/screenshots/architecture.svg)
 
 *架构示意图（非界面截图）：标签页编辑与只读内嵌共享同一套 Office Suite 引擎与 `--omni-*` 皮肤层。基于当前构建截取真实界面截图的清单见 [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md)。*
 
@@ -18,16 +18,16 @@
 - **统一皮肤系统** — 标签页与内嵌可分别选择 `office-native`、`obsidian-native`、`compact-flat` 三套皮肤；纸张支持 `light`、`dark`、`sepia`；表格层支持 `spreadsheet` / `horizontal` / `minimal` 网格风格、斑马纹、密度、圆角以及单元格源色 `preserve` / `theme` 覆盖。皮肤完全由 CSS（`--omni-*` Token + `data-omni-*` 属性）驱动，**绝不改写 `.xlsx` 内的 XML 样式数据**。
 - **兼容 Style Settings** — 内置 `/* @settings */` 块（id `omni-office`），把强调色、表面色、边框、表格配色、圆角、单元格内边距、表格字号暴露给 Style Settings 插件。设置写入外部 `--omni-ss-*` 变量，在所有纸张模式与皮肤下都优先生效。
 - **离线优先的 PDF 中文支持** — 常用中日韩编码所需的 Adobe CMap 表（含 Adobe-GB1/CNS/Japan/Korea 的 CID→Unicode 映射）已内嵌进构建产物，无需联网即可正确渲染；可配置的 CMap URL 仅作少见编码的兜底，拉取失败时会用无 CMap 方式重试并弹出一次性提示，而不是显示空白页。把 URL 留空或填 `off` 可彻底禁用兜底请求、严格离线运行。
-- **安全的 PDF 归属切换** — 默认由 OmniOffice 接管 `.pdf`；关闭开关、扩展名被其他插件占用或插件卸载时，都会干净地恢复 Obsidian 原生 `pdf` 视图。关闭 PDF 归属或 PDF 内嵌预览时，已由 OmniOffice 认领的 PDF 内嵌也会交还 Obsidian 原生内嵌。
-- **单一设置页** — 一个 **OmniOffice** 设置页包含五个分组（通用与语言 / 外观与皮肤 / 内嵌预览 / 格式与 PDF / 演示文稿），取代旧版多个设置页；旧 v0.1 的 `data.json` 会自动迁移。
+- **安全的 PDF 归属切换** — 默认由 Omni Office 接管 `.pdf`；关闭开关、扩展名被其他插件占用或插件卸载时，都会干净地恢复 Obsidian 原生 `pdf` 视图。关闭 PDF 归属或 PDF 内嵌预览时，已由 Omni Office 认领的 PDF 内嵌也会交还 Obsidian 原生内嵌。
+- **单一设置页** — 一个 **Omni Office** 设置页包含五个分组（通用与语言 / 外观与皮肤 / 内嵌预览 / 格式与 PDF / 演示文稿），取代旧版多个设置页；旧 v0.1 的 `data.json` 会自动迁移。
 
 ## 安装说明
 
 ### 方式 A：社区插件市场（普通用户推荐）
 
 1. 打开 **设置 → 第三方插件 → 浏览**。
-2. 搜索 **OmniOffice** 并安装。
-3. 在 **设置 → 第三方插件** 中启用 **OmniOffice**。
+2. 搜索 **Omni Office** 并安装。
+3. 在 **设置 → 第三方插件** 中启用 **Omni Office**。
 
 ### 方式 B：手动放置发布文件
 
@@ -37,7 +37,7 @@
 - `manifest.json`
 - `styles.css`
 
-然后在 **设置 → 第三方插件** 中启用 **OmniOffice**。如果之前单独安装过 **Any Viewer** 或 **Office Suite**，请先关闭或卸载它们——它们会抢占相同扩展名并造成冲突。
+然后在 **设置 → 第三方插件** 中启用 **Omni Office**。如果之前单独安装过 **Any Viewer** 或 **Office Suite**，请先关闭或卸载它们——它们会抢占相同扩展名并造成冲突。
 
 > **从 0.1.x 升级：** 旧版的懒加载分包 `exceljs.js`、`pptx.js`、`docx-md.js` 已废弃——v1.0.0 将全部代码打进 `main.js`。如插件目录里还残留这三个文件，请手动删除。
 
@@ -64,7 +64,7 @@ node scripts/deploy.mjs --no-config
 
 ### 默认打开方式
 
-双击支持的文件（或使用命令 **OmniOffice: 在 OmniOffice 中打开当前文件**、文件列表右键 **在 OmniOffice 中打开**）会在标签页中打开：
+双击支持的文件（或使用命令 **Omni Office: 在 Omni Office 中打开当前文件**、文件列表右键 **在 Omni Office 中打开**）会在标签页中打开：
 
 | 扩展名 | 视图类型 | 能力 |
 | --- | --- | --- |
@@ -97,11 +97,11 @@ node scripts/deploy.mjs --no-config
 - 每个内嵌头部显示文件图标、文件名、片段徽标，以及“在标签页打开”“外部打开”按钮；头部可在设置中隐藏。
 - 表格内嵌有行列上限（默认 100 行 × 30 列）；超出时显示提示与“在标签页打开”按钮，而不是把整张表铺开。范围完全越过数据时收敛到最后一个已用行列；条目的工作表名不存在时会给出提示并回落显示活动工作表。
 - `.pptx` 片段同时接受 `#slide=N`（PPTX 复制深链接与 Markdown 导出使用的语法）以及 `#page=N` / `#N`。
-- 可在 **设置 → OmniOffice → 内嵌预览** 按格式关闭内嵌；关闭 DOCX/表格/PPTX 后该格式回退为紧凑文件卡片，PDF 则保留或恢复 Obsidian 原生内嵌。
+- 可在 **设置 → Omni Office → 内嵌预览** 按格式关闭内嵌；关闭 DOCX/表格/PPTX 后该格式回退为紧凑文件卡片，PDF 则保留或恢复 Obsidian 原生内嵌。
 
 ### 设置页
 
-**设置 → OmniOffice** 包含五个分组：
+**设置 → Omni Office** 包含五个分组：
 
 1. **通用与语言** — 界面语言（`auto` / 中文 / English）。
 2. **外观与皮肤** — 标签页皮肤、内嵌皮肤、默认纸张，以及表格层（风格、斑马纹、密度、圆角、单元格颜色覆盖）。
@@ -113,11 +113,11 @@ node scripts/deploy.mjs --no-config
 
 ### 命令
 
-所有命令统一以 `OmniOffice:` 为前缀：
+所有命令统一以 `Omni Office:` 为前缀：
 
-- `OmniOffice: 在 OmniOffice 中打开当前文件`
-- `OmniOffice: PPTX：开始全屏放映` / `下一页` / `上一页` / `切换演讲者备注` / `切换幻灯片缩略图` / `导出为 Markdown 笔记` / `复制当前页深链接`
-- `OmniOffice: PDF：导出批注为 Markdown 笔记` / `自定义配色方案与标签` / `复制当前页 Obsidian 深链接` / `保存修改` / `顺时针旋转当前页 90°`
+- `Omni Office: 在 Omni Office 中打开当前文件`
+- `Omni Office: PPTX：开始全屏放映` / `下一页` / `上一页` / `切换演讲者备注` / `切换幻灯片缩略图` / `导出为 Markdown 笔记` / `复制当前页深链接`
+- `Omni Office: PDF：导出批注为 Markdown 笔记` / `自定义配色方案与标签` / `复制当前页 Obsidian 深链接` / `保存修改` / `顺时针旋转当前页 90°`
 
 ### 上游同步
 
@@ -138,7 +138,7 @@ npm run verify && npm run build
 - **1.0.0 数据安全限制**：XLSX 暂禁用插入/删除行列（普通单元格与公式编辑保存不受影响），因为跨表引用尚不能安全迁移；CSV/TSV 保持单 Sheet，支持插入/删除行列。含分栏符的 DOCX 以只读方式打开。
 - **PDF 冲突处理**。编辑器在写入前检查磁盘文件。检测到外部修改后会暂停保存，你可以覆盖磁盘版本、保留磁盘版本并放弃本地修改，或将本地修改另存为副本。若冲突尚未解决，关闭标签页或切换文件时，插件会在原目录保存 `文件名 (local copy).pdf`，同名时自动编号。若副本保存失败，插件会弹出提示。请保持应用打开，恢复写入权限或清理磁盘空间后重试。
 - **网络访问**：文档在本地读取，绝不上传。唯一的网络访问是可选的兜底 CMap 拉取——仅当内嵌表未覆盖某个 PDF 中日韩编码且用户配置的 `pdfCmapUrl`（默认 `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/`）可达时发生。可以改成内网镜像；把 URL 留空或填 `off` 则严格离线，只使用内嵌表、不发起任何兜底请求。
-- **带片段的深链接**：`[[file.docx#page=2]]`、`[[deck.pptx#slide=3]]`、`[[表格.xlsx#预算总览!A1:C5]]` 会按扩展名归属在对应标签页视图打开（同一文件已打开时复用并聚焦已有标签页），并跳转到对应片段；原生 PDF 通过 ephemeral subpath 接收 `#page=N`。内嵌预览与标签页都支持片段定位，从 OmniOffice 复制的 PDF/PPTX 链接会指向当前页/当前幻灯片。
+- **带片段的深链接**：`[[file.docx#page=2]]`、`[[deck.pptx#slide=3]]`、`[[表格.xlsx#预算总览!A1:C5]]` 会按扩展名归属在对应标签页视图打开（同一文件已打开时复用并聚焦已有标签页），并跳转到对应片段；原生 PDF 通过 ephemeral subpath 接收 `#page=N`。内嵌预览与标签页都支持片段定位，从 Omni Office 复制的 PDF/PPTX 链接会指向当前页/当前幻灯片。
 - **数据落点与迁移**：配置保存在 `<vault>/.obsidian/plugins/omni-office/data.json`（`format: 2`）。首次启动会把旧 v0.1 的 `data.json`（含 `routing`、`anyViewer`、`officeSuite` 段落）迁移并把规范化后的值写回，同时在 `legacySnapshot` 保留迁移前快照（后续启动与保存均原样保留、不会嵌套或丢失）。不涉及账号或凭据。
 - **测试与质量门禁：**
   - `npm run typecheck` — 对 `src/` 与 `vendor/office-suite/src/` 全量 TypeScript 检查。
@@ -146,4 +146,4 @@ npm run verify && npm run build
   - `npm test` — 基于真实构建产物 `main.js` 的 Node 测试套件：片段解析与深链接、内嵌生命周期/并发/移除回收、OOXML/CSV 往返保真与只读保护、保存队列竞态、公式与日期语义、跨表公式、生命周期与卸载、旧版配置迁移、扩展名冲突以及产物/CSS/许可审计。
   - `npm run build` — 生产构建 `main.js` 与合并后的 `styles.css`。
   - `npm run preflight` — 社区审核预检门禁（`scripts/preflight.mjs`）；发版 bump 尚未 commit 时可加 `--skip-git-clean`。
-- **许可证：GPL-3.0-or-later**（全文见 `LICENSE`）。Office Suite 采用 GPL-3.0-or-later，OmniOffice 作为组合作品以同一许可证分发。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`；`THIRD_PARTY_LICENSES.md`（由 `npm run licenses` 从构建 metafile 生成）收录全部打包库的完整许可证文本，并随每个 GitHub Release 附件分发。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。
+- **许可证：GPL-3.0-or-later**（全文见 `LICENSE`）。Office Suite 采用 GPL-3.0-or-later，Omni Office 作为组合作品以同一许可证分发。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`；`THIRD_PARTY_LICENSES.md`（由 `npm run licenses` 从构建 metafile 生成）收录全部打包库的完整许可证文本，并随每个 GitHub Release 附件分发。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。

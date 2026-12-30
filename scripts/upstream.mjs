@@ -45,7 +45,7 @@ const rest = dropTargetName(rawRest);
 try {
   if (cmd === "fetch") {
     // Upstream tags are kept under an isolated namespace and never written to
-    // refs/tags/*: the OmniOffice release namespace (bare `X.Y.Z`) and the
+    // refs/tags/*: the Omni Office release namespace (bare `X.Y.Z`) and the
     // upstream Office Suite tags (e.g. `1.0.0`, `2.2.1`) otherwise collide.
     const tagRefspec = `+refs/tags/*:refs/remotes/${UPSTREAM.remote}/tags/*`;
     const branchRefspec = `+refs/heads/*:refs/remotes/${UPSTREAM.remote}/*`;

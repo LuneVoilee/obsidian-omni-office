@@ -56,7 +56,7 @@ export interface OmniOfficeSettings {
   language: LanguagePref;
   appearance: AppearanceSettings;
   embeds: EmbedSettings;
-  /** True while OmniOffice owns the `.pdf` tab extension (native reader otherwise). */
+  /** True while Omni Office owns the `.pdf` tab extension (native reader otherwise). */
   pdfOwned: boolean;
   /** Offline-first PDF CMap source, embedded CJK tables are always tried first. */
   pdfCmapUrl: string;

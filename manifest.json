@@ -1,6 +1,6 @@
 {
   "id": "omni-office",
-  "name": "OmniOffice",
+  "name": "Omni Office",
   "version": "1.0.0",
   "minAppVersion": "1.13.0",
   "description": "Single-engine viewer & editor for Word, Excel, PowerPoint, CSV/TSV and PDF files with read-only inline embeds and a unified skin system.",

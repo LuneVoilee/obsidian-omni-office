@@ -67,7 +67,7 @@ async function getPdfLibrary(): Promise<PdfJsLib> {
       const lib = (await loadPdfJs()) as PdfJsLib | null | undefined;
       if (lib && typeof lib.getDocument === "function") return lib;
     } catch (err) {
-      console.warn("[OmniOffice] loadPdfJs failed, trying window.pdfjsLib:", err);
+      console.warn("[Omni Office] loadPdfJs failed, trying window.pdfjsLib:", err);
     }
   }
   const globalLib = (window as unknown as { pdfjsLib?: PdfJsLib }).pdfjsLib;
@@ -369,7 +369,7 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       if (current > range.start) {
         current--;
         updatePager();
-        void requestRender().catch((err) => console.warn("[OmniOffice] PDF embed page render failed:", err));
+        void requestRender().catch((err) => console.warn("[Omni Office] PDF embed page render failed:", err));
       }
     });
     nextBtn.addEventListener("click", (ev) => {
@@ -378,7 +378,7 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       if (current < range.end) {
         current++;
         updatePager();
-        void requestRender().catch((err) => console.warn("[OmniOffice] PDF embed page render failed:", err));
+        void requestRender().catch((err) => console.warn("[Omni Office] PDF embed page render failed:", err));
       }
     });
     pager.appendChild(prevBtn);
@@ -404,7 +404,7 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
         if (disposed || ctx.isStale()) return;
-        void requestRender().catch((err) => console.warn("[OmniOffice] PDF embed resize render failed:", err));
+        void requestRender().catch((err) => console.warn("[Omni Office] PDF embed resize render failed:", err));
       }, 80);
     });
     resizeObserver.observe(viewportEl);

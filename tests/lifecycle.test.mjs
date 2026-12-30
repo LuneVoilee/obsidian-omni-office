@@ -27,7 +27,7 @@ const HostPlugin = hostModule.default ?? hostModule;
 
 const hostManifest = {
   id: "omni-office",
-  name: "OmniOffice",
+  name: "Omni Office",
   version: "1.0.0",
   minAppVersion: "1.13.0",
   description: "single-engine office editor",
@@ -105,7 +105,7 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   const commandIds = [...app.commands.keys()];
   assert.equal(new Set(commandIds).size, commandIds.length);
   for (const cmd of app.commands.values()) {
-    assert.ok(cmd.name.startsWith("OmniOffice:"), `command "${cmd.name}" uses the OmniOffice prefix`);
+    assert.ok(cmd.name.startsWith("Omni Office:"), `command "${cmd.name}" uses the Omni Office prefix`);
   }
   assert.ok(app.commands.has("omni-office:open-current-file"));
   for (const legacy of [
@@ -122,7 +122,7 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   const menu = new FakeMenu();
   app.workspace.trigger("file-menu", menu, new TFile("notes/report.docx"));
   assert.equal(menu.items.length, 1);
-  assert.ok(menu.items[0].title.includes("OmniOffice"));
+  assert.ok(menu.items[0].title.includes("Omni Office"));
   const mdMenu = new FakeMenu();
   app.workspace.trigger("file-menu", mdMenu, new TFile("notes/note.md"));
   assert.equal(mdMenu.items.length, 0);
@@ -205,7 +205,7 @@ test("legacy v0.1 envelope migrates language, pdf ownership, table stripes and O
 
   // Commands use the persisted language immediately.
   const openCmd = app.commands.get("omni-office:open-current-file");
-  assert.ok(openCmd.name.startsWith("OmniOffice:"));
+  assert.ok(openCmd.name.startsWith("Omni Office:"));
   assert.ok(openCmd.name.includes("Open current file"), `english command name, got: ${openCmd.name}`);
 
   host.unload();

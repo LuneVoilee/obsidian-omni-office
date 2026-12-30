@@ -12,7 +12,7 @@ import {
 } from "../domain/pdf";
 
 /**
- * Narrow host contract implemented by the OmniOffice plugin. Views hold this
+ * Narrow host contract implemented by the Omni Office plugin. Views hold this
  * interface instead of the vendor plugin class, so the host can inject itself
  * directly (no sub-plugin, no hardcoded plugin-id lookup).
  */

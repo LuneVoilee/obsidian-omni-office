@@ -1,7 +1,7 @@
 import { Notice, Platform, TFile, normalizePath, type App, type Vault } from "obsidian";
 import { t } from "../i18n";
 
-/** Extensions rendered by the OmniOffice embed layer. */
+/** Extensions rendered by the Omni Office embed layer. */
 export const OFFICE_EMBED_EXTENSIONS = ["docx", "xlsx", "csv", "tsv", "pptx", "pdf"] as const;
 export type OfficeExtension = (typeof OFFICE_EMBED_EXTENSIONS)[number];
 
@@ -94,7 +94,7 @@ export function getElectronShell(): ElectronShellBridge | null {
     if (!electron) return null;
     return electron.shell ?? electron.remote?.shell ?? null;
   } catch (err) {
-    console.error("[OmniOffice] failed to access electron shell", err);
+    console.error("[Omni Office] failed to access electron shell", err);
     return null;
   }
 }
@@ -121,7 +121,7 @@ export function openFileExternally(app: App, file: TFile): void {
       });
       return;
     } catch (err) {
-      console.error("[OmniOffice] openPath failed", err);
+      console.error("[Omni Office] openPath failed", err);
     }
   }
   const withDefault = (app as unknown as { openWithDefaultApp?: (path: string) => void }).openWithDefaultApp;
@@ -130,7 +130,7 @@ export function openFileExternally(app: App, file: TFile): void {
       withDefault.call(app, file.path);
       return;
     } catch (err) {
-      console.error("[OmniOffice] openWithDefaultApp failed", err);
+      console.error("[Omni Office] openWithDefaultApp failed", err);
     }
   }
   new Notice(t("noticeOpenFailed", file.extension));

@@ -115,7 +115,7 @@ test("manifest identity: single omni-office plugin, clean description, versions 
   const versions = JSON.parse(read("versions.json"));
   const pkg = JSON.parse(read("package.json"));
   assert.equal(manifest.id, "omni-office");
-  assert.equal(manifest.name, "OmniOffice");
+  assert.equal(manifest.name, "Omni Office");
   assert.equal(manifest.version, pkg.version);
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(versions[manifest.version], manifest.minAppVersion);

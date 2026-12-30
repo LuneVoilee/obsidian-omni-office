@@ -1,8 +1,8 @@
-# OmniOffice
+# Omni Office
 
 **English** | [简体中文](README.zh-CN.md)
 
-**One plugin, one Office engine, one skin system.** OmniOffice (`omni-office`)
+**One plugin, one Office engine, one skin system.** Omni Office (`omni-office`)
 opens and edits Word, Excel, PowerPoint, CSV/TSV and PDF files directly in
 Obsidian, previews them read-only inside notes with `![[file#fragment|size]]`,
 and lets every surface share the same CSS-token skin layer. There is no second
@@ -11,7 +11,7 @@ renderer: tab editors and inline embeds are both built on the bundled
 
 ## Screenshots
 
-![OmniOffice single-engine architecture schematic](docs/screenshots/architecture.svg)
+![Omni Office single-engine architecture schematic](docs/screenshots/architecture.svg)
 
 *Architecture schematic (not a UI screenshot): tab editors and read-only inline
 embeds share the single Office Suite engine and the unified `--omni-*` skin
@@ -55,12 +55,12 @@ layer. A checklist for capturing real UI screenshots from your build lives in
   if it fails the view retries without CMaps and shows a one-time notice instead
   of a blank page. Leave the URL empty or set it to `off` to disable fallback
   requests entirely and run strictly offline.
-- **Safe PDF ownership** — OmniOffice owns the `.pdf` extension by default and
+- **Safe PDF ownership** — Omni Office owns the `.pdf` extension by default and
   restores Obsidian's native `pdf` view when you turn the toggle off, when the
   extension is claimed by someone else, or when the plugin unloads. Turning
   ownership or the PDF embed preview off also hands already-claimed PDF embeds
   back to Obsidian's native embed.
-- **Single settings surface** — one **OmniOffice** tab with five groups
+- **Single settings surface** — one **Omni Office** tab with five groups
   (General & Language, Appearance & Skins, Inline Embeds, Formats & PDF,
   Presentation) replaces the old multi-tab setup. Existing v0.1 `data.json`
   files migrate automatically.
@@ -70,8 +70,8 @@ layer. A checklist for capturing real UI screenshots from your build lives in
 ### Option A: Community plugins (recommended for users)
 
 1. Open **Settings → Community plugins → Browse**.
-2. Search for **OmniOffice** and install it.
-3. Enable **OmniOffice** in **Settings → Community plugins**.
+2. Search for **Omni Office** and install it.
+3. Enable **Omni Office** in **Settings → Community plugins**.
 
 ### Option B: Manual installation from release files
 
@@ -83,7 +83,7 @@ vault's plugin folder `.obsidian/plugins/omni-office/` (on Windows:
 - `manifest.json`
 - `styles.css`
 
-Then open **Settings → Community plugins** and enable **OmniOffice**. If you
+Then open **Settings → Community plugins** and enable **Omni Office**. If you
 previously installed the standalone **Any Viewer** or **Office Suite** plugins,
 disable or remove them — they claim the same extensions and will conflict.
 
@@ -119,9 +119,9 @@ folders). Reload Obsidian via **"Reload app without saving"** afterwards.
 
 ### Default opening behavior
 
-Double-clicking a supported file (or using the **OmniOffice: Open current file
-in OmniOffice** command, or the file-explorer context menu **Open in
-OmniOffice**) opens it in a tab:
+Double-clicking a supported file (or using the **Omni Office: Open current file
+in Omni Office** command, or the file-explorer context menu **Open in
+Omni Office**) opens it in a tab:
 
 | Extension | View type | Capabilities |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ OmniOffice**) opens it in a tab:
 
 If the `.pdf` toggle is off (or another plugin owns the extension), `.pdf` files
 stay in Obsidian's native reader. Formats outside this list (`.html`, `.txt`,
-`.pages`, `.key`, `.numbers`, etc.) are not handled by OmniOffice.
+`.pages`, `.key`, `.numbers`, etc.) are not handled by Omni Office.
 
 ### Inline embeds and fragments
 
@@ -163,14 +163,14 @@ Rules:
   name shows a notice and falls back to the active sheet.
 - `.pptx` fragments accept `#slide=N` (the syntax emitted by PPTX copy-deep-link
   and Markdown export) as well as `#page=N` / `#N`.
-- Embeds respect each format's toggle in **Settings → OmniOffice → Inline
+- Embeds respect each format's toggle in **Settings → Omni Office → Inline
   Embeds**; a disabled DOCX/sheet/PPTX embed falls back to a compact file card,
   while PDF embeds stay with Obsidian's native embed (or restore it when the
   toggle/ownership is turned off).
 
 ### Settings
 
-**Settings → OmniOffice** contains five groups:
+**Settings → Omni Office** contains five groups:
 
 1. **General & Language** — interface language (`auto` / 中文 / English).
 2. **Appearance & Skins** — tab skin, embed skin, default paper, and table
@@ -189,13 +189,13 @@ Obsidian restart is needed.
 
 ### Commands
 
-All commands are prefixed `OmniOffice:`:
+All commands are prefixed `Omni Office:`:
 
-- `OmniOffice: Open current file in OmniOffice`
-- `OmniOffice: PPTX: Start fullscreen slideshow` / `Next slide` / `Previous slide`
+- `Omni Office: Open current file in Omni Office`
+- `Omni Office: PPTX: Start fullscreen slideshow` / `Next slide` / `Previous slide`
   / `Toggle speaker notes` / `Toggle slide thumbnails` / `Export presentation to
   Markdown` / `Copy deep link to current slide`
-- `OmniOffice: PDF: Export annotations to Markdown` / `Customize color scheme &
+- `Omni Office: PDF: Export annotations to Markdown` / `Customize color scheme &
   tags` / `Copy Obsidian deep link to current page` / `Save changes` / `Rotate
   current page 90° clockwise`
 
@@ -244,7 +244,7 @@ editing vendor files.
   assigned tab view (an existing tab for the same file is reused) and jumps to
   the fragment; native PDFs receive `#page=N` through the ephemeral subpath.
   Fragments work for both inline embeds and tab views; PDF/PPTX links copied
-  from OmniOffice point to the current page/slide.
+  from Omni Office point to the current page/slide.
 - **Data storage & migration:** settings live in
   `<vault>/.obsidian/plugins/omni-office/data.json` (`format: 2`). On first
   launch, an existing v0.1 `data.json` (including `routing`, `anyViewer`,
@@ -265,7 +265,7 @@ editing vendor files.
     (`scripts/preflight.mjs`); pass `--skip-git-clean` before committing a
     version bump.
 - **License:** **GPL-3.0-or-later** (full text in `LICENSE`). Office Suite is
-  GPL-3.0-or-later; OmniOffice as a combined work is distributed under the same
+  GPL-3.0-or-later; Omni Office as a combined work is distributed under the same
   license. See `THIRD_PARTY_NOTICES.md` for the Office Suite attribution, the
   retained Any Viewer (MIT) notice from pre-1.0 releases, PDF.js / Adobe CMap
   licenses, and bundled JavaScript libraries. `THIRD_PARTY_LICENSES.md`

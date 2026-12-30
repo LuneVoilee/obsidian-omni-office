@@ -77,12 +77,12 @@ export default class OmniOfficePlugin extends Plugin {
     try {
       this.embedController?.dispose();
     } catch (err) {
-      console.warn("[OmniOffice] embed controller dispose error:", err);
+      console.warn("[Omni Office] embed controller dispose error:", err);
     }
     try {
       this.ownership?.dispose();
     } catch (err) {
-      console.warn("[OmniOffice] extension ownership dispose error:", err);
+      console.warn("[Omni Office] extension ownership dispose error:", err);
     }
     this.colorSchemeListeners = [];
   }
@@ -118,7 +118,7 @@ export default class OmniOfficePlugin extends Plugin {
       try {
         listener();
       } catch (err) {
-        console.error("[OmniOffice] color scheme listener error:", err);
+        console.error("[Omni Office] color scheme listener error:", err);
       }
     }
   }
@@ -140,7 +140,7 @@ export default class OmniOfficePlugin extends Plugin {
   }
 
   onPdfCmapFallback(reason: string): void {
-    console.warn("[OmniOffice] PDF CMap fallback:", reason);
+    console.warn("[Omni Office] PDF CMap fallback:", reason);
     if (this.pdfCmapFallbackNotified) return;
     this.pdfCmapFallbackNotified = true;
     new Notice(t("noticePdfCmapFallback"));
@@ -213,7 +213,7 @@ export default class OmniOfficePlugin extends Plugin {
         try {
           view.applyHostAppearance?.();
         } catch (err) {
-          console.warn("[OmniOffice] applyHostAppearance failed:", err);
+          console.warn("[Omni Office] applyHostAppearance failed:", err);
         }
       }
     }
