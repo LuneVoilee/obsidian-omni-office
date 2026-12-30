@@ -1,0 +1,56 @@
+{
+  "name": "obsidian-any-viewer",
+  "version": "0.9.0",
+  "description": "Insert and preview any file type (Word/Excel/PowerPoint/HTML/CSV and more) inside your notes",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "deploy": "npm run build && node scripts/deploy.cjs",
+    "test": "node scripts/fragment.test.mjs && node scripts/iwork.test.mjs && node scripts/links.test.mjs && node scripts/decode.test.mjs && node scripts/style-settings.test.mjs && node scripts/nav-contract.test.mjs && node scripts/navigator.e2e.mjs && node scripts/nav-docx.smoke.mjs",
+    "typecheck": "tsc -noEmit -skipLibCheck",
+    "lint": "eslint .",
+    "lint:obsidian": "node scripts/lint-obsidian.mjs",
+    "verify": "npm run typecheck && npm test && npm run lint:obsidian"
+  },
+  "keywords": [
+    "obsidian",
+    "plugin",
+    "office",
+    "docx",
+    "xlsx",
+    "pptx",
+    "html",
+    "embed",
+    "preview"
+  ],
+  "author": "tingke",
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^20.14.0",
+    "@types/turndown": "^5.0.6",
+    "esbuild": "^0.24.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.4.2",
+    "globals": "^17.14.0",
+    "jiti": "^2.7.0",
+    "obsidian": "^1.14.4",
+    "tslib": "^2.6.3",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.72.1"
+  },
+  "dependencies": {
+    "docx-preview": "^0.4.1",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "pptx-preview": "^1.0.7",
+    "turndown": "^7.2.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "overrides": {
+    "uuid": "^11.1.1",
+    "echarts": "^6.1.0"
+  }
+}
