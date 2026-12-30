@@ -62,6 +62,8 @@ export interface OmniOfficeSettings {
   pdfCmapUrl: string;
   /** Office Suite PDF + PPTX settings (color scheme profiles, slideshow prefs). */
   office: OfficeSuiteSettings;
+  /** Snapshot of the raw pre-migration data (kept so upgrades never lose fields). */
+  legacySnapshot?: unknown;
 }
 
 export const DEFAULT_SETTINGS: OmniOfficeSettings = {
@@ -114,7 +116,17 @@ function pick<T extends string>(value: unknown, allowed: readonly T[], fallback:
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  const n = typeof value === "number" ? value : Number(value);
+  // Only finite numbers (or a non-empty numeric string) are accepted. null,
+  // "", booleans and arrays previously coerced to 0 and got clamped to the
+  // lower bound (10 rows / 5 cols / 100px) — corrupt values now fall back.
+  let n: number;
+  if (typeof value === "number") {
+    n = value;
+  } else if (typeof value === "string" && value.trim() !== "") {
+    n = Number(value.trim());
+  } else {
+    return fallback;
+  }
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
 }
@@ -232,11 +244,17 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
       ? pick(legacyAv.language, LANGUAGES, DEFAULT_SETTINGS.language)
       : DEFAULT_SETTINGS.language;
 
-  const cmapUrl = typeof rec.pdfCmapUrl === "string" && rec.pdfCmapUrl.trim()
-    ? rec.pdfCmapUrl.trim()
-    : DEFAULT_SETTINGS.pdfCmapUrl;
+  // Empty string means "offline only" (embedded tables, no network fallback).
+  // Only an absent / non-string value falls back to the default CDN URL.
+  let cmapUrl: string;
+  if (typeof rec.pdfCmapUrl === "string") {
+    const trimmed = rec.pdfCmapUrl.trim();
+    cmapUrl = trimmed.toLowerCase() === "off" || trimmed.toLowerCase() === "none" ? "" : trimmed;
+  } else {
+    cmapUrl = DEFAULT_SETTINGS.pdfCmapUrl;
+  }
 
-  return {
+  const settings: OmniOfficeSettings = {
     format: 2,
     language,
     appearance,
@@ -245,6 +263,15 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
     pdfCmapUrl: cmapUrl,
     office,
   };
+  const isLegacyEnvelope =
+    rec.format !== 2 ||
+    rec.officeSuite !== undefined ||
+    rec.anyViewer !== undefined ||
+    rec.routing !== undefined;
+  if (isLegacyEnvelope) {
+    settings.legacySnapshot = JSON.parse(JSON.stringify(raw));
+  }
+  return settings;
 }
 
 export function cloneDefaults(): OmniOfficeSettings {

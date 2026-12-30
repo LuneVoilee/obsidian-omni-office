@@ -10,16 +10,18 @@ export interface ExtensionSyncResult {
 /**
  * Single writer for extension -> view ownership.
  *
- * Claims each Office extension individually so one conflict (another plugin
- * already owns `.docx`) never aborts the rest. Conflicts are aggregated into a
- * single actionable notice instead of failing silently or spamming. PDF has a
- * dedicated ownership toggle: off hands `.pdf` back to Obsidian's native view.
+ * Matches Obsidian's real ViewRegistry contract: `extensionMap` is a plain
+ * object (not a Map) and `getTypeByExtension(ext)` is the authoritative owner
+ * query. Every claim is verified through that query, every release checks that
+ * the current owner is still OmniOffice before unregistering, and a replaced
+ * native `.pdf` mapping is only restored when it was actually replaced by us.
  */
 export class ExtensionOwnership {
   private readonly claims = new Map<string, string>();
   private readonly registry: ViewRegistryInternal | null;
   private lastConflictKey = "";
-  private releasedNativePdf = false;
+  /** Original owner recorded when OmniOffice replaces an existing `.pdf` mapping. */
+  private replacedOriginal: { ext: string; viewType: string | undefined } | null = null;
 
   constructor(
     app: unknown,
@@ -28,26 +30,83 @@ export class ExtensionOwnership {
     this.registry = getViewRegistryInternal(app);
   }
 
-  private extensionMap(): Map<string, string> | null {
-    const vr = this.registry as unknown as { extensionMap?: unknown } | null;
-    if (vr && vr.extensionMap instanceof Map) {
-      return vr.extensionMap as Map<string, string>;
+  /** Authoritative owner query against the live registry. */
+  private readOwner(ext: string): string | undefined {
+    const vr = this.registry;
+    if (!vr) return undefined;
+    if (typeof vr.getTypeByExtension === "function") {
+      try {
+        return vr.getTypeByExtension(ext) || undefined;
+      } catch {
+        /* fall through to the raw map for older / test registries */
+      }
     }
-    return null;
+    const raw = (vr as { extensionMap?: unknown }).extensionMap;
+    if (raw instanceof Map) return raw.get(ext) as string | undefined;
+    if (raw && typeof raw === "object") {
+      const value = (raw as Record<string, unknown>)[ext];
+      return typeof value === "string" ? value : undefined;
+    }
+    return undefined;
   }
 
-  private restoreNativePdf(): void {
-    const map = this.extensionMap();
-    if (map && map.get("pdf") === NATIVE_PDF_VIEW_TYPE) {
-      this.releasedNativePdf = false;
+  private hasClaimApi(): boolean {
+    return Boolean(this.registry && typeof this.registry.registerExtensions === "function");
+  }
+
+  /** Restore the exact mapping that existed before OmniOffice took `.pdf`. */
+  private restoreReplacedPdf(onlyIfReleasedByUs: boolean): void {
+    const original = this.replacedOriginal;
+    if (!original) {
+      // Nothing was replaced: ensure native pdf is only re-registered if no
+      // owner currently exists (registerExtensions throws on existing ones).
+      const current = this.readOwner("pdf");
+      if (current === undefined) {
+        try {
+          this.registry?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
+        } catch (err) {
+          console.warn("[OmniOffice] failed to restore native pdf view:", err);
+        }
+      } else if (current === NATIVE_PDF_VIEW_TYPE) {
+        /* already native */
+      }
       return;
     }
-    try {
-      this.registry?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
-    } catch (err) {
-      console.warn("[OmniOffice] failed to restore native pdf view:", err);
+    if (original.ext !== "pdf") {
+      this.replacedOriginal = null;
+      return;
     }
-    this.releasedNativePdf = false;
+    const current = this.readOwner("pdf");
+    if (onlyIfReleasedByUs && current !== undefined && current !== NATIVE_PDF_VIEW_TYPE) {
+      // Someone else took over after us — never delete or replace their mapping.
+      this.replacedOriginal = null;
+      return;
+    }
+    if (original.viewType === undefined) {
+      if (current === NATIVE_PDF_VIEW_TYPE) {
+        try {
+          this.registry?.unregisterExtensions?.(["pdf"]);
+        } catch (err) {
+          console.warn("[OmniOffice] failed to clear temporary pdf mapping:", err);
+        }
+      }
+      this.replacedOriginal = null;
+      return;
+    }
+    if (current === original.viewType) {
+      this.replacedOriginal = null;
+      return;
+    }
+    // Only restore when the slot is free; if another owner appeared meanwhile,
+    // leave it alone.
+    if (current === undefined) {
+      try {
+        this.registry?.registerExtensions?.(["pdf"], original.viewType);
+      } catch (err) {
+        console.warn("[OmniOffice] failed to restore original pdf view:", err);
+      }
+    }
+    this.replacedOriginal = null;
   }
 
   /** Reconcile ownership with the current `pdfOwned` preference. */
@@ -59,7 +118,7 @@ export class ExtensionOwnership {
       desired.set(ext, viewType);
     }
 
-    // Release claims we no longer want (or whose view type changed).
+    // Release claims we no longer want, but only while we still own them.
     const stale: string[] = [];
     for (const [ext, viewType] of Array.from(this.claims.entries())) {
       if (desired.get(ext) !== viewType) {
@@ -68,53 +127,74 @@ export class ExtensionOwnership {
       }
     }
     if (stale.length > 0) {
-      try {
-        this.registry?.unregisterExtensions?.(stale);
-      } catch (err) {
-        console.warn("[OmniOffice] unregisterExtensions failed:", err);
+      const ownedByUs = stale.filter((ext) => this.readOwner(ext) === OFFICE_EXTENSION_VIEW[ext]);
+      if (ownedByUs.length > 0) {
+        try {
+          this.registry?.unregisterExtensions?.(ownedByUs);
+        } catch (err) {
+          console.warn("[OmniOffice] unregisterExtensions failed:", err);
+        }
       }
-      if (stale.includes("pdf")) {
-        this.restoreNativePdf();
+      if (stale.includes("pdf") && !desired.has("pdf")) {
+        this.restoreReplacedPdf(true);
       }
     }
 
-    const map = this.extensionMap();
-    for (const [ext, viewType] of desired) {
-      if (this.claims.get(ext) === viewType) continue;
+    if (!this.hasClaimApi()) {
+      // Without the registration API nothing can be claimed; never report
+      // success when the contract is missing.
+      for (const ext of desired.keys()) {
+        if (this.claims.get(ext) !== desired.get(ext)) result.conflicts.push(ext);
+      }
+      return result;
+    }
 
-      if (ext === "pdf") {
-        const current = map?.get("pdf");
-        if (current !== undefined && current !== NATIVE_PDF_VIEW_TYPE && current !== viewType) {
-          // Another plugin owns .pdf — do not steal it.
+    for (const [ext, viewType] of desired) {
+      if (this.claims.get(ext) === viewType && this.readOwner(ext) === viewType) continue;
+      // If we previously claimed this ext but someone replaced the mapping,
+      // forget our claim first.
+      if (this.claims.get(ext) === viewType && this.readOwner(ext) !== viewType) {
+        this.claims.delete(ext);
+      }
+
+      const current = this.readOwner(ext);
+      if (current === viewType) {
+        // Already pointing at our view (e.g. registered on a previous load).
+        this.claims.set(ext, viewType);
+        result.claimed.push(ext);
+        continue;
+      }
+      if (current !== undefined) {
+        if (ext !== "pdf" || (current !== NATIVE_PDF_VIEW_TYPE && current !== viewType)) {
+          // Another plugin (or an unknown owner) owns this extension: do not steal it.
           result.conflicts.push(ext);
           continue;
         }
-        if (current === NATIVE_PDF_VIEW_TYPE) {
-          try {
-            this.registry?.unregisterExtensions?.(excludeOtherClaims(["pdf"]));
-            this.releasedNativePdf = true;
-          } catch (err) {
-            console.warn("[OmniOffice] could not release native pdf view:", err);
-          }
+        // Native pdf: remember exactly what we replace, then free the slot.
+        if (!this.replacedOriginal) {
+          this.replacedOriginal = { ext, viewType: current };
         }
-      } else if (map && map.has(ext)) {
-        result.conflicts.push(ext);
-        continue;
+        try {
+          this.registry?.unregisterExtensions?.([ext]);
+        } catch (err) {
+          console.warn(`[OmniOffice] could not release existing .${ext}:`, err);
+          result.conflicts.push(ext);
+          continue;
+        }
       }
 
-      let ok = false;
       try {
         this.registry?.registerExtensions?.([ext], viewType);
-        ok = true;
       } catch (err) {
         console.warn(`[OmniOffice] could not claim .${ext}:`, err);
       }
-      if (ok) {
+      // Verify through the public query rather than trusting the call.
+      if (this.readOwner(ext) === viewType) {
         this.claims.set(ext, viewType);
         result.claimed.push(ext);
       } else {
         result.conflicts.push(ext);
-        if (ext === "pdf") this.restoreNativePdf();
+        if (ext === "pdf") this.restoreReplacedPdf(true);
       }
     }
 
@@ -130,27 +210,31 @@ export class ExtensionOwnership {
     return result;
   }
 
-  /** Release every claim and hand `.pdf` back to the native reader. */
+  /** Release every claim we still hold and restore a replaced `.pdf` mapping. */
   dispose(): void {
-    const claimed = Array.from(this.claims.keys());
+    const owned = Array.from(this.claims.entries())
+      .filter(([ext, viewType]) => this.readOwner(ext) === viewType)
+      .map(([ext]) => ext);
     this.claims.clear();
-    if (claimed.length > 0) {
+    if (owned.length > 0) {
       try {
-        this.registry?.unregisterExtensions?.(claimed);
+        this.registry?.unregisterExtensions?.(owned);
       } catch (err) {
         console.warn("[OmniOffice] failed to release extensions on unload:", err);
       }
     }
-    if (claimed.includes("pdf") || this.releasedNativePdf) {
-      this.restoreNativePdf();
+    if (this.replacedOriginal) {
+      this.restoreReplacedPdf(true);
+    } else if (owned.includes("pdf") && this.readOwner("pdf") === undefined) {
+      try {
+        this.registry?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
+      } catch (err) {
+        console.warn("[OmniOffice] failed to restore native pdf view:", err);
+      }
     }
   }
 
   get claimedExtensions(): string[] {
     return Array.from(this.claims.keys());
   }
-}
-
-function excludeOtherClaims(_exts: string[]): string[] {
-  return ["pdf"];
 }

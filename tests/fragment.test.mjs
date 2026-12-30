@@ -43,6 +43,20 @@ test("fragment grammar: page forms, docx headings, sheet ranges", () => {
   assert.equal(parseFragment("page=0", "docx"), null);
   assert.equal(parseFragment("page=abc", "docx"), null);
 
+  // PPTX Markdown export emits `#slide=N`; only PPTX accepts the slide prefix.
+  assert.deepEqual(parseFragment("slide=4", "pptx"), { type: "pages", start: 4, end: 4, raw: "slide=4" });
+  assert.deepEqual(parseFragment("SLIDE=2~6", "pptx"), {
+    type: "pages",
+    start: 2,
+    end: 6,
+    raw: "SLIDE=2~6",
+  });
+  assert.equal(parseFragment("slide=4~", "pptx").end, fragment.OPEN_END);
+  assert.equal(parseFragment("slide=0", "pptx"), null);
+  assert.equal(parseFragment("slide=abc", "pptx"), null);
+  assert.equal(parseFragment("slide=4", "pdf"), null);
+  assert.equal(parseFragment("slide=4", "docx").type, "heading", "non-pptx slide= is heading text");
+
   // Non-page text is a heading fragment for docx only.
   assert.deepEqual(parseFragment("结论", "docx"), { type: "heading", text: "结论", raw: "结论" });
   assert.equal(parseFragment("conclusion", "pdf"), null);
@@ -168,14 +182,16 @@ test("renderer range helpers clamp fragments to document bounds", () => {
 });
 
 test("sheet embed window: fragment clipping, row caps and merge clipping", () => {
-  const { computeSheetWindow, computeWindowMerges } = sheetRenderer;
+  const { computeSheetWindow, computeWindowMerges, effectiveSheetSize, isEmptySheet } =
+    sheetRenderer;
   const sheet = { rowCount: 50, colCount: 10 };
 
   const capped = computeSheetWindow(sheet, undefined, 5, 4);
-  assert.deepEqual(capped, { r0: 0, c0: 0, r1: 4, c1: 3, truncated: true });
+  assert.deepEqual(capped, { r0: 0, c0: 0, r1: 4, c1: 3, truncated: true, empty: false });
 
   const exact = computeSheetWindow({ rowCount: 10, colCount: 5 }, undefined, 10, 5);
   assert.equal(exact.truncated, false);
+  assert.equal(exact.empty, false);
 
   const ranged = computeSheetWindow(
     sheet,
@@ -189,7 +205,75 @@ test("sheet embed window: fragment clipping, row caps and merge clipping", () =>
     100,
     30,
   );
-  assert.deepEqual(ranged, { r0: 2, c0: 1, r1: 8, c1: 3, truncated: false });
+  assert.deepEqual(ranged, { r0: 2, c0: 1, r1: 8, c1: 3, truncated: false, empty: false });
+
+  // Read-only embeds tighten editor padding (40x26) to the occupied cells.
+  const small = computeSheetWindow(
+    { rowCount: 40, colCount: 26, cells: { "0,0": { value: "a" }, "2,3": { value: "b" } } },
+    undefined,
+    100,
+    30,
+  );
+  assert.deepEqual(small, { r0: 0, c0: 0, r1: 2, c1: 3, truncated: false, empty: false });
+
+  // A zero-sized sheet must not be reported as truncated, and a sheet whose
+  // source carries no cells/merges is flagged empty so the renderer can say so.
+  const empty = computeSheetWindow({ rowCount: 0, colCount: 0 }, undefined, 100, 30);
+  assert.equal(empty.truncated, false);
+  assert.equal(empty.empty, true);
+  assert.deepEqual(empty, { r0: 0, c0: 0, r1: 0, c1: 0, truncated: false, empty: true });
+
+  // A fragment whose start lies past the used range is clamped back inside it
+  // instead of producing r0 > r1 (an unexplained blank table).
+  const farRow = computeSheetWindow(
+    sheet,
+    {
+      type: "sheetRange",
+      sheet: "S",
+      range: { sc: 5, sr: 999, ec: 6, er: 1000 },
+      isRowForm: false,
+      raw: "S!E999:F1000",
+    },
+    100,
+    30,
+  );
+  assert.deepEqual(farRow, { r0: 49, c0: 4, r1: 49, c1: 5, truncated: false, empty: false });
+
+  const farRows = computeSheetWindow(
+    { rowCount: 10, colCount: 3 },
+    { type: "sheetRange", sheet: "S", range: { sc: 1, sr: 200, ec: 0, er: 300 }, isRowForm: true, raw: "200:300" },
+    100,
+    30,
+  );
+  assert.deepEqual(farRows, { r0: 9, c0: 0, r1: 9, c1: 2, truncated: false, empty: false });
+
+  // A range on a blank sheet collapses to the single placeholder cell.
+  const blankRanged = computeSheetWindow(
+    { rowCount: 40, colCount: 26, cells: {} },
+    {
+      type: "sheetRange",
+      sheet: "S",
+      range: { sc: 1, sr: 1, ec: 5, er: 5 },
+      isRowForm: false,
+      raw: "S!A1:E5",
+    },
+    100,
+    30,
+  );
+  assert.deepEqual(blankRanged, { r0: 0, c0: 0, r1: 0, c1: 0, truncated: false, empty: true });
+
+  assert.deepEqual(effectiveSheetSize({ rowCount: 40, colCount: 26, cells: { "2,3": { value: "b" } } }), {
+    rows: 3,
+    cols: 4,
+  });
+  assert.deepEqual(effectiveSheetSize({ rowCount: 0, colCount: 0, merges: [{ startRow: 0, startCol: 0, endRow: 1, endCol: 1 }] }), {
+    rows: 2,
+    cols: 2,
+  });
+  assert.equal(isEmptySheet({ rowCount: 40, colCount: 26 }), false, "dimensions-only sources are not empty");
+  assert.equal(isEmptySheet({ rowCount: 40, colCount: 26, cells: {} }), true);
+  assert.equal(isEmptySheet({ rowCount: 0, colCount: 0 }), true);
+  assert.equal(isEmptySheet({ rowCount: 40, colCount: 26, merges: [{ startRow: 0, startCol: 0, endRow: 1, endCol: 1 }] }), false);
 
   const merges = [
     { startRow: 0, startCol: 0, endRow: 1, endCol: 1 },

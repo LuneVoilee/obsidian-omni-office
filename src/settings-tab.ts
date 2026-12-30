@@ -296,7 +296,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     switch (key) {
       case "language": {
         settings.language = value === "zh" || value === "en" ? value : "auto";
-        configureI18n(() => this.host.settings.language);
+        configureI18n(settings.language);
         await this.host.applySettingsChanged({ language: true });
         this.refresh();
         return;
@@ -347,54 +347,54 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
           | "enablePdf"
           | "showHeader";
         settings.embeds[name] = Boolean(value);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ embeds: true });
         return;
       }
       case "embeds.embedMaxHeight":
         settings.embeds.embedMaxHeight = clamp(value, 100, 2000, DEFAULT_SETTINGS.embeds.embedMaxHeight);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ embeds: true });
         return;
       case "embeds.maxRows":
         settings.embeds.maxRows = clamp(value, 10, 500, DEFAULT_SETTINGS.embeds.maxRows);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ embeds: true });
         return;
       case "embeds.maxCols":
         settings.embeds.maxCols = clamp(value, 5, 100, DEFAULT_SETTINGS.embeds.maxCols);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ embeds: true });
         return;
       case "pdfOwned":
         await this.host.setPdfOwned(Boolean(value));
         return;
       case "pdfCmapUrl": {
-        const text = (typeof value === "string" ? value : "").trim();
-        settings.pdfCmapUrl = text || DEFAULT_SETTINGS.pdfCmapUrl;
-        await this.host.applySettingsChanged({});
+        // Empty input is an explicit offline request (embedded tables only).
+        settings.pdfCmapUrl = (typeof value === "string" ? value : "").trim();
+        await this.host.applySettingsChanged({ cmap: true, embeds: true });
         return;
       }
       case "office.pdfAutoSave":
         settings.office.pdfAutoSave = Boolean(value);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ appearance: true });
         return;
       case "office.pdfDefaultProfileId":
         settings.office.pdfDefaultProfileId = String(value);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ appearance: true });
         this.host.notifyColorSchemeChanged();
         return;
       case "office.pptxDefaultViewMode":
         settings.office.pptxDefaultViewMode = value as typeof settings.office.pptxDefaultViewMode;
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ pptx: true });
         return;
       case "office.pptxDefaultTransition":
         settings.office.pptxDefaultTransition = String(value);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ pptx: true });
         return;
       case "office.pptxTransitionSpeed":
         settings.office.pptxTransitionSpeed = value as typeof settings.office.pptxTransitionSpeed;
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ pptx: true });
         return;
       case "office.pptxShowSlideNumberBadge":
         settings.office.pptxShowSlideNumberBadge = Boolean(value);
-        await this.host.applySettingsChanged({});
+        await this.host.applySettingsChanged({ pptx: true });
         return;
       default:
         await this.host.applySettingsChanged({});

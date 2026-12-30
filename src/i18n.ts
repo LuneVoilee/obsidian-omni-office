@@ -5,11 +5,10 @@ type Args = Array<string | number>;
 type Entry = string | ((...args: Args) => string);
 
 let languagePref: LanguagePref = "auto";
-let languageGetter: (() => LanguagePref) | null = null;
 
-export function configureI18n(getter: () => LanguagePref): void {
-  languageGetter = getter;
-  languagePref = getter();
+/** Store the current language preference without retaining any plugin closure. */
+export function configureI18n(pref: LanguagePref): void {
+  languagePref = pref;
 }
 
 export function setI18nLanguage(pref: LanguagePref): void {
@@ -17,7 +16,7 @@ export function setI18nLanguage(pref: LanguagePref): void {
 }
 
 export function getCurrentLanguage(): "zh" | "en" {
-  const current = languageGetter ? languageGetter() : languagePref;
+  const current = languagePref;
   if (current === "zh" || current === "en") return current;
   try {
     return moment.locale().toLowerCase().startsWith("zh") ? "zh" : "en";
@@ -82,6 +81,7 @@ const en: Record<string, Entry> = {
   overridePreserve: "Preserve source colors",
   overrideTheme: "Blend with theme (hide source fills)",
   cellOverrideThemeNotice: "Theme blending hides original cell colors visually only — your workbook data is not modified.",
+  cellOverrideThemeHint: "Source colors hidden",
 
   // Embeds
   groupEmbeds: "Inline embeds ![[...]]",
@@ -108,7 +108,7 @@ const en: Record<string, Entry> = {
   pdfDefaultProfileName: "Default PDF color scheme",
   pdfDefaultProfileDesc: "Color scheme and semantic tags used for newly opened PDFs.",
   pdfCmapUrlName: "PDF CMap source URL",
-  pdfCmapUrlDesc: "Common CJK CMaps are bundled for offline use. Less common encodings fall back to this URL (directory ending with /).",
+  pdfCmapUrlDesc: "Common CJK CMaps are bundled for offline use. Less common encodings fall back to this URL (directory ending with /). Leave empty or enter off to stay strictly offline (no network requests).",
   pdfProfilesHint: "Per-PDF color schemes and custom profiles can still be managed from the PDF toolbar's color scheme dialog.",
 
   // PPTX
@@ -180,6 +180,7 @@ const en: Record<string, Entry> = {
   embedPdfOfflineNote: "CMap fetch failed",
   embedPdfLoading: "Rendering PDF page...",
   embedSheetNoData: "This sheet has no data in the requested range.",
+  embedSheetMissing: "Sheet “{0}” was not found; showing “{1}” instead.",
   embedSlideMissing: "Slide not found",
   embedBadgePage: "p.{0}",
   embedBadgePages: "p.{0}–{1}",
@@ -255,6 +256,7 @@ const zh: Record<string, Entry> = {
   overridePreserve: "保留原表颜色",
   overrideTheme: "主题融合（隐藏源表配色）",
   cellOverrideThemeNotice: "主题融合只会在视觉上隐藏原表单元格配色，不会修改工作簿数据。",
+  cellOverrideThemeHint: "已隐藏源色",
 
   groupEmbeds: "内嵌预览 ![[...]]",
   embedDocxName: "内嵌 DOCX",
@@ -279,7 +281,7 @@ const zh: Record<string, Entry> = {
   pdfDefaultProfileName: "默认 PDF 批注配色档",
   pdfDefaultProfileDesc: "新打开 PDF 时使用的批注配色与语义标签。",
   pdfCmapUrlName: "PDF CMap 资源地址",
-  pdfCmapUrlDesc: "常用中日韩 CMap 已内置于插件离线可用；较少见编码回退到此地址（以 / 结尾）。",
+  pdfCmapUrlDesc: "常用中日韩 CMap 已内置于插件离线可用；较少见编码回退到此地址（以 / 结尾）。留空或填写 off 表示严格离线（不发起网络请求）。",
   pdfProfilesHint: "单个 PDF 的配色与自定义配色档仍可在 PDF 工具栏的配色方案对话框中管理。",
 
   groupPptx: "演示文稿（.pptx）",
@@ -347,6 +349,7 @@ const zh: Record<string, Entry> = {
   embedPdfOfflineNote: "CMap 加载失败",
   embedPdfLoading: "正在渲染 PDF 页面…",
   embedSheetNoData: "所选范围内没有数据。",
+  embedSheetMissing: "未找到工作表“{0}”，已改为显示“{1}”。",
   embedSlideMissing: "找不到该页幻灯片",
   embedBadgePage: "第 {0} 页",
   embedBadgePages: "第 {0}–{1} 页",
