@@ -120,9 +120,9 @@ export class PptxSlideshow {
       this.resizeListener = null;
     }
 
-    if (document.fullscreenElement) {
+    if (this.overlayEl && document.fullscreenElement === this.overlayEl) {
       try {
-        void document.exitFullscreen();
+        void document.exitFullscreen().catch(() => undefined);
       } catch {
         // ignore
       }

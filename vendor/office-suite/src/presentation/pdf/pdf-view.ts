@@ -70,6 +70,25 @@ function arrayBufferEquals(a: ArrayBuffer, b: ArrayBuffer): boolean {
   return true;
 }
 
+// Serialize the final read/write pair across split views of the same vault file.
+// Vault does not expose a binary compare-and-swap for external writers.
+const pendingWrites = new WeakMap<TFile, Promise<void>>();
+async function withFileWrite(file: TFile, write: () => Promise<void>): Promise<void> {
+  const previous = pendingWrites.get(file) ?? Promise.resolve();
+  const pending = previous.then(write, write);
+  pendingWrites.set(file, pending);
+  try {
+    await pending;
+  } finally {
+    if (pendingWrites.get(file) === pending) pendingWrites.delete(file);
+  }
+}
+
+interface PdfConflict {
+  path: string;
+  disk: ArrayBuffer;
+}
+
 export type PdfConflictResolution = "overwrite" | "discard" | "save-as";
 
 class PdfExternalConflictModal extends Modal {
@@ -180,8 +199,12 @@ export class PdfView
   private vaultModifyRef: any = null;
   private deepLinkSubpath = "";
   private sessionCleaned = true;
-  private externalConflict: { path: string; at: number } | null = null;
-  private conflictModalOpen = false;
+  private externalConflict: PdfConflict | null = null;
+  private conflictModal: PdfExternalConflictModal | null = null;
+  private loadVersion = 0;
+  private sessionFile: TFile | null = null;
+  private closing: Promise<void> | null = null;
+  private savedCopy: { revision: number; file: TFile; bytes: ArrayBuffer } | null = null;
   private lastConflictNoticeAt = 0;
 
   // Zoom & Pinch Gestures State
@@ -245,9 +268,15 @@ export class PdfView
   async onLoadFile(file: TFile): Promise<void> {
     // A previous session (file switch) must not leave listeners, selection
     // bars or render timers behind.
+    const version = ++this.loadVersion;
+    if (this.closing) await this.closing;
+    if (this.loadVersion !== version) return;
     if (!this.sessionCleaned) {
       await this.cleanupSession(true);
     }
+    if (this.loadVersion !== version) return;
+    const stale = () => this.sessionCleaned || this.loadVersion !== version;
+    this.sessionFile = file;
     this.sessionCleaned = false;
     this.disablePdfCmapOptions = false;
     this.cmapRetryPending = false;
@@ -264,7 +293,10 @@ export class PdfView
     let bytes: ArrayBuffer;
     try {
       bytes = await this.app.vault.readBinary(file);
-      this.pdfDoc = await PdfDocumentAdapter.load(bytes);
+      if (stale()) return;
+      const adapter = await PdfDocumentAdapter.load(bytes);
+      if (stale()) return;
+      this.pdfDoc = adapter;
     } catch (err) {
       statusEl.setText(`Could not open PDF file: ${(err as Error).message}`);
       console.error(err);
@@ -272,7 +304,12 @@ export class PdfView
     }
 
     try {
-      this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
+      const preview = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
+      if (stale()) {
+        await preview.destroy();
+        return;
+      }
+      this.pdfjsDoc = preview;
     } catch (err) {
       statusEl.setText(`Could not render PDF preview: ${(err as Error).message}`);
       console.error(err);
@@ -297,6 +334,7 @@ export class PdfView
 
     // Enrich annotations from PDF.js (discovers PDF.js parsed annotations & extracts underlying text)
     await this.enrichAnnotationsFromPdfJs();
+    if (stale()) return;
 
     // Note Popover
     this.notePopover.setColorScheme(this.activeColorScheme);
@@ -339,6 +377,7 @@ export class PdfView
 
     // Render all pages
     await this.renderAllPages();
+    if (stale()) return;
     if (this.pendingFragment) {
       const pending = this.pendingFragment;
       this.pendingFragment = null;
@@ -411,8 +450,49 @@ export class PdfView
    * through here so closing a tab can never skip page/pdf.js/listener cleanup.
    */
   private async cleanupSession(flushSave: boolean): Promise<void> {
+    if (this.closing) return this.closing;
     if (this.sessionCleaned) return;
+    this.closing = this.finishSession(flushSave).finally(() => { this.closing = null; });
+    return this.closing;
+  }
+
+  private async finishSession(flushSave: boolean): Promise<void> {
     this.sessionCleaned = true;
+    this.conflictModal?.close();
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    try {
+      if (flushSave) {
+        await this.saveQueue;
+        const doc = this.pdfDoc;
+        const file = this.sessionFile ?? this.file;
+        if (doc?.dirty) {
+          if (!file) throw new Error("Missing PDF recovery path");
+          await this.saveNow();
+          // A blocked write must never become an implicit discard on unload.
+          while (doc.dirty) {
+            const revision = this.editRevision;
+            const copy = this.savedCopy;
+            let verified = false;
+            if (copy?.revision === revision) {
+              try {
+                verified = arrayBufferEquals(await this.app.vault.readBinary(copy.file), copy.bytes);
+              } catch { /* a removed copy must be recreated */ }
+            }
+            if (!verified) await this.saveCopy(doc, file, revision);
+            if (revision === this.editRevision) break;
+          }
+        }
+      }
+    } catch (err) {
+      this.sessionCleaned = false;
+      new Notice(`PDF recovery failed. Unsaved edits are still in memory. ${(err as Error).message}`, 0);
+      throw err;
+    }
+    this.savedCopy = null;
+    this.sessionFile = null;
+    this.undoStack = [];
+    this.redoStack = [];
     window.removeEventListener("blur", this.onWindowBlur);
     this.contentEl.removeEventListener("keydown", this.onKeyDown);
     const unregisterColorSchemeListener = this.unregisterColorSchemeListener;
@@ -450,14 +530,6 @@ export class PdfView
     }
     this.cmapRetryPending = false;
 
-    if (flushSave) {
-      try {
-        if (this.pdfDoc?.dirty) await this.saveNow();
-        await this.saveQueue;
-      } catch (err) {
-        console.warn("Failed to flush PDF save on close:", err);
-      }
-    }
     this.externalConflict = null;
 
     this.pagesScrollEl?.removeEventListener("scroll", this.onScroll);
@@ -551,10 +623,12 @@ export class PdfView
   }
 
   async onUnloadFile(_file: TFile): Promise<void> {
+    this.loadVersion++;
     await this.cleanupSession(true);
   }
 
   async onClose(): Promise<void> {
+    this.loadVersion++;
     // FileView.onClose() would call loadFile(null) -> onUnloadFile(); call our
     // shared idempotent teardown directly so page disposal and PDF.js destroy
     // always run, then let the parent finish its own bookkeeping.
@@ -1942,7 +2016,7 @@ export class PdfView
   private scheduleSave(delay = 400): void {
     this.editRevision++;
     this.toolbar.updateSaveStatus(true);
-    if (!this.autoSaveEnabled) return;
+    if (this.sessionCleaned || !this.autoSaveEnabled) return;
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
@@ -1950,51 +2024,44 @@ export class PdfView
     }, delay);
   }
 
-  private async saveNow(forceOverwrite = false): Promise<void> {
+  private async saveNow(authorization?: PdfConflict): Promise<void> {
+    const doc = this.pdfDoc;
+    const file = this.sessionFile ?? this.file;
+    if (!doc || !file) return;
+    const current = () => this.pdfDoc === doc && (this.sessionFile ?? this.file) === file &&
+      (!authorization || (!this.sessionCleaned && this.file === file &&
+        this.externalConflict === authorization && authorization.path === file.path));
     const task = async (): Promise<void> => {
-      const doc = this.pdfDoc;
-      const file = this.file;
-      if (!doc || !file || !doc.dirty) return;
+      if (!current() || !doc.dirty) return;
       const revision = this.editRevision;
       this.isSaving = true;
       this.toolbar.updateSaveStatus(true, true);
       try {
-        if (!forceOverwrite) {
-          if (this.externalConflict && this.externalConflict.path === file.path) {
-            this.blockSaveForConflict(file);
+        if (!authorization && this.externalConflict?.path === file.path) {
+          this.blockSaveForConflict(file);
+          return;
+        }
+        const bytes = await doc.serialize();
+        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        await withFileWrite(file, async () => {
+          if (!current()) return;
+          const disk = await this.app.vault.readBinary(file);
+          if (!current()) return;
+          if (!arrayBufferEquals(disk, authorization?.disk ?? doc.getPersistedBytes())) {
+            this.setConflict(file, disk);
             return;
           }
-          // Write-before recheck: refuse to overwrite bytes on disk that are
-          // no longer the baseline this document was loaded/saved from.
-          if (typeof this.app.vault.readBinary === "function") {
-            const diskBytes = await this.app.vault.readBinary(file);
-            if (this.file !== file || this.pdfDoc !== doc) return;
-            if (!arrayBufferEquals(diskBytes, doc.getPersistedBytes())) {
-              this.externalConflict = { path: file.path, at: Date.now() };
-              this.blockSaveForConflict(file);
-              return;
-            }
-          }
-        }
-        // Serialize first; dirty is only cleared after the disk write succeeds
-        // and only when no newer edit arrived meanwhile.
-        const bytes = await doc.serialize();
-        const buffer = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength
-        ) as ArrayBuffer;
-        await this.app.vault.modifyBinary(file, buffer);
-        if (revision === this.editRevision) {
-          doc.markSaved(bytes);
+          await this.app.vault.modifyBinary(file, buffer);
           this.externalConflict = null;
-          this.toolbar.updateSaveStatus(false);
-        } else {
-          // Newer edits happened during the write: stay dirty and save again.
-          // (Do not call markSaved here: it would clear isDirty even though
-          // post-serialize edits have not been written yet.)
-          this.toolbar.updateSaveStatus(true);
-          this.scheduleSave(400);
-        }
+          this.conflictModal?.close();
+          if (revision === this.editRevision) {
+            doc.markSaved(bytes);
+            this.toolbar.updateSaveStatus(false);
+          } else {
+            doc.recordPersistedBytes(bytes);
+            this.scheduleSave(400);
+          }
+        });
       } catch (err) {
         // Failure keeps dirty=true so a later requestSave retries normally.
         console.error("Failed to save PDF:", err);
@@ -2008,90 +2075,102 @@ export class PdfView
     return this.saveQueue;
   }
 
+  private setConflict(file: TFile, disk: ArrayBuffer): void {
+    if (this.externalConflict?.path !== file.path || !arrayBufferEquals(this.externalConflict.disk, disk)) {
+      this.conflictModal?.close();
+      this.externalConflict = { path: file.path, disk };
+    }
+    this.blockSaveForConflict(file);
+  }
+
   private blockSaveForConflict(file: TFile): void {
+    if (this.sessionCleaned) return;
     // Local dirty bytes and the external file on disk are both preserved.
     this.toolbar.updateSaveStatus(true);
     if (Date.now() - this.lastConflictNoticeAt > 5000) {
       this.lastConflictNoticeAt = Date.now();
       new Notice(
-        `PDF ${file.name} changed on disk. Your unsaved edits were kept and NOT written over the external version. ` +
+        `PDF ${file.name} changed on disk. Your unsaved local edits were kept and NOT written over the external version. ` +
           "Choose overwrite, save a copy, or keep disk to resolve the conflict."
       );
     }
-    if (!this.sessionCleaned && !this.conflictModalOpen) {
-      this.conflictModalOpen = true;
-      const modal = new PdfExternalConflictModal(this.app, file.name, (action) => {
-        void this.resolveExternalConflict(action);
+    const conflict = this.externalConflict;
+    const doc = this.pdfDoc;
+    if (!conflict || this.conflictModal || this.file !== file) return;
+    const modal = new PdfExternalConflictModal(this.app, file.name, (action) => {
+      if (this.sessionCleaned || this.file !== file || this.pdfDoc !== doc ||
+          this.externalConflict !== conflict || file.path !== conflict.path) return;
+      void this.resolveExternalConflict(action).catch((err) => {
+        new Notice(`PDF conflict resolution failed: ${err.message}`);
       });
-      const origClose = modal.onClose.bind(modal);
-      modal.onClose = () => {
-        this.conflictModalOpen = false;
-        origClose();
-      };
-      modal.open();
-    }
+    });
+    this.conflictModal = modal;
+    const origClose = modal.onClose.bind(modal);
+    modal.onClose = () => {
+      if (this.conflictModal === modal) this.conflictModal = null;
+      origClose();
+    };
+    modal.open();
   }
 
-  /** Explicit user resolution for a conflicted PDF tab. */
   async resolveExternalConflict(action: PdfConflictResolution): Promise<void> {
     const doc = this.pdfDoc;
     const file = this.file;
-    if (!doc || !file) return;
-    if (action === "overwrite") {
-      this.externalConflict = null;
-      await this.saveNow(true);
-      return;
-    }
-    if (action === "save-as") {
-      const bytes = await doc.serialize();
-      const buffer = bytes.buffer.slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength
-      ) as ArrayBuffer;
-      const parentPath = (file as any).parent?.path;
-      const prefix = parentPath && parentPath !== "/" ? `${parentPath}/` : "";
-      const base = `${prefix}${file.basename} (local copy)`;
-      let targetPath = "";
-      const vaultAny = this.app.vault as any;
-      if (typeof vaultAny.getAvailablePath === "function") {
-        targetPath = vaultAny.getAvailablePath(base, "pdf");
-      } else {
-        let n = 0;
-        for (;;) {
-          const candidate = n === 0 ? `${base}.pdf` : `${base} ${n}.pdf`;
-          const exists = vaultAny.getAbstractFileByPath
-            ? vaultAny.getAbstractFileByPath(candidate)
-            : null;
-          if (!exists) {
-            targetPath = candidate;
-            break;
-          }
-          n++;
-        }
-      }
-      if (typeof vaultAny.createBinary !== "function") {
-        new Notice("Cannot save a copy: vault.createBinary is unavailable.");
+    const conflict = this.externalConflict;
+    const revision = this.editRevision;
+    if (!doc || !file || !conflict || this.sessionCleaned || conflict.path !== file.path) return;
+    if (action === "overwrite") return this.saveNow(conflict);
+    const current = () => !this.sessionCleaned && this.pdfDoc === doc && this.file === file &&
+      this.externalConflict === conflict && conflict.path === file.path;
+    const task = async (): Promise<void> => {
+      if (!current()) return;
+      if (action === "save-as") return this.saveCopy(doc, file, revision);
+      const bytes = await this.app.vault.readBinary(file);
+      const incoming = await PdfDocumentAdapter.load(bytes);
+      if (!current()) return;
+      if (this.editRevision !== revision || !arrayBufferEquals(bytes, conflict.disk)) {
+        new Notice("The PDF changed again. Review the conflict before discarding edits.");
+        this.setConflict(file, bytes);
         return;
       }
-      await vaultAny.createBinary(targetPath, buffer);
-      new Notice(
-        `Saved your local changes to ${targetPath}. The external version of ${file.name} was left untouched.`
-      );
-      return;
-    }
-    // discard: reload the on-disk version and drop local edits explicitly.
-    const bytes = await this.app.vault.readBinary(file);
-    const incoming = await PdfDocumentAdapter.load(bytes);
-    if (this.pdfDoc !== doc || this.file !== file) return;
-    this.externalConflict = null;
-    await this.adoptExternalDocument(incoming, bytes);
-    new Notice(`Reloaded ${file.name} from disk; local conflicting edits were discarded.`);
+      await this.adoptExternalDocument(incoming, bytes);
+      new Notice(`Reloaded ${file.name} from disk; local conflicting edits were discarded.`);
+    };
+    const run = this.saveQueue.then(task, task);
+    this.saveQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async saveCopy(doc: PdfDocumentAdapter, file: TFile, revision: number): Promise<void> {
+    const bytes = await doc.serialize();
+    const buffer = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength
+    ) as ArrayBuffer;
+    const parent = file.parent?.path;
+    const base = `${parent && parent !== "/" ? `${parent}/` : ""}${file.basename} (local copy)`;
+    const vault = this.app.vault;
+    // Serialize name selection with other recovery attempts for this file.
+    await withFileWrite(file, async () => {
+      let path = `${base}.pdf`;
+      for (let i = 1; vault.getAbstractFileByPath(path); i++) path = `${base} ${i}.pdf`;
+      const copy = await vault.createBinary(path, buffer);
+      this.savedCopy = { revision, file: copy, bytes: buffer };
+      new Notice(`Saved local PDF edits to ${path}. The original file was left untouched.`, 10000);
+    });
   }
 
   private async adoptExternalDocument(
     incoming: PdfDocumentAdapter,
     bytes: ArrayBuffer
   ): Promise<void> {
+    this.conflictModal?.close();
+    this.externalConflict = null;
+    this.savedCopy = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.hideSelectionBar();
+    this.notePopover.hide();
     this.pdfDoc = incoming;
     const previousPdfjs = this.pdfjsDoc;
     this.pdfjsDoc = null;
@@ -2128,11 +2207,10 @@ export class PdfView
    */
   private async reloadFromExternalSync(): Promise<void> {
     const file = this.file;
-    if (!file) return;
+    const currentDoc = this.pdfDoc;
+    if (!file || !currentDoc || (this.sessionFile && this.sessionFile !== file)) return;
     const task = async (): Promise<void> => {
-      if (this.sessionCleaned || this.file !== file) return;
-      const currentDoc = this.pdfDoc;
-      if (!currentDoc) return;
+      if (this.sessionCleaned || this.file !== file || this.pdfDoc !== currentDoc) return;
       const revision = this.editRevision;
       const mtimeBefore = (file as any).stat?.mtime ?? 0;
       let bytes: ArrayBuffer;
@@ -2152,13 +2230,7 @@ export class PdfView
       // Re-check everything that may have changed while reading/parsing.
       if (this.sessionCleaned || this.file !== file || this.pdfDoc !== currentDoc) return;
       if (this.editRevision !== revision || currentDoc.dirty) {
-        const wasConflict = this.externalConflict?.path === file.path;
-        this.externalConflict = { path: file.path, at: Date.now() };
-        new Notice(
-          `PDF ${file.name} changed on disk, but this tab has unsaved local edits. Local changes were kept.`
-        );
-        if (!wasConflict) this.lastConflictNoticeAt = Date.now();
-        if (!this.conflictModalOpen) this.blockSaveForConflict(file);
+        this.setConflict(file, bytes);
         return;
       }
       const mtimeAfter = (file as any).stat?.mtime ?? mtimeBefore;
@@ -2186,19 +2258,24 @@ export class PdfView
    * 2. Discover any annotations parsed by PDF.js that may not have been in pdf-lib's initial scan
    */
   private async enrichAnnotationsFromPdfJs(): Promise<void> {
-    if (!this.pdfDoc || !this.pdfjsDoc) return;
+    const doc = this.pdfDoc;
+    const preview = this.pdfjsDoc;
+    if (!doc || !preview) return;
+    const stale = () => this.sessionCleaned || this.pdfDoc !== doc || this.pdfjsDoc !== preview;
 
     let hasChanges = false;
-    const pageCount = this.pdfDoc.getPageCount();
+    const pageCount = doc.getPageCount();
 
     for (let i = 0; i < pageCount; i++) {
       try {
-        const page = await this.pdfjsDoc.getPage(i + 1);
+        if (stale()) return;
+        const page = await preview.getPage(i + 1);
         const [textContent, rawAnnots] = await Promise.all([
           page.getTextContent().catch(() => null),
           page.getAnnotations({ intent: "any" }).catch(() => []),
         ]);
 
+        if (stale()) return;
         // 1. Discover any annotations from PDF.js not in adapter
         for (const pAnnot of rawAnnots || []) {
           let subtype = (pAnnot.subtype || "").toLowerCase();
@@ -2220,7 +2297,7 @@ export class PdfView
           }
           if (subtype === "popup" || subtype === "link" || subtype === "widget" || !subtype) continue;
 
-          const existingAnnots = this.pdfDoc.getPageAnnotations(i);
+          const existingAnnots = doc.getPageAnnotations(i);
           const pRect = pAnnot.rect as number[] | undefined;
           const normPRect: PdfRect | undefined =
             pRect && Array.isArray(pRect) && pRect.length >= 4
@@ -2254,7 +2331,7 @@ export class PdfView
           } else if (normPRect) {
             const parsed = this.convertPdfJsAnnotation(pAnnot, i, normPRect);
             if (parsed) {
-              this.pdfDoc.registerExistingAnnotation(parsed);
+              doc.registerExistingAnnotation(parsed);
               hasChanges = true;
             }
           }
@@ -2262,7 +2339,7 @@ export class PdfView
 
         // 2. Extract underlying text from textContent for Highlights/Underlines that have empty text
         if (textContent && textContent.items && textContent.items.length > 0) {
-          const pageAnnots = this.pdfDoc.getPageAnnotations(i);
+          const pageAnnots = doc.getPageAnnotations(i);
           for (const annot of pageAnnots) {
             if (annot.type === "highlight" || annot.type === "underline") {
               const hl = annot as (PdfHighlightAnnotation | PdfUnderlineAnnotation);
@@ -2284,9 +2361,9 @@ export class PdfView
       }
     }
 
-    if (hasChanges) {
+    if (hasChanges && !stale()) {
       for (const [idx, pv] of this.pageViews.entries()) {
-        pv.setAnnotations(this.pdfDoc.getPageAnnotations(idx));
+        pv.setAnnotations(doc.getPageAnnotations(idx));
       }
     }
   }

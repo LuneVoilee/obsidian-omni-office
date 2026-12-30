@@ -357,7 +357,7 @@ test("P1-01 CSV serializes 6000x5 quickly and stays correct after row/column del
     view.grid.activeCell = { row: 1, col: 0 };
     view.onDeleteRow();
     await settleSave(view);
-    assert.equal(state.modifies.at(-1), "name,qty\n");
+    assert.equal(state.modifies.at(-1), "name,qty");
     view.disposed = true;
   }
   // Delete second column through view delegate and real save.
@@ -426,7 +426,7 @@ function makeConflictHarness(original, external) {
   };
   const app = {
     vault: {
-      readBinary: async () => state.disk.slice(0),
+      readBinary: async (target) => (state.copies.find(c => c.path === target.path)?.buf ?? state.disk).slice(0),
       modifyBinary: async (_f, buf) => {
         state.modifyCount++;
         state.disk = buf.slice(0);
@@ -435,7 +435,7 @@ function makeConflictHarness(original, external) {
         state.copies.push({ path, buf });
         return { path };
       },
-      getAvailablePath: (base, ext) => `${base} 1.${ext}`,
+      getAbstractFileByPath: path => state.copies.find(c => c.path === path),
       on: (_event, cb) => {
         state.modifyCb = cb;
         return { ref: true };
@@ -592,4 +592,200 @@ test("P0-05 PDF modify listener distinguishes own-write echoes from external edi
   assert.notEqual(view.pdfDoc, adapter, "external bytes adopted despite no 2.5s delay");
   assert.equal(view.externalConflict, null);
   view.sessionCleaned = true;
+});
+
+async function pdfSession(conflict = false) {
+  installFakeDom();
+  const base = (await makeTitledPdf('base')).buffer;
+  const external = (await makeTitledPdf('other')).buffer;
+  const h = makeConflictHarness(base, conflict ? external : base);
+  const session = await makeDirtyPdfView(h.app, h.file, base);
+  session.view.autoSaveEnabled = false;
+  return { ...h, ...session, external };
+}
+
+function addEdit(view) {
+  view.pdfDoc.upsertAnnotation({ id: 'new', type: 'text', pageIndex: 0,
+    rect: [2, 2, 20, 20], color: [1, 0, 0], contents: 'new' });
+  view.scheduleSave();
+}
+
+test('PDF detects external changes during serialization, including a second update after confirmation', async () => {
+  const { view, adapter, state, external } = await pdfSession();
+  const serialize = adapter.serialize.bind(adapter);
+  adapter.serialize = async () => { const bytes = await serialize(); state.disk = external; return bytes; };
+  await view.requestSave();
+  assert.equal(state.modifyCount, 0);
+  assert.ok(view.externalConflict);
+  adapter.serialize = serialize;
+  state.disk = (await makeTitledPdf('newer')).buffer;
+  await view.resolveExternalConflict('overwrite');
+  assert.equal(state.modifyCount, 0);
+  assert.equal(await pdfTitle(state.disk), 'newer');
+  assert.ok(adapter.dirty);
+});
+
+test('PDF closing on conflict saves a recoverable copy once and never touches the original', async () => {
+  for (const manual of [false, true]) {
+    const { view, file, state } = await pdfSession(true);
+    if (manual) { await view.requestSave(); await view.resolveExternalConflict('save-as'); }
+    await Promise.all([view.onUnloadFile(file), view.cleanupSession(true)]);
+    assert.equal(state.copies.length, 1);
+    const copy = await PdfDocumentAdapter.load(state.copies[0].buf);
+    assert.ok(copy.getAllAnnotations().some(a => a.contents === 'local edit'));
+    assert.equal(state.modifyCount, 0);
+    assert.equal(view.pdfDoc, null);
+  }
+});
+
+test('PDF recovery failure retains the dirty session for retry', async () => {
+  const { view, app, file, adapter, state } = await pdfSession(true);
+  const create = app.vault.createBinary;
+  app.vault.createBinary = async () => { throw new Error('disk full'); };
+  await assert.rejects(view.onUnloadFile(file), /disk full/);
+  assert.equal(view.pdfDoc, adapter);
+  assert.ok(adapter.dirty);
+  app.vault.createBinary = create;
+  await view.onUnloadFile(file);
+  assert.equal(state.copies.length, 1);
+});
+
+test('PDF stale dialogs and queued overwrite cannot target a replacement document', async () => {
+  for (const queued of [false, true]) {
+    const { view, file, app, state, external } = await pdfSession(true);
+    await view.requestSave();
+    const modal = view.conflictModal;
+    assert.ok(modal);
+    if (queued) modal.onResolve('overwrite');
+    const other = await makeDirtyPdfView(app, new TFile('other.pdf'), external);
+    view.pdfDoc = other.adapter;
+    view.file = other.view.file;
+    if (!queued) modal.onResolve('overwrite');
+    await view.saveQueue;
+    assert.equal(state.modifyCount, 0, file.path);
+  }
+});
+
+test('PDF edits during discard survive, successful discard clears document history', async () => {
+  const { view, app, adapter } = await pdfSession(true);
+  await view.requestSave();
+  const read = app.vault.readBinary;
+  app.vault.readBinary = async () => { addEdit(view); return read(); };
+  await view.resolveExternalConflict('discard');
+  assert.equal(view.pdfDoc, adapter);
+  assert.ok(view.externalConflict);
+  assert.ok(adapter.getAllAnnotations().some(a => a.id === 'new'));
+  app.vault.readBinary = read;
+  view.undoStack.push({ type: 'delete', annotation: adapter.getAllAnnotations()[0] });
+  view.redoStack.push({ type: 'add', annotation: adapter.getAllAnnotations()[0] });
+  await view.resolveExternalConflict('discard');
+  view.onUndo(); view.onRedo();
+  assert.equal(view.pdfDoc.dirty, false);
+  assert.equal(view.pdfDoc.getAllAnnotations().length, 0);
+  assert.equal(view.undoStack.length + view.redoStack.length, 0);
+});
+
+test('PDF a newer edit while writing keeps dirty but advances the disk baseline', async () => {
+  const { view, app, adapter, state } = await pdfSession();
+  const write = app.vault.modifyBinary;
+  app.vault.modifyBinary = async (...args) => { await write(...args); addEdit(view); };
+  await view.requestSave();
+  assert.ok(adapter.dirty);
+  assert.deepEqual(adapter.getPersistedBytes(), state.disk);
+  app.vault.modifyBinary = write;
+  await view.reloadFromExternalSync();
+  await view.requestSave();
+  assert.equal(state.modifyCount, 2);
+  assert.equal(view.externalConflict, null);
+  assert.equal(adapter.dirty, false);
+  assert.ok((await PdfDocumentAdapter.load(state.disk)).getAllAnnotations().some(a => a.contents === 'new'));
+});
+
+test('XLSX SST count tracks reuse, replacement, deletion and cross-sheet references', async () => {
+  const doc = await XlsxDocument.load(await makeNumericXlsx({ withSst: false }));
+  const wb = doc.getWorkbookData();
+  const cells = wb.sheets[0].cells;
+  async function check(count) {
+    const zip = await JSZip.loadAsync(await doc.save(wb));
+    const xml = await zip.file('xl/sharedStrings.xml').async('text');
+    const root = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
+    assert.equal(root.getAttribute('count'), String(count));
+    assert.equal(Number(root.getAttribute('uniqueCount')), root.getElementsByTagName('si').length);
+  }
+  cells['0,0'] = { value: 'A' }; await check(1);
+  cells['0,1'] = { value: 'A' }; await check(2);
+  cells['0,0'] = { value: 'B' }; await check(2);
+  cells['0,0'] = { value: 'C' }; await check(2);
+  delete cells['0,1']; await check(1);
+  wb.sheets.push({ ...wb.sheets[0], id: 'extra', name: 'Extra', cells: { '0,0': { value: 'C' } } });
+  await check(2);
+  delete cells['0,0']; await check(1);
+  delete wb.sheets[1].cells['0,0']; await check(0);
+});
+
+test('CSV/TSV last-row deletion preserves file terminator preference', () => {
+  for (const eol of ['\r', '\n', '\r\n']) for (const tail of ['', eol]) {
+    const wb = csvService.parseCSV(`A\t1${eol}B\t2${tail}`, '\t');
+    csvService.deleteCsvRow(wb, 1);
+    assert.equal(csvService.serializeCSV(wb, '\t'), `A\t1${tail}`);
+  }
+});
+
+test('PDF split views saving the same file cannot both overwrite the same baseline', async () => {
+  const { app, file, state, view } = await pdfSession();
+  const other = await makeDirtyPdfView(app, file, state.disk);
+  other.view.autoSaveEnabled = false;
+  addEdit(other.view);
+  await Promise.all([view.requestSave(), other.view.requestSave()]);
+  assert.equal(state.modifyCount, 1);
+  const conflicted = [view, other.view].filter(v => v.externalConflict);
+  assert.equal(conflicted.length, 1);
+  assert.ok(conflicted[0].pdfDoc.dirty);
+});
+
+test('PDF a changed recovery copy is preserved and a numbered copy holds newer edits', async () => {
+  const { view, file, state, external } = await pdfSession(true);
+  await view.requestSave();
+  await view.resolveExternalConflict('save-as');
+  state.copies[0].buf = external;
+  await view.onUnloadFile(file);
+  assert.equal(state.copies.length, 2);
+  assert.equal(state.copies[1].path, 'notes/paper (local copy) 1.pdf');
+  assert.equal(await pdfTitle(state.copies[0].buf), 'other');
+  assert.equal(await pdfTitle(state.copies[1].buf), 'base');
+  assert.equal(state.modifyCount, 0);
+});
+
+test('PDF delayed preview is destroyed after unload and cannot attach to the next session', async () => {
+  installFakeDom();
+  const bytes = (await makeTitledPdf('old')).buffer;
+  const { app, file } = makeConflictHarness(bytes, bytes);
+  const view = new PdfView({ app });
+  view.file = file;
+  let started, release, destroyed = 0;
+  const waiting = new Promise(resolve => { started = resolve; });
+  view.loadPdfJsDocument = () => {
+    started();
+    return new Promise(resolve => { release = resolve; });
+  };
+  const pending = view.onLoadFile(file);
+  await waiting;
+  await view.onUnloadFile(file);
+  const next = await PdfDocumentAdapter.load((await makeTitledPdf('new')).buffer);
+  view.file = new TFile('new.pdf');
+  view.pdfDoc = next;
+  view.sessionCleaned = false;
+  release({ destroy() { destroyed++; } });
+  await pending;
+  assert.equal(destroyed, 1);
+  assert.equal(view.pdfDoc, next);
+  assert.equal(view.pdfjsDoc, null);
+});
+
+test('PDF simultaneous recoveries of the same file use distinct paths', async () => {
+  const { view, app, file, state } = await pdfSession(true);
+  const other = await makeDirtyPdfView(app, file, view.pdfDoc.getPersistedBytes());
+  await Promise.all([view.onUnloadFile(file), other.view.onUnloadFile(file)]);
+  assert.equal(new Set(state.copies.map(copy => copy.path)).size, 2);
+  assert.equal(state.modifyCount, 0);
 });

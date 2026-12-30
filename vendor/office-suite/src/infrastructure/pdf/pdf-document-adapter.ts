@@ -326,11 +326,16 @@ export class PdfDocumentAdapter {
 
   /** Commit a successful write: remember the persisted bytes and clear dirty. */
   markSaved(savedBytes: Uint8Array): void {
+    this.recordPersistedBytes(savedBytes);
+    this.isDirty = false;
+  }
+
+  /** Advance the disk baseline even when a newer local revision remains dirty. */
+  recordPersistedBytes(savedBytes: Uint8Array): void {
     this.originalBytes = savedBytes.buffer.slice(
       savedBytes.byteOffset,
       savedBytes.byteOffset + savedBytes.byteLength
     ) as ArrayBuffer;
-    this.isDirty = false;
   }
 
   /** Legacy convenience: serialize and immediately mark saved. */

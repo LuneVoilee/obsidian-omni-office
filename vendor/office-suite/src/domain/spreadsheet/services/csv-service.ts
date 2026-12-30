@@ -214,11 +214,10 @@ export class CsvService {
     sheet.rowCount = Math.max(10, sheet.rowCount - 1);
     if (workbook.csvSource && rowIndex < workbook.csvSource.length) {
       workbook.csvSource.splice(rowIndex, 1);
-      if (workbook.csvSource.length === 0) {
-        workbook.csvTrailingNewline = false;
-      } else if (rowIndex >= workbook.csvSource.length) {
-        workbook.csvTrailingNewline =
-          workbook.csvSource[workbook.csvSource.length - 1].end !== "";
+      // The previous separator becomes the file terminator only if the
+      // original file ended with a newline. Keep that preference across edits.
+      if (rowIndex === workbook.csvSource.length && rowIndex > 0 && !workbook.csvTrailingNewline) {
+        workbook.csvSource[rowIndex - 1].end = "";
       }
     }
   }
@@ -293,7 +292,6 @@ export class CsvService {
     if (maxR < 0) return "";
 
     const eol = workbook.csvEol || "\r\n";
-    const trailing = workbook.csvTrailingNewline ? eol : "";
     const lines: string[] = [];
 
     for (let r = 0; r <= maxR; r++) {
@@ -341,8 +339,7 @@ export class CsvService {
       // Every non-final record must carry a row separator, even if it used to
       // be the unterminated last line of the source. A source row's own
       // terminator is preserved when it is non-empty.
-      const end =
-        sourceRow && sourceRow.end ? sourceRow.end : r < maxR ? eol : trailing;
+      const end = r < maxR || workbook.csvTrailingNewline ? sourceRow?.end || eol : "";
       lines.push(line + end);
     }
 

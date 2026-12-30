@@ -225,10 +225,13 @@ editing vendor files.
 - **Data-safety guardrails in 1.0.0**: XLSX row/column insert and delete are
   disabled (cell edits and formula editing save normally) because cross-sheet
   references cannot yet be migrated safely. CSV/TSV files stay single-sheet and
-  support row/column insert and delete. PDFs whose file changed externally are
-  never overwritten by auto-save or `requestSave`: local edits stay dirty and a
-  conflict dialog offers overwrite, save-as-copy, or keep-disk. DOCX files with
-  column breaks open read-only.
+  support row/column insert and delete. DOCX files with column breaks open read-only.
+- **PDF conflicts**. Before writing, the editor checks the file for external changes.
+  If it detects a change, saving pauses until you overwrite the disk version or
+  keep it and discard your edits. You can also save a separate copy. Closing or
+  switching files with unresolved edits saves a `name (local copy).pdf` beside
+  the original, adding a number if needed. If recovery fails, the editor warns
+  you. Keep the app open and retry after restoring write access or freeing space.
 - **Network:** document files are read locally and never uploaded. The only
   network access is the optional fallback CMap fetch for uncommon PDF CJK
   encodings, and only when the embedded tables do not cover an encoding and the

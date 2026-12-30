@@ -139,13 +139,10 @@ class SharedStringsPatcher {
   private root: Element | null;
   private texts: string[] = [];
   private indexByText = new Map<string, number>();
-  private refs = 0;
   private changed = false;
-  private hadDocument: boolean;
 
   constructor(doc: Document | null, texts: string[]) {
     this.doc = doc;
-    this.hadDocument = doc !== null;
     this.root = doc ? doc.documentElement : null;
     this.texts = texts.slice();
     for (let i = 0; i < texts.length; i++) {
@@ -153,16 +150,8 @@ class SharedStringsPatcher {
     }
   }
 
-  hasDocument(): boolean {
-    return this.doc !== null;
-  }
-
   getDocument(): Document | null {
     return this.doc;
-  }
-
-  getRefs(): number {
-    return this.refs;
   }
 
   getTexts(): string[] {
@@ -170,7 +159,6 @@ class SharedStringsPatcher {
   }
 
   getIndex(text: string): number {
-    this.refs++;
     const existing = this.indexByText.get(text);
     if (existing !== undefined) return existing;
     if (!this.doc) {
@@ -194,8 +182,8 @@ class SharedStringsPatcher {
   }
 
   /** True when the shared-strings part must be written back to the zip. */
-  needsWrite(): boolean {
-    return this.changed || (!this.hadDocument && this.refs > 0);
+  needsWrite(totalRefs: number): boolean {
+    return this.root !== null && (this.changed || this.root.getAttribute("count") !== String(totalRefs));
   }
 
   serialize(totalRefs: number): string {
@@ -205,7 +193,7 @@ class SharedStringsPatcher {
           ? this.root.getElementsByTagNameNS(MAIN_NS, "si")
           : this.root.getElementsByTagName("si");
       const unique = siNodes.length || this.texts.length;
-      this.root.setAttribute("count", String(Math.max(totalRefs, unique)));
+      this.root.setAttribute("count", String(totalRefs));
       this.root.setAttribute("uniqueCount", String(unique));
     }
     return this.doc ? serializeXml(this.doc) : "";
@@ -649,7 +637,7 @@ export class XlsxDocument {
     const sharedStrings = new SharedStringsPatcher(this.sstDoc, this.sstTexts);
     let stringRefs = 0;
     const countStringRefs = (wsDoc: Document): void => {
-      const cells = wsDoc.getElementsByTagName("c");
+      const cells = wsDoc.getElementsByTagNameNS(MAIN_NS, "c");
       for (let c = 0; c < cells.length; c++) {
         if (cells[c].getAttribute("t") === "s") stringRefs++;
       }
@@ -767,7 +755,7 @@ export class XlsxDocument {
     // --- shared strings -----------------------------------------------------
     const sstPath = "xl/sharedStrings.xml";
     const hadSstFile = !!zip.file(sstPath);
-    if (sharedStrings.needsWrite()) {
+    if (sharedStrings.needsWrite(stringRefs)) {
       zip.file(sstPath, sharedStrings.serialize(stringRefs));
       if (!hadSstFile) {
         addedParts.push(sstPath);

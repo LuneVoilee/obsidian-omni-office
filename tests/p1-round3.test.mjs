@@ -490,3 +490,26 @@ test("P2-03 bounded wait times out once and dispose/releaseKind cancel pending c
     assert.equal(controller.activeCount, 0, "disposed controller never claims from a timer");
   }
 });
+
+test('PPTX only exits fullscreen owned by the current slideshow', () => {
+  installFakeDom();
+  const slideshow = new PptxSlideshow();
+  const previous = document.fullscreenElement;
+  const exit = document.exitFullscreen;
+  let exits = 0;
+  try {
+    document.fullscreenElement = document.body;
+    document.exitFullscreen = async () => { exits++; };
+    slideshow.start(fakePresentation(), 0, 'auto', { onExit() {}, onSlideChanged() {} });
+    slideshow.stop();
+    assert.equal(exits, 0);
+    slideshow.start(fakePresentation(), 0, 'auto', { onExit() {}, onSlideChanged() {} });
+    document.fullscreenElement = slideshow.overlayEl;
+    slideshow.destroy();
+    assert.equal(exits, 1);
+  } finally {
+    slideshow.destroy();
+    document.fullscreenElement = previous;
+    document.exitFullscreen = exit;
+  }
+});
