@@ -1,13 +1,6 @@
 import { normalizeKeys, type Overrides } from "./core/sheet-keys";
+import { DEFAULT_PDF_CMAP_URL } from "./pdf/cmaps";
 import {
-  BUILT_IN_PROFILES,
-  ZOTERO_DEFAULT_PROFILE,
-  cloneProfile,
-  ensureValidProfile,
-  type PdfColorSchemeProfile,
-} from "../vendor/office-suite/src/domain/pdf";
-import {
-  DEFAULT_OFFICE_SETTINGS,
   normalizeSettings as normalizeOfficeSettings,
   type OfficeSuiteSettings,
 } from "../vendor/office-suite/src/settings/office-settings";
@@ -97,12 +90,8 @@ export const DEFAULT_SETTINGS: OmniOfficeSettings = {
     maxCols: 30,
   },
   pdfOwned: true,
-  pdfCmapUrl: "https://unpkg.com/pdfjs-dist@3.11.174/cmaps/",
-  office: {
-    ...DEFAULT_OFFICE_SETTINGS,
-    pdfProfiles: BUILT_IN_PROFILES.map((p) => cloneProfile(p, p.id, p.name)),
-    pdfFileSchemes: {},
-  },
+  pdfCmapUrl: DEFAULT_PDF_CMAP_URL,
+  office: normalizeOfficeSettings(null),
 };
 
 const SKINS: readonly SkinId[] = ["office-native", "obsidian-native", "compact-flat"];
@@ -170,9 +159,8 @@ function legacyAnyViewerSettings(legacyAnyViewer: unknown): Record<string, unkno
   return Object.keys(inner).length > 0 ? inner : section;
 }
 
-function normalizeEmbeds(raw: unknown, legacyAnyViewer: unknown): EmbedSettings {
+function normalizeEmbeds(raw: unknown, legacy: Record<string, unknown>, outerHeight: unknown): EmbedSettings {
   const rec = asRecord(raw);
-  const legacy = legacyAnyViewerSettings(legacyAnyViewer);
   const bool = (key: keyof EmbedSettings, legacyKey: string, fallback: boolean): boolean => {
     const current = rec[key];
     if (typeof current === "boolean") return current;
@@ -186,8 +174,7 @@ function normalizeEmbeds(raw: unknown, legacyAnyViewer: unknown): EmbedSettings 
   const maxCols = rec.maxCols !== undefined
     ? clampInt(rec.maxCols, 5, 100, DEFAULT_SETTINGS.embeds.maxCols)
     : DEFAULT_SETTINGS.embeds.maxCols;
-  const legacySection = asRecord(legacyAnyViewer);
-  const legacyHeight = legacy.embedMaxHeight !== undefined ? legacy.embedMaxHeight : legacySection.embedMaxHeight;
+  const legacyHeight = legacy.embedMaxHeight !== undefined ? legacy.embedMaxHeight : outerHeight;
   const embedMaxHeight = rec.embedMaxHeight !== undefined
     ? clampInt(rec.embedMaxHeight, 100, 2000, DEFAULT_SETTINGS.embeds.embedMaxHeight)
     : legacyHeight !== undefined
@@ -221,16 +208,10 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
   const legacyHandlers = asRecord(legacyRouting.handlers);
 
   const office = normalizeOfficeSettings(legacyOffice ?? raw);
-  if (!office.pdfProfiles || office.pdfProfiles.length === 0) {
-    office.pdfProfiles = BUILT_IN_PROFILES.map((p) => cloneProfile(p, p.id, p.name));
-  }
-  if (!office.pdfProfiles.some((p) => p.id === office.pdfDefaultProfileId)) {
-    office.pdfDefaultProfileId = ZOTERO_DEFAULT_PROFILE.id;
-  }
 
   const appearance = normalizeAppearance(rec.appearance);
   // Legacy Any Viewer setting: tableStripe toggled zebra rows.
-  const legacyAv = legacyAnyViewerSettings(rec.anyViewer);
+  const legacyAv = legacyAnyViewerSettings(legacyAnyViewer);
   if (legacyAnyViewer !== undefined && typeof legacyAv.tableStripe === "boolean") {
     const tableRec = asRecord(asRecord(rec.appearance).table);
     if (tableRec.stripes === undefined) {
@@ -266,7 +247,7 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
     language,
     sheetKeys: normalizeKeys(asRecord(rec.sheetKeys)),
     appearance,
-    embeds: normalizeEmbeds(rec.embeds, legacyAnyViewer),
+    embeds: normalizeEmbeds(rec.embeds, legacyAv, asRecord(legacyAnyViewer).embedMaxHeight),
     pdfOwned,
     pdfCmapUrl: cmapUrl,
     office,
@@ -286,23 +267,6 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
   return settings;
 }
 
-export function cloneDefaults(): OmniOfficeSettings {
+function cloneDefaults(): OmniOfficeSettings {
   return JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) as OmniOfficeSettings;
 }
-
-/** Deep clone used before persisting snapshots. */
-export function cloneSettings(settings: OmniOfficeSettings): OmniOfficeSettings {
-  return JSON.parse(JSON.stringify(settings)) as OmniOfficeSettings;
-}
-
-/** Legacy PDF profile guard used when seeding imported sections. */
-export function normalizeImportedProfiles(raw: unknown): OfficeSuiteSettings | null {
-  if (!raw || typeof raw !== "object") return null;
-  const rec = raw as Record<string, unknown>;
-  if (!Array.isArray(rec.pdfProfiles)) return null;
-  const office = normalizeOfficeSettings(raw);
-  return office;
-}
-
-export { ensureValidProfile, cloneProfile };
-export type { PdfColorSchemeProfile };

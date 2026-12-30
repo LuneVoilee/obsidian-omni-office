@@ -204,7 +204,18 @@ test("extension conflicts are isolated per extension and reported once", async (
   assert.ok(globalThis.__notices.length >= 1, "conflict notice shown");
   const conflictNotices = globalThis.__notices.filter((n) => n.message.includes(".docx"));
   assert.equal(conflictNotices.length, 1, "aggregated notice shown once");
-  assert.ok(conflictNotices[0].message.includes("Any Viewer") || conflictNotices[0].message.includes("冲突"));
+  assert.match(conflictNotices[0].message, /Disable the matching formats|关闭对应格式/);
+  assert.doesNotMatch(conflictNotices[0].message, /Any Viewer/);
+  host.unload();
+});
+
+test("PDF settings restore built-ins and a valid default when a profile is missing", async () => {
+  const { host } = await boot({ seedData: {
+    format: 2, office: { pdfDefaultProfileId: "removed", pdfProfiles: [] },
+  } });
+  const { pdfProfiles, pdfDefaultProfileId } = host.settings.office;
+  assert.equal(pdfDefaultProfileId, "zotero-default");
+  assert.ok(pdfProfiles.some(profile => profile.id === pdfDefaultProfileId));
   host.unload();
 });
 

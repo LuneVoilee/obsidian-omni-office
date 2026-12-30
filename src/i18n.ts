@@ -11,10 +11,6 @@ export function configureI18n(pref: LanguagePref): void {
   languagePref = pref;
 }
 
-export function setI18nLanguage(pref: LanguagePref): void {
-  languagePref = pref;
-}
-
 export function getCurrentLanguage(): "zh" | "en" {
   const current = languagePref;
   if (current === "zh" || current === "en") return current;
@@ -128,7 +124,6 @@ const en: Record<string, Entry> = {
   hfClipboard: "Clipboard unavailable. Check access and retry.",
   hfLimit: "Select at most 250,000 cells.",
   hfCsv: "{0} only supports one sheet.",
-  hfUnsafe: "Unsupported references or worksheet objects",
   hfBounds: "Worksheet boundary",
   // General
   groupGeneral: "General & language",
@@ -205,7 +200,6 @@ const en: Record<string, Entry> = {
   pdfDefaultProfileDesc: "Color scheme and semantic tags used for newly opened PDFs.",
   pdfCmapUrlName: "PDF CMap source URL",
   pdfCmapUrlDesc: "Common CJK CMaps are bundled for offline use. Less common encodings fall back to this URL (directory ending with /). Leave empty or enter off to stay strictly offline (no network requests).",
-  pdfProfilesHint: "Per-PDF color schemes and custom profiles can still be managed from the PDF toolbar's color scheme dialog.",
 
   // PPTX
   groupPptx: "Presentations (.pptx)",
@@ -251,12 +245,9 @@ const en: Record<string, Entry> = {
   noticeOpenFailed: "Cannot open .{0} in Omni Office.",
   noticePdfRestored: "PDF tabs are now handled by Obsidian's native reader. Reload Obsidian if old tabs still open in Omni Office.",
   noticePdfOwned: "Omni Office now handles .pdf tabs. Reload Obsidian if .pdf still opens in the native reader.",
-  noticeExtensionConflict: "Omni Office could not claim these file types because another plugin already owns them: {0}. Disable the matching formats in the other plugin (for example Any Viewer) or uninstall it, then reload Obsidian.",
+  noticeExtensionConflict: "Omni Office could not claim these file types because another plugin already owns them: {0}. Disable the matching formats in the other plugin or uninstall it, then reload Obsidian.",
   noticeEmbedConflict: "Another plugin is already rendering one or more inline embeds on this page; Omni Office stopped taking them over to avoid a loop. Check your other preview plugins if embeds look inconsistent.",
   noticePdfCmapFallback: "PDF CMap tables could not be loaded; rendered with embedded fonts only. Some CJK text extraction may be incomplete.",
-  noticeRenderFailed: "Failed to preview {0}.",
-  noticeFileTooLarge: "{0} is large ({1}); open it in a tab for smooth editing.",
-  noticeRedirectToTab: "Opening full file in a tab...",
 
   // Embed chrome / cards
   embedLoading: "Loading preview...",
@@ -274,7 +265,6 @@ const en: Record<string, Entry> = {
   embedNextPage: "Next",
   embedPageCounter: "{0} / {1}",
   embedPdfOfflineNote: "CMap fetch failed",
-  embedPdfLoading: "Rendering PDF page...",
   embedSheetNoData: "This sheet has no data in the requested range.",
   embedSheetMissing: "Sheet “{0}” was not found; showing “{1}” instead.",
   embedSlideMissing: "Slide not found",
@@ -288,7 +278,6 @@ const en: Record<string, Entry> = {
   embedBadgeRows: "rows {0}–{1}",
 
   // Appearance menu
-  appearanceMenuTitle: "Appearance",
   appearanceMenuButton: "Appearance & table style",
   appearanceSectionSkin: "Skin",
   appearanceSectionPaper: "Paper",
@@ -297,13 +286,6 @@ const en: Record<string, Entry> = {
   appearanceSectionDensity: "Density",
   appearanceSectionRadius: "Corner / frame",
   appearanceSectionOverride: "Cell colors",
-  appearanceFollowed: "Follows Omni Office settings",
-
-  // Document titles
-  viewDocx: "Document",
-  viewSheet: "Spreadsheet",
-  viewPptx: "Presentation",
-  viewPdf: "PDF",
 };
 
 const zh: Record<string, Entry> = {
@@ -401,7 +383,6 @@ const zh: Record<string, Entry> = {
   hfClipboard: "无法访问剪贴板，请检查权限并重试。",
   hfLimit: "每次最多处理 25 万个单元格。",
   hfCsv: "{0} 仅支持一个工作表。",
-  hfUnsafe: "不支持的引用或工作表对象",
   hfBounds: "工作表边界",
   groupGeneral: "通用与语言",
   langName: "界面语言",
@@ -474,7 +455,6 @@ const zh: Record<string, Entry> = {
   pdfDefaultProfileDesc: "新打开 PDF 时使用的批注配色与语义标签。",
   pdfCmapUrlName: "PDF CMap 资源地址",
   pdfCmapUrlDesc: "常用中日韩 CMap 已内置于插件离线可用；较少见编码回退到此地址（以 / 结尾）。留空或填写 off 表示严格离线（不发起网络请求）。",
-  pdfProfilesHint: "单个 PDF 的配色与自定义配色档仍可在 PDF 工具栏的配色方案对话框中管理。",
 
   groupPptx: "演示文稿（.pptx）",
   pptxViewModeName: "默认视图模式",
@@ -517,12 +497,9 @@ const zh: Record<string, Entry> = {
   noticeOpenFailed: "无法在 Omni Office 中打开 .{0} 文件。",
   noticePdfRestored: "PDF 标签页已交回 Obsidian 原生阅读器。若旧标签页仍由 Omni Office 打开，请重载 Obsidian。",
   noticePdfOwned: "Omni Office 已接管 .pdf 标签页。若仍由原生阅读器打开，请重载 Obsidian。",
-  noticeExtensionConflict: "以下扩展名已被其他插件占用，Omni Office 未能接管：{0}。请在冲突插件（如 Any Viewer）设置中关闭对应格式或卸载它，然后重载 Obsidian。",
+  noticeExtensionConflict: "以下扩展名已被其他插件占用，Omni Office 未能接管：{0}。请在冲突插件设置中关闭对应格式或卸载它，然后重载 Obsidian。",
   noticeEmbedConflict: "检测到其他插件正在渲染本页部分内嵌内容，Omni Office 已停止抢占以避免循环。若预览显示异常，请检查其他预览插件。",
   noticePdfCmapFallback: "PDF CMap 字体映射加载失败，已改用内嵌字体渲染；部分中文文本提取可能不完整。",
-  noticeRenderFailed: "无法预览 {0}。",
-  noticeFileTooLarge: "{0} 文件较大（{1}），建议在标签页中打开以获得流畅编辑体验。",
-  noticeRedirectToTab: "正在标签页中打开完整文件…",
 
   embedLoading: "正在加载预览…",
   embedOpenInTab: "在标签页打开",
@@ -539,7 +516,6 @@ const zh: Record<string, Entry> = {
   embedNextPage: "下一页",
   embedPageCounter: "{0} / {1}",
   embedPdfOfflineNote: "CMap 加载失败",
-  embedPdfLoading: "正在渲染 PDF 页面…",
   embedSheetNoData: "所选范围内没有数据。",
   embedSheetMissing: "未找到工作表“{0}”，已改为显示“{1}”。",
   embedSlideMissing: "找不到该页幻灯片",
@@ -552,7 +528,6 @@ const zh: Record<string, Entry> = {
   embedBadgeRange: "{0}{1}",
   embedBadgeRows: "第 {0}–{1} 行",
 
-  appearanceMenuTitle: "外观",
   appearanceMenuButton: "外观与表格样式",
   appearanceSectionSkin: "皮肤",
   appearanceSectionPaper: "纸张",
@@ -561,15 +536,7 @@ const zh: Record<string, Entry> = {
   appearanceSectionDensity: "密度",
   appearanceSectionRadius: "圆角 / 外框",
   appearanceSectionOverride: "单元格配色",
-  appearanceFollowed: "跟随 Omni Office 设置",
-
-  viewDocx: "文档",
-  viewSheet: "表格",
-  viewPptx: "演示文稿",
-  viewPdf: "PDF",
 };
-
-export type I18nKey = keyof typeof en;
 
 export function t(key: string, ...args: Args): string {
   const dict = getCurrentLanguage() === "zh" ? zh : en;

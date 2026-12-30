@@ -7,8 +7,6 @@
  *   node scripts/upstream.mjs status [--no-fetch]         Show unmerged upstream commits
  *   node scripts/upstream.mjs pull [branch]               git subtree pull (merge all new commits)
  *   node scripts/upstream.mjs pick <sha>                  Merge ONLY one specific upstream commit
- *
- * Only `office-suite` is tracked; Any Viewer was removed in v1.0.0.
  */
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -29,18 +27,13 @@ function gitBuffer(...args) {
   return execFileSync("git", args, { cwd: root, maxBuffer: 128 * 1024 * 1024 });
 }
 
-/** Accept an optional leading target name ("office-suite") before branch/sha. */
-function dropTargetName(args) {
-  if (args[0] === UPSTREAM.name) return args.slice(1);
-  if (args[0] === "any-viewer") {
-    console.error("Any Viewer was removed in v1.0.0; only the office-suite subtree is tracked.");
-    process.exit(2);
-  }
-  return args;
+const [cmd = "status", ...rest] = process.argv.slice(2);
+// Older instructions included the subtree name before the branch or commit.
+if (rest[0] === UPSTREAM.name) rest.shift();
+if (rest.length > 1 || (cmd === "status" && rest.length && rest[0] !== "--no-fetch") || (cmd === "fetch" && rest.length)) {
+  console.error("Usage: node scripts/upstream.mjs fetch | status [--no-fetch] | pull [branch] | pick <sha>");
+  process.exit(2);
 }
-
-const [cmd = "status", ...rawRest] = process.argv.slice(2);
-const rest = dropTargetName(rawRest);
 
 try {
   if (cmd === "fetch") {

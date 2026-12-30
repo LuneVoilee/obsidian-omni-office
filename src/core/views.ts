@@ -18,6 +18,3 @@ export const OFFICE_EXTENSION_VIEW: Readonly<Record<string, string>> = {
   pptx: VIEW_TYPE_PPTX,
   pdf: VIEW_TYPE_PDF,
 };
-
-/** Extensions that the plugin can own, in settings display order. */
-export const OFFICE_EXTENSIONS = ["docx", "xlsx", "csv", "tsv", "pptx", "pdf"] as const;

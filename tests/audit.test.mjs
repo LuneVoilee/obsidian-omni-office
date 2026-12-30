@@ -107,6 +107,12 @@ test("package.json production dependencies stay within the single engine stack",
   for (const required of ["jszip", "pdf-lib"]) {
     assert.ok(deps.has(required), `${required} available for the engine`);
   }
+  const { outputs } = JSON.parse(read(".build-metafile.json"));
+  const inputs = Object.keys(outputs["main.js"].inputs);
+  for (const dep of deps) {
+    assert.ok(inputs.some(file => file.startsWith(`node_modules/${dep}/`)),
+      `Check unused production dependency: ${dep}`);
+  }
   assert.equal(pkg.scripts.test, "node --test tests/*.test.mjs");
 });
 

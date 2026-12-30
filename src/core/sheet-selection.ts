@@ -1,3 +1,4 @@
+import { colToIndex } from "./sheet-columns";
 import { GridAxis } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-axis";
 import { bindResizePreview } from "./sheet-resize";
 import { SheetZoom } from "./sheet-zoom";
@@ -9,7 +10,7 @@ type Axis = "row" | "col";
 /** Headers in a virtual window carry absolute sheet labels. */
 export function headerIndex(header: Element, axis: Axis) {
   const label = header.textContent?.trim() ?? "";
-  return (axis === "row" ? Number(label) : Array.from(label).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0)) - 1;
+  return (axis === "row" ? Number(label) : colToIndex(label)) - 1;
 }
 
 export function dataEdge(sheet: SheetData, row: number, col: number, axis: Axis, step: number) {

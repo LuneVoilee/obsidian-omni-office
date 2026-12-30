@@ -1,13 +1,5 @@
-import { Notice, Platform, TFile, normalizePath, type App, type Vault } from "obsidian";
+import { Notice, Platform, TFile, type App } from "obsidian";
 import { t } from "../i18n";
-
-/** Extensions rendered by the Omni Office embed layer. */
-export const OFFICE_EMBED_EXTENSIONS = ["docx", "xlsx", "csv", "tsv", "pptx", "pdf"] as const;
-export type OfficeExtension = (typeof OFFICE_EMBED_EXTENSIONS)[number];
-
-export function isOfficeExtension(ext: string): ext is OfficeExtension {
-  return (OFFICE_EMBED_EXTENSIONS as readonly string[]).includes(ext.toLowerCase());
-}
 
 /** Extract a lower-cased extension from a link src (path before fragment). */
 export function extensionOfSource(src: string): string {
@@ -135,19 +127,3 @@ export function openFileExternally(app: App, file: TFile): void {
   }
   new Notice(t("noticeOpenFailed", file.extension));
 }
-
-interface VaultWithAttachmentConfig {
-  getConfig?(key: string): string;
-}
-
-/** Resolve Obsidian's attachment folder config relative to the source note. */
-export function resolveAttachmentFolder(app: App, sourcePath: string, noteDir: string): string {
-  const vault = app.vault as Vault & Partial<VaultWithAttachmentConfig>;
-  const cfg = vault.getConfig?.("attachmentFolderPath") ?? "";
-  if (cfg === "./") return noteDir;
-  if (cfg.startsWith("./")) return cfg.slice(2) ? `${noteDir ? noteDir + "/" : ""}${cfg.slice(2)}` : noteDir;
-  if (!cfg || cfg === "/") return "";
-  return cfg;
-}
-
-export { normalizePath };

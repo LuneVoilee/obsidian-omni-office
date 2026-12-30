@@ -14,8 +14,8 @@ attributions that must travel with redistributed builds.
 - **Usage:** The single underlying engine of Omni Office. All `.docx`, `.xlsx`,
   `.csv`, `.tsv`, `.pptx` and `.pdf` tab editing and inline `![[...]]` embeds
   are rendered and persisted by this stack. The subtree carries upstream commit
-  history and is kept as close to upstream as possible; the local adaptations
-  are limited to: host-injected PDF document options (offline CMap + loading
+  history. Local adaptations include HyperFormula integration for XLSX,
+  CSV source preservation, save conflict recovery, host-injected PDF document options (offline CMap + loading
   task lifecycle), explicit workbook context in the spreadsheet formula engine
   (1904 epoch, whole-column/row references, sparse ranges), patch-in-place
   OOXML saving and read-only guards for structures the editor cannot safely

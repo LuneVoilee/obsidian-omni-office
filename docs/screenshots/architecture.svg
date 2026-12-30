@@ -5,7 +5,7 @@
     </marker>
   </defs>
   <rect x="0" y="0" width="760" height="420" rx="12" fill="#f6f8fa"/>
-  <text x="380" y="34" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2328">Omni Office v1.0.0 — single engine + unified skin layer (schematic)</text>
+  <text x="380" y="34" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2328">Omni Office — single engine + unified skin layer (schematic)</text>
   <text x="380" y="54" text-anchor="middle" font-size="12" fill="#57606a">Plugin id: omni-office · host code in src/ · engine in vendor/office-suite (GPL-3.0-or-later)</text>
 
   <!-- Two entry surfaces -->
@@ -34,7 +34,7 @@
 
   <rect x="216" y="226" width="158" height="76" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
   <text x="295" y="250" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">XLSX · CSV · TSV</text>
-  <text x="295" y="268" text-anchor="middle" font-size="10.5" fill="#57606a">formula engine + grid /</text>
+  <text x="295" y="268" text-anchor="middle" font-size="10.5" fill="#57606a">HyperFormula (XLSX) /</text>
   <text x="295" y="283" text-anchor="middle" font-size="10.5" fill="#57606a">read-only table window</text>
 
   <rect x="386" y="226" width="158" height="76" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>

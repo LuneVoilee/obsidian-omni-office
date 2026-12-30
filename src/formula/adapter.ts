@@ -1,3 +1,4 @@
+import { colToIndex } from "../core/sheet-columns";
 import type { Shift } from "./structure";
 import {
   AlwaysSparse,
@@ -31,10 +32,7 @@ function formulaText(text: string) {
 function bounds(text: string, size: { r: number; c: number }) {
   for (const m of text.replace(quoted, "").matchAll(/\b([a-z]{1,3})\$?([1-9]\d*)\b(?!\s*\()/gi)) {
     size.r = Math.max(size.r, +m[2]);
-    size.c = Math.max(
-      size.c,
-      Array.from(m[1].toUpperCase()).reduce((n, c) => 26 * n + c.charCodeAt(0) - 64, 0),
-    );
+    size.c = Math.max(size.c, colToIndex(m[1]));
   }
 }
 function opaque(text: string) {

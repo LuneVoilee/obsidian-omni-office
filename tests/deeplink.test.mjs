@@ -40,6 +40,8 @@ function file(path, text = "") {
 
 test("toSubpath and toViewFragment translate every fragment kind", () => {
   const { toSubpath, toViewFragment } = open;
+  assert.equal(toSubpath(parseFragment("Data!aa2:xfd10", "sheet")), "Data!AA2:XFD10");
+  assert.equal(toSubpath(parseFragment("Data!8:3", "sheet")), "Data!3:8");
   assert.equal(toSubpath({ type: "pages", start: 3, end: 5, raw: "3~5" }), "page=3");
   assert.equal(toSubpath({ type: "heading", text: "Chapter 1", raw: "Chapter 1" }), "Chapter 1");
   assert.equal(toSubpath({ type: "sheet", name: "汇总", raw: "汇总" }), "汇总");

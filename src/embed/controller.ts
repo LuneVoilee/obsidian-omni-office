@@ -154,7 +154,6 @@ export class EmbedController {
   private readonly budget = new TakeoverBudget(MAX_SPAN_TAKEOVERS);
   private readonly queue = new TaskQueue(MAX_CONCURRENT_RENDERS);
   private readonly observers = new Map<Document, MutationObserver>();
-  private mutationObserver: MutationObserver | null = null;
   private sweepTimer: number | null = null;
   private readonly pendingNativePdf = new Map<HTMLElement, () => void>();
   private nativePdfReadyTimeoutMs = NATIVE_PDF_READY_TIMEOUT_MS;
@@ -180,7 +179,7 @@ export class EmbedController {
     // document-level observer catches spans inserted by the editor. Popout
     // windows get their own observer created on demand for their document.
     if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-      this.mutationObserver = this.ensureDocumentObserver(document);
+      this.ensureDocumentObserver(document);
     }
 
     // Closing a note tab only removes ancestors; no child mutation fires on the
@@ -194,8 +193,8 @@ export class EmbedController {
   }
 
   /** Observe a document (main window or popout window) once. */
-  private ensureDocumentObserver(doc: Document): MutationObserver | null {
-    if (this.disposed || typeof MutationObserver === "undefined" || !doc) return null;
+  private ensureDocumentObserver(doc: Document): void {
+    if (this.disposed || typeof MutationObserver === "undefined" || !doc) return;
     try {
       if ((doc as { defaultView?: { closed?: boolean } | null }).defaultView?.closed === true) {
         const stale = this.observers.get(doc);
@@ -207,13 +206,12 @@ export class EmbedController {
           }
           this.observers.delete(doc);
         }
-        return null;
+        return;
       }
     } catch {
       /* ignore */
     }
-    const existing = this.observers.get(doc);
-    if (existing) return existing;
+    if (this.observers.has(doc)) return;
     const observer = new MutationObserver((mutations) => this.onMutations(mutations));
     const target = doc.body ?? doc.documentElement;
     if (target && typeof observer.observe === "function") {
@@ -221,9 +219,7 @@ export class EmbedController {
         childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-src"],
       });
       this.observers.set(doc, observer);
-      return observer;
     }
-    return null;
   }
 
   private registerVaultEvents(): void {
@@ -530,7 +526,6 @@ export class EmbedController {
       }
     }
     this.observers.clear();
-    this.mutationObserver = null;
     for (const record of Array.from(this.records.values())) {
       this.disposeRecord(record, true);
     }

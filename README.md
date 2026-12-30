@@ -83,13 +83,7 @@ vault's plugin folder `.obsidian/plugins/omni-office/` (on Windows:
 - `manifest.json`
 - `styles.css`
 
-Then open **Settings → Community plugins** and enable **Omni Office**. If you
-previously installed the standalone **Any Viewer** or **Office Suite** plugins,
-disable or remove them — they claim the same extensions and will conflict.
-
-> **Upgrading from 0.1.x:** the old lazy chunks `exceljs.js`, `pptx.js` and
-> `docx-md.js` are no longer used — v1.0.0 bundles everything into `main.js`.
-> Delete them from the plugin folder if they are left over.
+Enable **Omni Office** under **Settings → Community plugins**. If a file type is already claimed, disable that format in the conflicting plugin and reload Obsidian.
 
 ### Option C: Build from source (development)
 
@@ -114,6 +108,10 @@ The deploy script copies the three runtime files, backs up
 `community-plugins.json`, and enables `omni-office` (disabling legacy ids
 `any-viewer`, `office-suite` and `office-any-viewer` without deleting their
 folders). Reload Obsidian via **"Reload app without saving"** afterwards.
+
+### Upgrading from 0.1.x
+
+Keep `data.json` for automatic migration. You can remove `exceljs.js`, `pptx.js` and `docx-md.js` from the Omni Office plugin folder. Disable standalone Any Viewer or Office Suite installations that handle the same formats.
 
 ## Usage
 
@@ -218,16 +216,12 @@ All commands are prefixed `Omni Office:`:
 
 ### Upstream sync
 
-The engine lives in `vendor/office-suite` as a git subtree kept identical to
-upstream (apart from the minimal adaptations listed in
-`THIRD_PARTY_NOTICES.md`). Two remotes are configured:
-`upstream-office-suite` → `https://github.com/VishalRashmika/office-suite.git`
-(branch `main`).
+Office Suite is the only engine subtree. The host imports source from `vendor/office-suite/src` and combines the engine and host styles. The standalone engine bundle stays out of the plugin build. See the [local patch inventory](docs/upstream.md) before syncing. In a fresh clone, add the upstream remote once with `git remote add upstream-office-suite https://github.com/VishalRashmika/office-suite.git` (branch `main`).
 
 ```bash
 npm run upstream:status                         # see new upstream commits
-node scripts/upstream.mjs pull office-suite     # merge all new upstream commits
-node scripts/upstream.mjs pick office-suite <commit-sha>   # cherry-pick one fix
+node scripts/upstream.mjs pull                  # merge all new upstream commits
+node scripts/upstream.mjs pick <commit-sha>   # cherry-pick one fix
 npm run verify && npm run build
 ```
 

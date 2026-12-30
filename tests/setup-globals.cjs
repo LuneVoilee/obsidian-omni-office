@@ -1,5 +1,5 @@
 // Must run before requiring the production bundle so dependency module
-// evaluation finds browser-like globals (same recipe as Any Viewer smoke.ts).
+// evaluation finds browser-like globals.
 const { createEl } = require("./obsidian-stub.cjs");
 
 function installBrowserGlobals() {

@@ -15,21 +15,10 @@
  * Anything unparsed → null → callers render the whole file (silent fallback).
  */
 
+import type { ViewCellRange as CellRange } from "../../vendor/office-suite/src/presentation/view-fragment";
+import { colToIndex, colToLetter } from "../core/sheet-columns";
+
 export type OmniFragmentKind = "docx" | "sheet" | "pptx" | "pdf";
-
-/** Inclusive 1-based page range; `end` may be POSITIVE_INFINITY ("3~"). */
-export interface PageRange {
-  start: number;
-  end: number;
-}
-
-/** Inclusive 1-based cell range; `ec === 0` means "to the last column" (row form `5:20`). */
-export interface CellRange {
-  sc: number;
-  sr: number;
-  ec: number;
-  er: number;
-}
 
 export type ParsedFragment =
   | { type: "pages"; start: number; end: number; raw: string }
@@ -63,28 +52,10 @@ export function kindForExtension(ext: string): OmniFragmentKind | null {
   }
 }
 
-export function colToLetter(n: number): string {
-  let s = "";
-  let v = n;
-  while (v > 0) {
-    const rem = (v - 1) % 26;
-    s = String.fromCharCode(65 + rem) + s;
-    v = Math.floor((v - 1) / 26);
-  }
-  return s;
-}
-
-export function colToIndex(col: string): number {
-  let n = 0;
-  for (const ch of col.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n;
-}
-
-/** Human-readable normalized form ("A1:D10"), for badges. */
+/** Normalized cell or row range for badges and deep links. */
 export function formatCellRange(range: CellRange): string {
-  const from = `${colToLetter(range.sc)}${range.sr}`;
-  const to = range.ec > 0 ? `${colToLetter(range.ec)}${range.er}` : `${range.er}`;
-  return `${from}:${to}`;
+  if (range.ec === 0) return `${range.sr}:${range.er}`;
+  return `${colToLetter(range.sc)}${range.sr}:${colToLetter(range.ec)}${range.er}`;
 }
 
 function parsePageForm(m: RegExpExecArray): { start: number; end: number } | null {

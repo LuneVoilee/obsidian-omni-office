@@ -1,6 +1,6 @@
 import { Notice, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ViewFragment } from "../../vendor/office-suite/src/presentation/view-fragment";
-import type { ParsedFragment } from "../embed/fragment";
+import { formatCellRange, type ParsedFragment } from "../embed/fragment";
 import type { OmniOfficeSettings } from "../settings";
 import { t } from "../i18n";
 import { NATIVE_PDF_VIEW_TYPE, OFFICE_EXTENSION_VIEW } from "./views";
@@ -49,17 +49,8 @@ export function toSubpath(fragment: ParsedFragment): string {
     case "sheet":
       return fragment.name;
     case "sheetRange": {
-      const range = fragment.range;
-      if (fragment.isRowForm) {
-        return fragment.sheet
-          ? `${fragment.sheet}!${range.sr}:${range.er}`
-          : `${range.sr}:${range.er}`;
-      }
-      const start = `${columnLetter(range.sc)}${range.sr}`;
-      const end = `${columnLetter(range.ec)}${range.er}`;
-      return fragment.sheet
-        ? `${fragment.sheet}!${start}:${end}`
-        : `${start}:${end}`;
+      const range = formatCellRange(fragment.range);
+      return fragment.sheet ? `${fragment.sheet}!${range}` : range;
     }
   }
 }
@@ -75,16 +66,8 @@ function findOpenLeaf(app: App, viewType: string, file: TFile): WorkspaceLeaf | 
 }
 
 async function revealLeaf(app: App, leaf: WorkspaceLeaf): Promise<void> {
-  const ws = app.workspace as typeof app.workspace & {
-    revealLeaf?: (leaf: WorkspaceLeaf) => Promise<void> | void;
-    setActiveLeaf?: (leaf: WorkspaceLeaf, params?: { focus?: boolean }) => void;
-  };
   try {
-    if (typeof ws.revealLeaf === "function") {
-      await ws.revealLeaf(leaf);
-    } else if (typeof ws.setActiveLeaf === "function") {
-      ws.setActiveLeaf(leaf, { focus: true });
-    }
+    await app.workspace.revealLeaf(leaf);
   } catch {
     /* focusing an existing leaf is best-effort */
   }
@@ -146,25 +129,11 @@ export async function openOfficeFile(
 
   if (existing) {
     await revealLeaf(host.app, leaf);
-    if (!fragment) return;
-    const view = leaf.view as unknown as FragmentTargetView;
-    if (typeof view.applyFragment === "function") {
-      view.applyFragment(toViewFragment(fragment));
-    } else if (typeof view.setEphemeralState === "function") {
-      view.setEphemeralState({ subpath: toSubpath(fragment) });
-    }
-    return;
+  } else {
+    await leaf.setViewState({ type: viewType, active: true, state: { file: file.path } });
   }
 
-  // FileView.setState only consumes `file` and Obsidian rebuilds view state
-  // from getViewState() (which does not persist subpath), so the fragment is
-  // handed to the view explicitly after the leaf has been created.
-  await leaf.setViewState({
-    type: viewType,
-    active: true,
-    state: { file: file.path },
-  });
-
+  // Obsidian does not persist subpaths in view state. Apply them once the view is ready.
   if (!fragment) return;
   const view = leaf.view as unknown as FragmentTargetView | undefined;
   if (!view) return;
@@ -173,15 +142,4 @@ export async function openOfficeFile(
   } else if (typeof view.setEphemeralState === "function") {
     view.setEphemeralState({ subpath: toSubpath(fragment) });
   }
-}
-
-function columnLetter(index: number): string {
-  let n = index;
-  let out = "";
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
-  }
-  return out;
 }

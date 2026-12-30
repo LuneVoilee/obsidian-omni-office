@@ -2,7 +2,7 @@
 
 Files currently referenced by `README.md` / `README.zh-CN.md`:
 
-1. `architecture.svg` — **Labeled architecture schematic** of the v1.0.0
+1. `architecture.svg` — **Labeled architecture schematic** of the
    single-engine design (explicitly described as a schematic in captions, not a
    UI screenshot). Edit this file if the architecture diagram needs updating;
    keep the same path in both READMEs.
@@ -24,6 +24,6 @@ path exists — the preflight gate fails on dead image links):
 - `table-styles.png` — a sheet embed in `spreadsheet`, `horizontal` and
   `minimal` table styles (Settings → Omni Office → Appearance & Skins).
 - `settings-panel.png` — the single **Omni Office** settings tab showing its
-  five groups.
+  six categories.
 - `style-settings.png` — the Style Settings plugin panel listing the
   `Omni Office` token group.

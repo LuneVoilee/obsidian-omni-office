@@ -1,3 +1,4 @@
+import { colToLetter } from "../../core/sheet-columns";
 import { showAppearanceMenu } from "../../core/appearance";
 import { embedDirectory, mountGridChrome, sheetButton, sheetMenu } from "../../core/sheet-ui";
 import { openFileExternally } from "../../core/util";
@@ -407,7 +408,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       for (let c = window.c0; c <= window.c1; c++) {
         const th = document.createElement("th");
         th.className = "sheet-col-header";
-        th.textContent = columnLetter(c);
+        th.textContent = colToLetter(c + 1);
         headRow.appendChild(th);
       }
       thead.appendChild(headRow);
@@ -487,17 +488,6 @@ function fragmentSheetName(fragment: ParsedFragment | undefined): string | undef
   if (fragment.type === "sheet") return fragment.name;
   if (fragment.type === "sheetRange") return fragment.sheet;
   return undefined;
-}
-
-function columnLetter(index: number): string {
-  let n = index + 1;
-  let out = "";
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
-  }
-  return out;
 }
 
 function createNote(text: string): HTMLElement {

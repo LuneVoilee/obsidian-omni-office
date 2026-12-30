@@ -1,4 +1,4 @@
-import { Menu, Notice, Plugin, TAbstractFile, TFile, type WorkspaceLeaf } from "obsidian";
+import { Menu, Notice, Plugin, TAbstractFile, TFile, type Constructor, type View, type WorkspaceLeaf } from "obsidian";
 import { PptxView } from "../vendor/office-suite/src/presentation/pptx/pptx-view";
 import { PdfView } from "../vendor/office-suite/src/presentation/pdf/pdf-view";
 import {
@@ -299,51 +299,36 @@ export default class OmniOfficePlugin extends Plugin {
       },
     });
 
-    const pptxCommand = (
+    const viewCommand = <T extends View>(
+      viewType: Constructor<T>,
       id: string,
       name: string,
-      run: (view: PptxView) => void,
+      run: (view: T) => void,
     ): void => {
       this.addCommand({
         id,
         name: t(name),
         checkCallback: (checking: boolean) => {
-          const view = this.app.workspace.getActiveViewOfType(PptxView);
+          const view = this.app.workspace.getActiveViewOfType(viewType);
           if (!view) return false;
           if (!checking) run(view);
           return true;
         },
       });
     };
-    pptxCommand("pptx-slideshow", "cmdPptxSlideshow", (v) => v.onStartSlideshow());
-    pptxCommand("pptx-next-slide", "cmdPptxNext", (v) => v.onNextSlide());
-    pptxCommand("pptx-prev-slide", "cmdPptxPrev", (v) => v.onPrevSlide());
-    pptxCommand("pptx-toggle-notes", "cmdPptxToggleNotes", (v) => v.onToggleNotes());
-    pptxCommand("pptx-toggle-sidebar", "cmdPptxToggleSidebar", (v) => v.onToggleSidebar());
-    pptxCommand("pptx-export-markdown", "cmdPptxExportMd", (v) => void v.onExportMarkdown());
-    pptxCommand("pptx-copy-slide-link", "cmdPptxCopyLink", (v) => void v.onCopySlideLink());
+    viewCommand(PptxView, "pptx-slideshow", "cmdPptxSlideshow", (v) => v.onStartSlideshow());
+    viewCommand(PptxView, "pptx-next-slide", "cmdPptxNext", (v) => v.onNextSlide());
+    viewCommand(PptxView, "pptx-prev-slide", "cmdPptxPrev", (v) => v.onPrevSlide());
+    viewCommand(PptxView, "pptx-toggle-notes", "cmdPptxToggleNotes", (v) => v.onToggleNotes());
+    viewCommand(PptxView, "pptx-toggle-sidebar", "cmdPptxToggleSidebar", (v) => v.onToggleSidebar());
+    viewCommand(PptxView, "pptx-export-markdown", "cmdPptxExportMd", (v) => void v.onExportMarkdown());
+    viewCommand(PptxView, "pptx-copy-slide-link", "cmdPptxCopyLink", (v) => void v.onCopySlideLink());
 
-    const pdfCommand = (
-      id: string,
-      name: string,
-      run: (view: PdfView) => void,
-    ): void => {
-      this.addCommand({
-        id,
-        name: t(name),
-        checkCallback: (checking: boolean) => {
-          const view = this.app.workspace.getActiveViewOfType(PdfView);
-          if (!view) return false;
-          if (!checking) run(view);
-          return true;
-        },
-      });
-    };
-    pdfCommand("pdf-export-annotations", "cmdPdfExport", (v) => void v.onExportMarkdown());
-    pdfCommand("pdf-customize-color-scheme", "cmdPdfColorScheme", (v) => v.onOpenColorSchemeModal());
-    pdfCommand("pdf-copy-reference-link", "cmdPdfCopyLink", (v) => void v.onCopyReference());
-    pdfCommand("pdf-save-document", "cmdPdfSave", (v) => void v.requestSave());
-    pdfCommand("pdf-rotate-page", "cmdPdfRotate", (v) => void v.onRotatePage());
+    viewCommand(PdfView, "pdf-export-annotations", "cmdPdfExport", (v) => void v.onExportMarkdown());
+    viewCommand(PdfView, "pdf-customize-color-scheme", "cmdPdfColorScheme", (v) => v.onOpenColorSchemeModal());
+    viewCommand(PdfView, "pdf-copy-reference-link", "cmdPdfCopyLink", (v) => void v.onCopyReference());
+    viewCommand(PdfView, "pdf-save-document", "cmdPdfSave", (v) => void v.requestSave());
+    viewCommand(PdfView, "pdf-rotate-page", "cmdPdfRotate", (v) => void v.onRotatePage());
   }
 
   private registerFileMenu(): void {

@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.2.1
+
+- Removed unused root dependencies, overrides, translations and styles. The build audit now checks that each direct runtime dependency contributes to the bundle.
+- Shared column conversions across spreadsheet selection, formulas, embeds and links. Consolidated PDF profile validation and PDF/PPTX command registration.
+- Generalized extension conflict notices. Kept migration for older settings and conflict handling for existing embeds.
+
+## 1.2.0
+
+- Opened the 1.2 development cycle with a version update.
+
+## 1.1.0–1.1.13
+
+- **1.1.13** grouped settings into six native submenus.
+- **1.1.12** added live row and column resize previews and checked pointer interaction with formula suggestions and selections.
+- **1.1.11** added Ctrl-wheel zoom and shortcuts for search, navigation, selection and switching sheets.
+- **1.1.10** checked references from other sheets before deleting a worksheet.
+- **1.1.9** aligned cell and range borders with the header accent.
+- **1.1.8** synchronized selection outlines with headers and added row and column selection and shortcut settings.
+- **1.1.7** refined sheet deletion checks for panes and improved delete button contrast.
+- **1.1.6** simplified embed cards and the spreadsheet toolbar and preserved selected cell colors.
+- **1.1.4–1.1.5** documented version classification and local commit conventions.
+- **1.1.3** added reload and recovery for unsaved spreadsheet changes after conflicts.
+- **1.1.2** added lockfile version checks.
+- **1.1.1** explained spreadsheet save failures and offered retry.
+- **1.1.0** integrated HyperFormula for XLSX, including formula editing, reference selection and guarded structural edits.
+
 ## 1.0.0 — 2026-12-30
 
 Single-engine architecture, unified skin system, and read-only inline embeds.

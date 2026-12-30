@@ -37,9 +37,7 @@
 - `manifest.json`
 - `styles.css`
 
-然后在 **设置 → 第三方插件** 中启用 **Omni Office**。如果之前单独安装过 **Any Viewer** 或 **Office Suite**，请先关闭或卸载它们——它们会抢占相同扩展名并造成冲突。
-
-> **从 0.1.x 升级：** 旧版的懒加载分包 `exceljs.js`、`pptx.js`、`docx-md.js` 已废弃——v1.0.0 将全部代码打进 `main.js`。如插件目录里还残留这三个文件，请手动删除。
+在 **设置 → 第三方插件** 中启用 **Omni Office**。若某种格式已被其他插件接管，请在冲突插件中关闭该格式并重载 Obsidian。
 
 ### 方式 C：从源码构建（二次开发）
 
@@ -59,6 +57,10 @@ node scripts/deploy.mjs --no-config
 ```
 
 部署脚本会复制 3 个运行时文件、备份 `community-plugins.json`，在启用列表中加入 `omni-office`（移除旧 id `any-viewer`、`office-suite`、`office-any-viewer`，但**不删除**旧目录）。之后在 Obsidian 里执行命令 **“Reload app without saving”** 或手动重启即可。
+
+### 从 0.1.x 升级
+
+保留 `data.json` 以便自动迁移。可从 Omni Office 插件目录删除旧分包 `exceljs.js`、`pptx.js` 和 `docx-md.js`。如果单独安装的 Any Viewer 或 Office Suite 也接管了相同格式，请先停用它们。
 
 ## 用法说明
 
@@ -138,12 +140,12 @@ node scripts/deploy.mjs --no-config
 
 ### 上游同步
 
-引擎位于 `vendor/office-suite`，以 git subtree 维护并尽量与上游保持一致（仅包含 `THIRD_PARTY_NOTICES.md` 列出的最小适配）。已配置远程 `upstream-office-suite` → `https://github.com/VishalRashmika/office-suite.git`（分支 `main`）。
+Office Suite 是唯一的引擎子树。宿主从 `vendor/office-suite/src` 引入源码，合并引擎与宿主样式，构建时排除上游独立插件包。同步前请阅读[本地适配清单](docs/upstream.md)。在新克隆的仓库中，首次同步前执行一次 `git remote add upstream-office-suite https://github.com/VishalRashmika/office-suite.git` 添加上游远程，使用 `main` 分支。
 
 ```bash
 npm run upstream:status                         # 查看上游新提交
-node scripts/upstream.mjs pull office-suite     # 合并上游全部新提交
-node scripts/upstream.mjs pick office-suite <commit-sha>   # 只挑选单个修复提交
+node scripts/upstream.mjs pull                  # 合并上游全部新提交
+node scripts/upstream.mjs pick <commit-sha>   # 只挑选单个修复提交
 npm run verify && npm run build
 ```
 

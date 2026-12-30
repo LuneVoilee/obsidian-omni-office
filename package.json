@@ -1,6 +1,6 @@
 {
   "name": "omni-office",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Omni Office: single-engine viewer & editor for Word, Excel, PowerPoint, CSV/TSV and PDF files with read-only inline embeds and a unified skin system.",
   "private": true,
   "main": "main.js",
@@ -34,17 +34,14 @@
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^20.14.0",
-    "@typescript-eslint/parser": "^8.72.1",
     "@xmldom/xmldom": "^0.9.12",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.4.2",
     "globals": "^17.14.0",
-    "jiti": "^2.7.0",
     "obsidian": "1.14.4",
     "pdfjs-dist": "3.11.174",
     "playwright-core": "1.66.1",
-    "tslib": "^2.6.3",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.72.1"
   },
@@ -59,11 +56,6 @@
     "prosemirror-model": "^1.22.3",
     "prosemirror-schema-list": "^1.4.1",
     "prosemirror-state": "^1.4.3",
-    "prosemirror-tables": "^1.6.1",
     "prosemirror-view": "^1.33.9"
-  },
-  "overrides": {
-    "uuid": "^11.1.1",
-    "echarts": "^6.1.0"
   }
 }
