@@ -25,7 +25,7 @@ function bundleTs(entryPath, outfile, extra = {}) {
   });
 }
 
-const tmp = mkdtempSync(path.join(tmpdir(), "oav-core-"));
+const tmp = mkdtempSync(path.join(tmpdir(), "omni-office-core-"));
 const routingFile = path.join(tmp, "routing.cjs");
 const storageFile = path.join(tmp, "storage.cjs");
 const driftFile = path.join(tmp, "drift.cjs");

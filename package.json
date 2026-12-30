@@ -1,5 +1,5 @@
 {
-  "name": "office-any-viewer",
+  "name": "omni-office",
   "version": "0.1.0",
   "description": "Preview files inline and in a reader tab, and edit Word, Excel, PowerPoint, CSV and PDF files.",
   "private": true,

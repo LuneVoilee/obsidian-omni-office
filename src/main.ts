@@ -16,7 +16,7 @@ import {
 } from "./core/routing";
 import { NamespacedStore } from "./core/storage";
 import { getViewRegistryInternal, type ViewRegistryInternal } from "./util/internal-types";
-import { OfficeAnyViewerSettingTab } from "./settings-tab";
+import { OmniOfficeSettingTab } from "./settings-tab";
 import { t } from "./i18n";
 
 /**
@@ -34,7 +34,7 @@ async function loadSubPlugin(sub: Plugin): Promise<void> {
   await (onloadPromise ?? sub.onload());
 }
 
-export default class OfficeAnyViewerPlugin extends Plugin {
+export default class OmniOfficePlugin extends Plugin {
   routing: RoutingSettings = defaultRoutingSettings();
 
   private store!: NamespacedStore;
@@ -50,8 +50,8 @@ export default class OfficeAnyViewerPlugin extends Plugin {
     this.vr = getViewRegistryInternal(this.app);
     this.store = new NamespacedStore(this);
     await this.store.init();
-    this.routing = normalizeRoutingSettings(this.store.loadSection("routing"));
     await this.importLegacyDataIfPresent();
+    this.routing = normalizeRoutingSettings(this.store.loadSection("routing"));
     const hasAvData = this.store.hasSection("anyViewer");
     const hasOfficeData = this.store.hasSection("officeSuite");
 
@@ -61,13 +61,13 @@ export default class OfficeAnyViewerPlugin extends Plugin {
     const avManifest: PluginManifest = {
       ...this.manifest,
       id: `${this.manifest.id}-any-viewer`,
-      name: "Office Any Viewer (Any Viewer)",
+      name: "Omni Office (Any Viewer)",
       dir: this.manifest.dir,
     };
     const officeManifest: PluginManifest = {
       ...this.manifest,
       id: `${this.manifest.id}-office-suite`,
-      name: "Office Any Viewer (Office Suite)",
+      name: "Omni Office (Office Suite)",
       dir: this.manifest.dir,
     };
 
@@ -103,7 +103,7 @@ export default class OfficeAnyViewerPlugin extends Plugin {
     if (!hasAvData) await this.subAv.saveSettings();
     if (!hasOfficeData) await this.subOffice.saveSettings();
 
-    this.addSettingTab(new OfficeAnyViewerSettingTab(this.app, this));
+    this.addSettingTab(new OmniOfficeSettingTab(this.app, this));
     this.registerMenusAndCommands();
 
     this.app.workspace.trigger("parse-style-settings");
@@ -136,7 +136,7 @@ export default class OfficeAnyViewerPlugin extends Plugin {
       Plugin.prototype.registerExtensions.call(sub, [ext], viewType);
       return true;
     } catch (err) {
-      console.warn(`[Office Any Viewer] Could not claim "${ext}" for ${viewType}:`, err);
+      console.warn(`[Omni Office] Could not claim "${ext}" for ${viewType}:`, err);
       return false;
     }
   }
@@ -168,7 +168,7 @@ export default class OfficeAnyViewerPlugin extends Plugin {
       try {
         this.vr?.unregisterExtensions?.(toRemove);
       } catch (err) {
-        console.warn("[Office Any Viewer] unregisterExtensions failed:", err);
+        console.warn("[Omni Office] unregisterExtensions failed:", err);
       }
     }
 
@@ -177,7 +177,7 @@ export default class OfficeAnyViewerPlugin extends Plugin {
       try {
         this.vr?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
       } catch (err) {
-        console.warn("[Office Any Viewer] failed to restore native pdf view:", err);
+        console.warn("[Omni Office] failed to restore native pdf view:", err);
       }
     }
 
@@ -274,7 +274,7 @@ export default class OfficeAnyViewerPlugin extends Plugin {
     );
   }
 
-  /** One-time import of data.json from separately-installed upstream plugins. */
+  /** One-time import of data.json from legacy plugin folders (old merged id and upstreams). */
   private async importLegacyDataIfPresent(): Promise<void> {
     const configDir = this.app.vault.configDir;
     const adapter = this.app.vault.adapter;
@@ -288,9 +288,25 @@ export default class OfficeAnyViewerPlugin extends Plugin {
         const parsed: unknown = JSON.parse(await adapter.read(path));
         await this.store.seedSectionIfAbsent(key, parsed);
       } catch (err) {
-        console.warn(`[Office Any Viewer] Legacy settings import skipped for ${legacyId}:`, err);
+        console.warn(`[Omni Office] Legacy settings import skipped for ${legacyId}:`, err);
       }
     };
+    // The plugin was previously published under the id "office-any-viewer";
+    // its data.json holds all three namespaced sections.
+    try {
+      const legacyHostPath = `${configDir}/plugins/office-any-viewer/data.json`;
+      if (await adapter.exists(legacyHostPath)) {
+        const parsed: unknown = JSON.parse(await adapter.read(legacyHostPath));
+        if (parsed && typeof parsed === "object") {
+          const rec = parsed as Record<string, unknown>;
+          await this.store.seedRoutingIfAbsent(rec.routing);
+          await this.store.seedSectionIfAbsent("anyViewer", rec.anyViewer);
+          await this.store.seedSectionIfAbsent("officeSuite", rec.officeSuite);
+        }
+      }
+    } catch (err) {
+      console.warn("[Omni Office] Legacy settings import skipped for office-any-viewer:", err);
+    }
     await importSection("any-viewer", "anyViewer");
     await importSection("office-suite", "officeSuite");
   }
@@ -302,12 +318,12 @@ export default class OfficeAnyViewerPlugin extends Plugin {
     try {
       this.subAv?.unload();
     } catch (err) {
-      console.warn("[Office Any Viewer] Any Viewer unload error:", err);
+      console.warn("[Omni Office] Any Viewer unload error:", err);
     }
     try {
       this.subOffice?.unload();
     } catch (err) {
-      console.warn("[Office Any Viewer] Office Suite unload error:", err);
+      console.warn("[Omni Office] Office Suite unload error:", err);
     }
     // Component.unload() runs onunload() BEFORE disposers; a pdf-claim disposer
     // could run after OfficeSuite's onunload restored native pdf. Re-assert
@@ -316,7 +332,7 @@ export default class OfficeAnyViewerPlugin extends Plugin {
       this.vr?.unregisterExtensions?.(["pdf"]);
       this.vr?.registerExtensions?.(["pdf"], NATIVE_PDF_VIEW_TYPE);
     } catch (err) {
-      console.warn("[Office Any Viewer] failed to restore native pdf on unload:", err);
+      console.warn("[Omni Office] failed to restore native pdf on unload:", err);
     }
     void this.store?.flush();
   }

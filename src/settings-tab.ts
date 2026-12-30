@@ -1,12 +1,12 @@
 import { App, PluginSettingTab, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
-import type OfficeAnyViewerPlugin from "./main";
+import type OmniOfficePlugin from "./main";
 import { ROUTABLE_EXTENSIONS, type ExtensionHandler } from "./core/routing";
 import { t } from "./i18n";
 
-export class OfficeAnyViewerSettingTab extends PluginSettingTab {
-  private readonly host: OfficeAnyViewerPlugin;
+export class OmniOfficeSettingTab extends PluginSettingTab {
+  private readonly host: OmniOfficePlugin;
 
-  constructor(app: App, host: OfficeAnyViewerPlugin) {
+  constructor(app: App, host: OmniOfficePlugin) {
     super(app, host);
     this.host = host;
   }

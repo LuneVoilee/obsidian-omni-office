@@ -1,6 +1,6 @@
 {
-  "id": "office-any-viewer",
-  "name": "Office Any Viewer",
+  "id": "omni-office",
+  "name": "Omni Office",
   "version": "0.1.0",
   "minAppVersion": "1.13.0",
   "description": "Preview files inline and in a reader tab, and edit Word, Excel, PowerPoint, CSV and PDF files.",

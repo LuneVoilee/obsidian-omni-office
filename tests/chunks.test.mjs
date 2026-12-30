@@ -70,7 +70,7 @@ test("combined styles.css carries Any Viewer @settings block and Office Suite ru
 test("manifest and versions.json agree and avoid forbidden wording", () => {
   const manifest = JSON.parse(readFileSync(path.join(root, "manifest.json"), "utf8"));
   const versions = JSON.parse(readFileSync(path.join(root, "versions.json"), "utf8"));
-  assert.equal(manifest.id, "office-any-viewer");
+  assert.equal(manifest.id, "omni-office");
   assert.ok(!manifest.description.toLowerCase().includes("obsidian"));
   assert.equal(versions[manifest.version], manifest.minAppVersion);
   assert.equal(manifest.isDesktopOnly, true);

@@ -1,14 +1,14 @@
-# Office Any Viewer
+# Omni Office
 
 **English** | [简体中文](README.zh-CN.md)
 
-**Inline preview with `![[...]]` fragments and full native Office editing in one plugin.** Office Any Viewer merges [Any Viewer](https://github.com/tingke/obsidian-any-viewer) (inline embeds, reader view, HTML/iWork/text preview, docx→Markdown) and [Office Suite](https://github.com/VishalRashmika/office-suite) (WYSIWYG Word editor, spreadsheet formula grid, PowerPoint slideshow & notes, PDF annotations & color schemes) into a single plugin with unified file-type routing and synchronized upstream subtrees.
+**Inline preview with `![[...]]` fragments and full native Office editing in one plugin.** Omni Office merges [Any Viewer](https://github.com/tingke/obsidian-any-viewer) (inline embeds, reader view, HTML/iWork/text preview, docx→Markdown) and [Office Suite](https://github.com/VishalRashmika/office-suite) (WYSIWYG Word editor, spreadsheet formula grid, PowerPoint slideshow & notes, PDF annotations & color schemes) into a single plugin with unified file-type routing and synchronized upstream subtrees.
 
 ## Screenshots
 
 ![Mixed inline embeds of PPTX, XLSX and DOCX inside a note](docs/screenshots/any-viewer-mixed-embeds.png)
 
-*Inline mixed embeds (PPTX fragment `#第3页`, XLSX sheet `预算总览`, DOCX page) — real screenshot from upstream Any Viewer promo assets; the embed pipeline and syntax are shipped unchanged in Office Any Viewer. Capture checklist for build-fresh screenshots: [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md).*
+*Inline mixed embeds (PPTX fragment `#第3页`, XLSX sheet `预算总览`, DOCX page) — real screenshot from upstream Any Viewer promo assets; the embed pipeline and syntax are shipped unchanged in Omni Office. Capture checklist for build-fresh screenshots: [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md).*
 
 ![Host and subtree routing architecture schematic](docs/screenshots/routing-architecture.svg)
 
@@ -45,15 +45,15 @@ node scripts/deploy.mjs --no-config
 
 By default the deploy script:
 
-1. Copies all six runtime files into `<vault>/.obsidian/plugins/office-any-viewer/`.
-2. Backs up `community-plugins.json` to `community-plugins.json.before-office-any-viewer.bak`.
-3. Removes `any-viewer` and `office-suite` from the enabled list and adds `office-any-viewer` — **legacy plugin folders are left on disk untouched**.
+1. Copies all six runtime files into `<vault>/.obsidian/plugins/omni-office/`.
+2. Backs up `community-plugins.json` to `community-plugins.json.before-omni-office.bak`.
+3. Removes `any-viewer`, `office-suite` and the old merged id `office-any-viewer` from the enabled list and adds `omni-office` — **legacy plugin folders are left on disk untouched**.
 
 Then, in Obsidian (it caches the plugin list in memory while running): save your notes and run the command **"Reload app without saving"**, or restart Obsidian manually.
 
 ### Option B: Manual installation from release files
 
-Download the release assets (or build them) and place all six files together in your vault's plugin folder `.obsidian/plugins/office-any-viewer/` (on Windows: `.obsidian\plugins\office-any-viewer\`):
+Download the release assets (or build them) and place all six files together in your vault's plugin folder `.obsidian/plugins/omni-office/` (on Windows: `.obsidian\plugins\omni-office\`):
 
 - `main.js`
 - `manifest.json`
@@ -62,7 +62,7 @@ Download the release assets (or build them) and place all six files together in 
 - `pptx.js` *(lazy chunk — PPTX preview with charts)*
 - `docx-md.js` *(lazy chunk — docx→Markdown conversion)*
 
-Then open **Settings → Community plugins**, make sure standalone **Any Viewer** and **Office Suite** are disabled (they conflict over extension registrations), and enable **Office Any Viewer**.
+Then open **Settings → Community plugins**, make sure standalone **Any Viewer** and **Office Suite** are disabled (they conflict over extension registrations), and enable **Omni Office**.
 
 > **Important:** because three libraries load lazily from sibling files, `main.js`, `manifest.json`, `styles.css` alone are not the complete runtime set — always ship the three `.js` chunks too.
 
@@ -98,11 +98,11 @@ Syntax rule inherited from Any Viewer: write the fragment **before** `|` (`|300#
 
 ### Settings tabs
 
-Three tabs appear in Obsidian Settings (all prefixed `Office Any Viewer`):
+Three tabs appear in Obsidian Settings (all prefixed `Omni Office`):
 
-1. **Office Any Viewer** — per-extension default handler dropdowns. Indexed in settings search.
-2. **Office Any Viewer (Any Viewer)** — original Any Viewer settings (language auto/zh/en, attachment location, paste/drop interception, per-format toggles, embed height, HTML script permission). Note: turning a format off in Any Viewer settings also disables its inline embed; if Any Viewer is the chosen tab handler for that format, its extension claim is released too.
-3. **Office Any Viewer (Office Suite)** — original Office Suite settings (PDF color scheme templates, default PDF profile, per-file schemes).
+1. **Omni Office** — per-extension default handler dropdowns. Indexed in settings search.
+2. **Omni Office (Any Viewer)** — original Any Viewer settings (language auto/zh/en, attachment location, paste/drop interception, per-format toggles, embed height, HTML script permission). Note: turning a format off in Any Viewer settings also disables its inline embed; if Any Viewer is the chosen tab handler for that format, its extension claim is released too.
+3. **Omni Office (Office Suite)** — original Office Suite settings (PDF color scheme templates, default PDF profile, per-file schemes).
 
 ### Upstream sync (selective merge)
 
@@ -142,7 +142,7 @@ npm run build
 - **Desktop only** (`isDesktopOnly: true`, minimum App version `1.13.0`). Office Suite editors rely on desktop ProseMirror/DOM and Node capabilities. Any Viewer standalone supports mobile, but the merged plugin is gated to desktop because Office Suite's editor views are registered alongside it. Any Viewer's declarative settings require App `1.13.0`+.
 - **External network request in PDF view (inherited from Office Suite):** Office Suite's PDF viewer fetches CJK font maps (`cmaps`) from `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/` at PDF load time. PDF text/layout data itself is read locally; no document content is uploaded. Inline previews and Office Suite document editors do not require a server backend.
 - **Deep links with fragments:** Any Viewer's `[[file.docx#page=2]]` deep links open files via `leaf.openFile`, which respects the default extension owner. If `.docx` belongs to Office Suite, the file opens in the editor without applying `#page=N` locate mode (right-click → "Open in Any Viewer reader" or set `.docx` default to Any Viewer when using page deep-links frequently).
-- **Data storage & migration:** Everything lives in `<vault>/.obsidian/plugins/office-any-viewer/data.json` (namespaced sections `routing`, `anyViewer`, `officeSuite`). On first launch, if a section is absent, existing `data.json` files from legacy `any-viewer` and `office-suite` folders are imported automatically (never overwriting data already saved in the merged plugin). No credentials or network accounts are used.
+- **Data storage & migration:** Everything lives in `<vault>/.obsidian/plugins/omni-office/data.json` (namespaced sections `routing`, `anyViewer`, `officeSuite`). On first launch, if a section is absent, existing `data.json` files from the previous merged plugin folder `office-any-viewer` and from legacy `any-viewer` / `office-suite` folders are imported automatically (never overwriting data already saved in the new plugin). No credentials or network accounts are used.
 - **Testing & quality gates:**
   - `npm run typecheck` — TypeScript check across `src/` and both upstream `src/` trees.
   - `npm run lint` — `obsidianmd.configs.recommended` + project TS rules on host code (`eslint .`).

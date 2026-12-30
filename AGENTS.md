@@ -1,4 +1,4 @@
-# AGENTS.md — Office Any Viewer（合并二次开发仓库）
+# AGENTS.md — Omni Office（合并二次开发仓库）
 
 本仓库把两个上游 Obsidian 插件合并为一个可本地持续二次开发的插件：
 

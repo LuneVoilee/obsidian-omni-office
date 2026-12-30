@@ -51,12 +51,17 @@ export class NamespacedStore {
   private data: HostDataEnvelope = normalizeHostData(null);
   private writeQueue: Promise<void> = Promise.resolve();
   private initialized = false;
+  private storedRouting = false;
 
   constructor(private readonly raw: RawDataAccess) {}
 
   async init(): Promise<void> {
     if (this.initialized) return;
-    this.data = normalizeHostData(await this.raw.loadData());
+    const raw = await this.raw.loadData();
+    this.storedRouting = Boolean(
+      raw && typeof raw === "object" && (raw as Record<string, unknown>).routing !== undefined,
+    );
+    this.data = normalizeHostData(raw);
     this.initialized = true;
   }
 
@@ -91,6 +96,13 @@ export class NamespacedStore {
   seedSectionIfAbsent(key: "anyViewer" | "officeSuite", value: unknown): Promise<void> | null {
     if (this.data[key] !== undefined || value === undefined || value === null) return null;
     return this.saveValue(key, value);
+  }
+
+  /** Seed routing from legacy data only if the current data.json had no routing section. */
+  seedRoutingIfAbsent(value: unknown): Promise<void> | null {
+    if (this.storedRouting || value === undefined || value === null) return null;
+    this.storedRouting = true;
+    return this.saveValue("routing", value);
   }
 
   /** Flush all queued writes. */

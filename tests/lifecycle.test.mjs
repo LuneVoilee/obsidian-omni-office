@@ -26,20 +26,20 @@ const hostModule = require(path.join(root, "main.js"));
 const HostPlugin = hostModule.default ?? hostModule;
 
 const hostManifest = {
-  id: "office-any-viewer",
-  name: "Office Any Viewer",
+  id: "omni-office",
+  name: "Omni Office",
   version: "0.1.0",
   minAppVersion: "1.13.0",
   description: "test",
   author: "tester",
-  dir: ".obsidian/plugins/office-any-viewer",
+  dir: ".obsidian/plugins/omni-office",
   isDesktopOnly: true,
 };
 
 async function boot(opts = {}) {
   const app = makeFakeApp({ rootDir: root, legacyFiles: opts.legacyFiles });
   app.saveLatencyMs = opts.saveLatencyMs ?? 5;
-  if (opts.seedData) app.dataStore.set("office-any-viewer", structuredClone(opts.seedData));
+  if (opts.seedData) app.dataStore.set("omni-office", structuredClone(opts.seedData));
   globalThis.__notices.length = 0;
 
   const host = new HostPlugin(app, { ...hostManifest });
@@ -87,8 +87,8 @@ test("default onload registers 5 view types, routes extensions, and avoids confl
 
   // Commands: host + both sub-plugin namespaces exist and are unique.
   const commandIds = [...app.commands.keys()];
-  assert.ok(app.commands.has("office-any-viewer:open-in-office-suite"));
-  assert.ok(app.commands.has("office-any-viewer:open-in-any-viewer"));
+  assert.ok(app.commands.has("omni-office:open-in-office-suite"));
+  assert.ok(app.commands.has("omni-office:open-in-any-viewer"));
   assert.ok(commandIds.some((id) => id.endsWith(":pdf-save-document")));
   assert.ok(commandIds.some((id) => id.endsWith(":search-in-document-view")));
   assert.ok(commandIds.some((id) => id.endsWith(":insert-file")));
@@ -131,13 +131,13 @@ test("live routing changes, PDF fallback, and Any Viewer format toggles never co
 
   // Give queued namespace saves time to flush to host data.json.
   await new Promise((r) => setTimeout(r, 100));
-  const persisted = app.dataStore.get("office-any-viewer");
+  const persisted = app.dataStore.get("omni-office");
   assert.equal(persisted.format, 1);
   assert.equal(persisted.anyViewer.settings.enableDocx, true);
   assert.equal(persisted.routing.handlers.docx, "any-viewer");
   assert.equal(persisted.officeSuite?.pdfAutoSave, false, "officeSuite section never clobbered by AV saves");
-  assert.equal(app.dataStore.has("office-any-viewer-any-viewer"), false, "sub-plugin never writes separate data.json");
-  assert.equal(app.dataStore.has("office-any-viewer-office-suite"), false);
+  assert.equal(app.dataStore.has("omni-office-any-viewer"), false, "sub-plugin never writes separate data.json");
+  assert.equal(app.dataStore.has("omni-office-office-suite"), false);
 
   // Concurrent settings writes from both sub-plugins do not clobber routing.
   await Promise.all([
@@ -145,7 +145,7 @@ test("live routing changes, PDF fallback, and Any Viewer format toggles never co
     (async () => { avTab.plugin.settings.tableStripe = true; await avTab.plugin.saveSettings(); })(),
   ]);
   await new Promise((r) => setTimeout(r, 100));
-  const after = app.dataStore.get("office-any-viewer");
+  const after = app.dataStore.get("omni-office");
   assert.equal(after.routing.handlers.xlsx, "any-viewer");
   assert.equal(after.anyViewer.settings.tableStripe, true);
 
@@ -175,7 +175,7 @@ test("context menu and cross-open commands open a fresh leaf in target view", as
 
   // Commands follow active file.
   app.workspace._activeFile = new TFile("notes/report.docx");
-  const cmdAv = app.commands.get("office-any-viewer:open-in-any-viewer");
+  const cmdAv = app.commands.get("omni-office:open-in-any-viewer");
   assert.equal(cmdAv.checkCallback(true), true);
   cmdAv.checkCallback(false);
   await new Promise((r) => setTimeout(r, 10));
@@ -183,7 +183,7 @@ test("context menu and cross-open commands open a fresh leaf in target view", as
 
   app.workspace._activeFile = new TFile("papers/p.pdf");
   assert.equal(cmdAv.checkCallback(true), false, "open-in-any-viewer unavailable for pdf");
-  const cmdOffice = app.commands.get("office-any-viewer:open-in-office-suite");
+  const cmdOffice = app.commands.get("omni-office:open-in-office-suite");
   assert.equal(cmdOffice.checkCallback(true), true);
   cmdOffice.checkCallback(false);
   await new Promise((r) => setTimeout(r, 10));
@@ -198,7 +198,7 @@ test("legacy plugin data.json is imported once into namespaced sections", async 
     [".obsidian/plugins/office-suite/data.json", JSON.stringify({ pdfAutoSave: false, pdfDefaultProfileId: "zotero-default" })],
   ]);
   const { app, host } = await boot({ legacyFiles });
-  const persisted = app.dataStore.get("office-any-viewer");
+  const persisted = app.dataStore.get("omni-office");
   assert.equal(persisted.anyViewer.settings.enableHtml, false);
   assert.equal(persisted.anyViewer.settings.language, "en");
   assert.equal(persisted.officeSuite.pdfAutoSave, false);
@@ -206,6 +206,27 @@ test("legacy plugin data.json is imported once into namespaced sections", async 
 
   const avSub = app.setting.tabs.find((t) => t.id.endsWith("-any-viewer")).plugin;
   assert.equal(avSub.settings.enableHtml, false, "sub-plugin loaded migrated AV settings");
+  host.unload();
+});
+
+test("data.json from the previous merged plugin id (office-any-viewer) is migrated once", async () => {
+  const legacyFiles = new Map([
+    [".obsidian/plugins/office-any-viewer/data.json", JSON.stringify({
+      format: 1,
+      routing: { handlers: { docx: "any-viewer", pdf: "native" } },
+      anyViewer: { format: 2, settings: { language: "en", enableHtml: false }, readingPositions: {} },
+      officeSuite: { pdfAutoSave: false },
+    })],
+  ]);
+  const { app, host } = await boot({ legacyFiles });
+  const persisted = app.dataStore.get("omni-office");
+  assert.equal(host.routing.handlers.docx, "any-viewer", "imported routing applied during onload");
+  assert.equal(host.routing.handlers.pdf, "native");
+  assert.equal(app.viewRegistry.extensionMap.get("docx"), "any-viewer-file");
+  assert.equal(app.viewRegistry.extensionMap.get("pdf"), "pdf");
+  assert.equal(persisted.anyViewer.settings.enableHtml, false);
+  assert.equal(persisted.officeSuite.pdfAutoSave, false);
+  assert.equal(app.dataStore.has("office-any-viewer"), false, "old id is never written back");
   host.unload();
 });
 
