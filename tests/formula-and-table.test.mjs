@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { installBrowserGlobals } from "./setup-globals.cjs";
+import { installFakeDom } from "./fake-dom.cjs";
+
+installBrowserGlobals();
+
+const require = createRequire(import.meta.url);
+const obsidianStub = require("./obsidian-stub.cjs");
+const Module = require("node:module");
+const origLoad = Module._load;
+Module._load = function (request, ...rest) {
+  if (request === "obsidian") return obsidianStub;
+  if (request === "electron") return { shell: { openPath: async () => "" } };
+  return origLoad.call(this, request, ...rest);
+};
+
+const xmldom = require("@xmldom/xmldom");
+globalThis.DOMParser = xmldom.DOMParser;
+globalThis.XMLSerializer = xmldom.XMLSerializer;
+
+if (typeof globalThis.addEventListener !== "function") {
+  globalThis.addEventListener = () => {};
+  globalThis.removeEventListener = () => {};
+}
+
+const { loadSource } = await import("./bundle.mjs");
+const spreadsheet = await loadSource("vendor/office-suite/src/domain/spreadsheet/index.ts");
+const { XlsxDocument } = await loadSource(
+  "vendor/office-suite/src/infrastructure/spreadsheet/xlsx-document.ts",
+);
+const { SpreadsheetGrid } = await loadSource(
+  "vendor/office-suite/src/presentation/spreadsheet/spreadsheet-grid.ts",
+);
+
+function makeCrossSheetWorkbook(secondSheetValue) {
+  const workbook = spreadsheet.createDefaultWorkbook();
+  workbook.sheets[0].name = "Sheet1";
+  workbook.sheets[0].cells["0,0"] = { formula: "=Sheet2!A1+1" };
+  const sheet2 = spreadsheet.createDefaultSheet("sheet2", "Sheet2", 10, 5);
+  sheet2.cells["0,0"] = { value: secondSheetValue };
+  workbook.sheets.push(sheet2);
+  return workbook;
+}
+
+test("cross-sheet formulas evaluate with an explicit workbook (no WorkspaceLeaf, no hidden global state)", () => {
+  const { evaluateSheetFormulas, evaluateWorkbookFormulas, evaluateExpressionStandalone } =
+    spreadsheet;
+
+  const wbA = makeCrossSheetWorkbook(41);
+  evaluateSheetFormulas(wbA.sheets[0], wbA);
+  assert.equal(wbA.sheets[0].cells["0,0"].value, 42);
+
+  // A second, independent workbook resolves its own values: proves there is no
+  // global WeakMap / leaf cache leaking between workbooks.
+  const wbB = makeCrossSheetWorkbook(99);
+  evaluateWorkbookFormulas(wbB);
+  assert.equal(wbB.sheets[0].cells["0,0"].value, 100);
+
+  // Re-evaluating wbA is stable and still uses wbA's Sheet2.
+  evaluateSheetFormulas(wbA.sheets[0], wbA);
+  assert.equal(wbA.sheets[0].cells["0,0"].value, 42);
+
+  // Standalone expression evaluation with explicit sheet + workbook context.
+  assert.equal(evaluateExpressionStandalone("=Sheet2!A1*2", wbA.sheets[0], wbA), 82);
+
+  // Without a workbook context it must not throw and must not resolve Sheet2
+  // against some other cached workbook.
+  const isolated = spreadsheet.createDefaultSheet("solo", "Solo", 5, 5);
+  isolated.cells["0,0"] = { value: 5 };
+  const noWorkbook = evaluateExpressionStandalone("=A1+1", isolated);
+  assert.equal(noWorkbook, 6);
+  assert.doesNotThrow(() => evaluateExpressionStandalone("=Sheet2!A1", isolated));
+});
+
+test("workbook round-trip preserves cell fills/fonts byte-for-byte in style data", async () => {
+  const doc = XlsxDocument.createEmpty();
+  const wb = doc.getWorkbookData();
+  wb.sheets[0].cells["0,0"] = {
+    value: "Header",
+    style: { background: "#FFEE00", color: "#FF0000", bold: true },
+  };
+  wb.sheets[0].cells["0,1"] = { value: "Plain" };
+
+  const bytes = await doc.save(wb);
+  const loaded = await XlsxDocument.load(bytes.slice(0));
+  const reloaded = loaded.getWorkbookData();
+  const styled = reloaded.sheets[0].cells["0,0"];
+  assert.ok(styled && styled.style, "cell style survives save → load");
+  assert.match(String(styled.style.background).toUpperCase(), /FFEE00/);
+  assert.match(String(styled.style.color).toUpperCase(), /FF0000/);
+  assert.equal(styled.style.bold, true);
+  assert.equal(reloaded.sheets[0].cells["0,1"].style?.background, undefined);
+
+  // Saving a second time keeps the source colors intact as well.
+  const bytes2 = await loaded.save(reloaded);
+  const loaded2 = await XlsxDocument.load(bytes2.slice(0));
+  const styled2 = loaded2.getWorkbookData().sheets[0].cells["0,0"];
+  assert.match(String(styled2.style.background).toUpperCase(), /FFEE00/);
+  assert.match(String(styled2.style.color).toUpperCase(), /FF0000/);
+});
+
+test("grid renderer exposes source colors as CSS variables without mutating the workbook", () => {
+  const { document } = installFakeDom();
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+
+  const sheet = spreadsheet.createDefaultSheet("s1", "Sheet1", 2, 2);
+  sheet.cells["0,0"] = {
+    value: "Styled",
+    style: { background: "#112233", color: "#445566", bold: true },
+  };
+  sheet.merges = [{ startRow: 0, startCol: 0, endRow: 1, endCol: 1 }];
+  const workbook = { sheets: [sheet], activeSheetIndex: 0 };
+  const before = JSON.stringify(sheet.cells["0,0"].style);
+
+  const delegate = {
+    onSelectionChange() {},
+    onCellEditFinished() {},
+    onColumnResized() {},
+    onRowResized() {},
+    onUndo() {},
+    onRedo() {},
+    onCopy() {},
+    onPaste() {},
+    onClear() {},
+    onToggleStyle() {},
+  };
+  const grid = new SpreadsheetGrid();
+  grid.render(container, sheet, delegate, workbook);
+
+  const table = container.querySelector("table");
+  assert.ok(table, "grid renders a table");
+  assert.equal(table.classList.contains("omni-table"), true);
+  assert.equal(table.classList.contains("sheet-table"), true);
+
+  const styledTd = table.querySelector('td[data-row="0"][data-col="0"]');
+  assert.ok(styledTd);
+  assert.equal(styledTd.dataset.hasFill, "1");
+  assert.equal(styledTd.dataset.hasColor, "1");
+  assert.equal(styledTd.style.getPropertyValue("--omni-cell-fill"), "#112233");
+  assert.equal(styledTd.style.getPropertyValue("--omni-cell-color"), "#445566");
+  // No inline background/color declarations that would fight the skin layer.
+  assert.equal(styledTd.style.getPropertyValue("background"), "");
+  assert.equal(styledTd.style.getPropertyValue("color"), "");
+  // Non-color text styles stay inline as before.
+  assert.equal(styledTd.style.getPropertyValue("font-weight"), "bold");
+
+  // Merges are applied and covered cells removed.
+  assert.equal(styledTd.colSpan, 2);
+  assert.equal(styledTd.rowSpan, 2);
+  assert.equal(table.querySelectorAll("td.sheet-cell").length, 1, "cells covered by the merge are removed");
+
+  // The workbook style object is never modified by rendering.
+  assert.equal(JSON.stringify(sheet.cells["0,0"].style), before);
+  assert.equal(sheet.cells["0,0"].style.background, "#112233");
+  grid.destroy();
+});

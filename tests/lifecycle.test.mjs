@@ -27,19 +27,23 @@ const HostPlugin = hostModule.default ?? hostModule;
 
 const hostManifest = {
   id: "omni-office",
-  name: "Omni Office",
-  version: "0.1.0",
+  name: "OmniOffice",
+  version: "1.0.0",
   minAppVersion: "1.13.0",
-  description: "test",
+  description: "single-engine office editor",
   author: "tester",
   dir: ".obsidian/plugins/omni-office",
   isDesktopOnly: true,
 };
 
 async function boot(opts = {}) {
-  const app = makeFakeApp({ rootDir: root, legacyFiles: opts.legacyFiles });
-  app.saveLatencyMs = opts.saveLatencyMs ?? 5;
+  const app = makeFakeApp({ rootDir: root });
+  app.saveLatencyMs = 1;
   if (opts.seedData) app.dataStore.set("omni-office", structuredClone(opts.seedData));
+  if (opts.conflict) {
+    app.viewRegistry.views.set("foreign-view", () => ({}));
+    app.viewRegistry.extensionMap.set(opts.conflict, "foreign-view");
+  }
   globalThis.__notices.length = 0;
 
   const host = new HostPlugin(app, { ...hostManifest });
@@ -51,13 +55,22 @@ async function boot(opts = {}) {
   return { app, host };
 }
 
-test("default onload registers 5 view types, routes extensions, and avoids conflicts", async () => {
+const OFFICE_VIEWS = ["docx", "xlsx", "csv", "tsv", "pptx", "pdf"];
+const VIEW_TYPES = [
+  "docx-editor-view",
+  "spreadsheet-editor-view",
+  "pptx-view",
+  "pdf-editor-view",
+];
+
+test("onload registers only the 4 Office Suite views, owns office extensions, single settings tab and prefixed commands", async () => {
   const { app, host } = await boot();
   assert.equal(host._loaded, true);
 
-  for (const vt of ["any-viewer-file", "docx-editor-view", "spreadsheet-editor-view", "pptx-view", "pdf-editor-view"]) {
-    assert.equal(app.viewRegistry.views.has(vt), true, `view type ${vt} should be registered`);
+  for (const vt of VIEW_TYPES) {
+    assert.equal(app.viewRegistry.views.has(vt), true, `view type ${vt} registered`);
   }
+  assert.equal(app.viewRegistry.views.has("any-viewer-file"), false, "Any Viewer view removed");
 
   const map = app.viewRegistry.extensionMap;
   assert.equal(map.get("docx"), "docx-editor-view");
@@ -66,186 +79,150 @@ test("default onload registers 5 view types, routes extensions, and avoids confl
   assert.equal(map.get("tsv"), "spreadsheet-editor-view");
   assert.equal(map.get("pptx"), "pptx-view");
   assert.equal(map.get("pdf"), "pdf-editor-view");
-  assert.equal(map.get("html"), "any-viewer-file");
-  assert.equal(map.get("txt"), "any-viewer-file");
-  assert.equal(map.get("xls"), "any-viewer-file");
-  assert.equal(map.get("md"), "markdown"); // native markdown untouched
-  assert.equal(map.has("pages"), false); // iwork disabled by default
+  assert.equal(map.get("md"), "markdown");
+  for (const retired of ["html", "txt", "xls", "pages", "key", "numbers"]) {
+    assert.equal(map.has(retired), false, `retired extension .${retired} must not be claimed`);
+  }
+  assert.deepEqual(globalThis.__notices, [], "no failure notices on a clean load");
 
-  // No conflict notices or failure popups during onload.
-  assert.deepEqual(globalThis.__notices, []);
+  // One single settings tab with five groups.
+  assert.equal(app.setting.tabs.length, 1);
+  const tab = app.setting.tabs[0];
+  assert.equal(tab.id, "omni-office");
+  const defs = tab.getSettingDefinitions();
+  assert.equal(defs.length, 5);
+  for (const group of defs) {
+    assert.equal(group.type, "group");
+    assert.ok(group.heading);
+    assert.ok(group.items.length > 0);
+  }
+  assert.equal(tab.getControlValue("language"), "auto");
+  assert.equal(tab.getControlValue("appearance.table.style"), "spreadsheet");
+  assert.equal(tab.getControlValue("embeds.maxRows"), 100);
 
-  // 3 settings tabs with unique ids; host tab is declarative.
-  assert.equal(app.setting.tabs.length, 3);
-  const ids = app.setting.tabs.map((t) => t.id);
-  assert.equal(new Set(ids).size, 3, `setting tab ids must be unique: ${ids.join(", ")}`);
-  const hostTab = app.setting.tabs.find((t) => t.plugin === host);
-  assert.ok(hostTab, "host settings tab registered");
-  const defs = hostTab.getSettingDefinitions();
-  assert.equal(defs.length, 7);
-  assert.equal(hostTab.getControlValue("pdf"), "office");
-
-  // Commands: host + both sub-plugin namespaces exist and are unique.
+  // Commands: all prefixed with the plugin name, including every PPTX/PDF action.
   const commandIds = [...app.commands.keys()];
-  assert.ok(app.commands.has("omni-office:open-in-office-suite"));
-  assert.ok(app.commands.has("omni-office:open-in-any-viewer"));
-  assert.ok(commandIds.some((id) => id.endsWith(":pdf-save-document")));
-  assert.ok(commandIds.some((id) => id.endsWith(":search-in-document-view")));
-  assert.ok(commandIds.some((id) => id.endsWith(":insert-file")));
   assert.equal(new Set(commandIds).size, commandIds.length);
+  for (const cmd of app.commands.values()) {
+    assert.ok(cmd.name.startsWith("OmniOffice:"), `command "${cmd.name}" uses the OmniOffice prefix`);
+  }
+  assert.ok(app.commands.has("omni-office:open-current-file"));
+  for (const legacy of [
+    ":open-in-office-suite",
+    ":open-in-any-viewer",
+    ":insert-file",
+    ":search-in-document-view",
+  ]) {
+    assert.equal(commandIds.some((id) => id.endsWith(legacy)), false, `legacy command ${legacy} removed`);
+  }
+  assert.equal(commandIds.length, 13);
 
-  // Embed pipeline & ribbon & deep links registered.
+  // Single file-menu entry for Office files.
+  const menu = new FakeMenu();
+  app.workspace.trigger("file-menu", menu, new TFile("notes/report.docx"));
+  assert.equal(menu.items.length, 1);
+  assert.ok(menu.items[0].title.includes("OmniOffice"));
+  const mdMenu = new FakeMenu();
+  app.workspace.trigger("file-menu", mdMenu, new TFile("notes/note.md"));
+  assert.equal(mdMenu.items.length, 0);
+
+  // Embed pipeline registered.
   assert.ok(app.postProcessors.length >= 1);
-  assert.equal(app.ribbonIcons.length, 1);
-  assert.equal(globalThis.__docListeners.get("click")?.size ?? 0, 1);
 
   host.unload();
 });
 
-test("live routing changes, PDF fallback, and Any Viewer format toggles never collide", async () => {
+test("PDF ownership toggle and single extension writer restore native pdf on release", async () => {
   const { app, host } = await boot();
-  // Give Office Suite a non-default setting first to prove AV saves never clobber it.
-  const officeTab = app.setting.tabs.find((t) => t.plugin !== host && t.id.endsWith("-office-suite"));
-  officeTab.plugin.settings.pdfAutoSave = false;
-  await officeTab.plugin.saveSettings();
   const map = app.viewRegistry.extensionMap;
+  const tab = app.setting.tabs[0];
 
-  await host.setRoutingHandler("docx", "any-viewer");
-  assert.equal(map.get("docx"), "any-viewer-file");
-  await host.setRoutingHandler("docx", "office");
-  assert.equal(map.get("docx"), "docx-editor-view");
+  await tab.setControlValue("pdfOwned", false);
+  assert.equal(host.settings.pdfOwned, false);
+  assert.equal(map.get("pdf"), "pdf", "native pdf reader restored");
+  assert.equal(map.get("docx"), "docx-editor-view", "other office extensions untouched");
+  assert.ok(globalThis.__notices.some((n) => n.message.includes("原生")));
 
-  await host.setRoutingHandler("pdf", "native");
-  assert.equal(map.get("pdf"), "pdf");
-  await host.setRoutingHandler("pdf", "office");
+  await tab.setControlValue("pdfOwned", true);
   assert.equal(map.get("pdf"), "pdf-editor-view");
 
-  // AnyViewer format toggle OFF -> ON when docx belongs to Any Viewer.
-  await host.setRoutingHandler("docx", "any-viewer");
-  const avTab = app.setting.tabs.find((t) => t.plugin !== host && t.id.endsWith("-any-viewer"));
-  assert.ok(avTab);
-  avTab.setControlValue("enableDocx", false);
-  assert.equal(map.has("docx"), false, "docx must be released when AV toggle turns off");
-  avTab.setControlValue("enableDocx", true);
-  assert.equal(map.get("docx"), "any-viewer-file", "docx reclaimed when AV toggle turns back on");
-
-  // Give queued namespace saves time to flush to host data.json.
-  await new Promise((r) => setTimeout(r, 100));
-  const persisted = app.dataStore.get("omni-office");
-  assert.equal(persisted.format, 1);
-  assert.equal(persisted.anyViewer.settings.enableDocx, true);
-  assert.equal(persisted.routing.handlers.docx, "any-viewer");
-  assert.equal(persisted.officeSuite?.pdfAutoSave, false, "officeSuite section never clobbered by AV saves");
-  assert.equal(app.dataStore.has("omni-office-any-viewer"), false, "sub-plugin never writes separate data.json");
-  assert.equal(app.dataStore.has("omni-office-office-suite"), false);
-
-  // Concurrent settings writes from both sub-plugins do not clobber routing.
-  await Promise.all([
-    host.setRoutingHandler("xlsx", "any-viewer"),
-    (async () => { avTab.plugin.settings.tableStripe = true; await avTab.plugin.saveSettings(); })(),
-  ]);
-  await new Promise((r) => setTimeout(r, 100));
-  const after = app.dataStore.get("omni-office");
-  assert.equal(after.routing.handlers.xlsx, "any-viewer");
-  assert.equal(after.anyViewer.settings.tableStripe, true);
+  // Settings changes persist through saveSettings and apply immediately.
+  await tab.setControlValue("appearance.table.style", "minimal");
+  assert.equal(host.settings.appearance.table.style, "minimal");
+  await tab.setControlValue("embeds.maxRows", 9999);
+  assert.equal(host.settings.embeds.maxRows, 500, "numeric controls are clamped");
+  await tab.setControlValue("language", "en");
+  assert.equal(host.settings.language, "en");
+  assert.equal(app.dataStore.get("omni-office").language, "en");
 
   host.unload();
 });
 
-test("context menu and cross-open commands open a fresh leaf in target view", async () => {
-  const { app, host } = await boot();
-
-  const docx = new TFile("notes/report.docx");
-  app.workspace.trigger("file-menu", new FakeMenu(), docx); // non-TFile? TFile is instance so ok
-  const menu = new FakeMenu();
-  app.workspace.trigger("file-menu", menu, docx);
-  assert.equal(menu.items.length, 2);
-  const avItem = menu.items.find((i) => i.title.includes("Any Viewer"));
-  assert.ok(avItem, "menu offers Any Viewer open");
-  avItem.click();
-  await new Promise((r) => setTimeout(r, 10));
-  const leaf = app.leaves.at(-1);
-  assert.equal(leaf.currentViewType, "any-viewer-file");
-  assert.deepEqual(leaf.stateHistory[0].state, { file: "notes/report.docx" });
-
-  // PDF context menu only offers Office Suite (Any Viewer never claims PDF).
-  const pdfMenu = new FakeMenu();
-  app.workspace.trigger("file-menu", pdfMenu, new TFile("papers/p.pdf"));
-  assert.equal(pdfMenu.items.length, 1);
-
-  // Commands follow active file.
-  app.workspace._activeFile = new TFile("notes/report.docx");
-  const cmdAv = app.commands.get("omni-office:open-in-any-viewer");
-  assert.equal(cmdAv.checkCallback(true), true);
-  cmdAv.checkCallback(false);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(app.leaves.at(-1).currentViewType, "any-viewer-file");
-
-  app.workspace._activeFile = new TFile("papers/p.pdf");
-  assert.equal(cmdAv.checkCallback(true), false, "open-in-any-viewer unavailable for pdf");
-  const cmdOffice = app.commands.get("omni-office:open-in-office-suite");
-  assert.equal(cmdOffice.checkCallback(true), true);
-  cmdOffice.checkCallback(false);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(app.leaves.at(-1).currentViewType, "pdf-editor-view");
-
+test("extension conflicts are isolated per extension and reported once", async () => {
+  const { app, host } = await boot({ conflict: "docx" });
+  const map = app.viewRegistry.extensionMap;
+  assert.equal(map.get("docx"), "foreign-view", "conflicting extension is never stolen");
+  assert.equal(map.get("xlsx"), "spreadsheet-editor-view");
+  assert.equal(map.get("pptx"), "pptx-view");
+  assert.ok(globalThis.__notices.length >= 1, "conflict notice shown");
+  const conflictNotices = globalThis.__notices.filter((n) => n.message.includes(".docx"));
+  assert.equal(conflictNotices.length, 1, "aggregated notice shown once");
+  assert.ok(conflictNotices[0].message.includes("Any Viewer") || conflictNotices[0].message.includes("冲突"));
   host.unload();
 });
 
-test("legacy plugin data.json is imported once into namespaced sections", async () => {
-  const legacyFiles = new Map([
-    [".obsidian/plugins/any-viewer/data.json", JSON.stringify({ format: 2, settings: { language: "en", enableHtml: false }, readingPositions: {} })],
-    [".obsidian/plugins/office-suite/data.json", JSON.stringify({ pdfAutoSave: false, pdfDefaultProfileId: "zotero-default" })],
-  ]);
-  const { app, host } = await boot({ legacyFiles });
-  const persisted = app.dataStore.get("omni-office");
-  assert.equal(persisted.anyViewer.settings.enableHtml, false);
-  assert.equal(persisted.anyViewer.settings.language, "en");
-  assert.equal(persisted.officeSuite.pdfAutoSave, false);
-  assert.equal(host.routing.handlers.docx ?? "office", "office");
-
-  const avSub = app.setting.tabs.find((t) => t.id.endsWith("-any-viewer")).plugin;
-  assert.equal(avSub.settings.enableHtml, false, "sub-plugin loaded migrated AV settings");
-  host.unload();
-});
-
-test("data.json from the previous merged plugin id (office-any-viewer) is migrated once", async () => {
-  const legacyFiles = new Map([
-    [".obsidian/plugins/office-any-viewer/data.json", JSON.stringify({
+test("legacy v0.1 envelope migrates language, pdf ownership, table stripes and Office Suite PDF settings", async () => {
+  const { app, host } = await boot({
+    seedData: {
       format: 1,
-      routing: { handlers: { docx: "any-viewer", pdf: "native" } },
-      anyViewer: { format: 2, settings: { language: "en", enableHtml: false }, readingPositions: {} },
-      officeSuite: { pdfAutoSave: false },
-    })],
-  ]);
-  const { app, host } = await boot({ legacyFiles });
-  const persisted = app.dataStore.get("omni-office");
-  assert.equal(host.routing.handlers.docx, "any-viewer", "imported routing applied during onload");
-  assert.equal(host.routing.handlers.pdf, "native");
-  assert.equal(app.viewRegistry.extensionMap.get("docx"), "any-viewer-file");
-  assert.equal(app.viewRegistry.extensionMap.get("pdf"), "pdf");
-  assert.equal(persisted.anyViewer.settings.enableHtml, false);
-  assert.equal(persisted.officeSuite.pdfAutoSave, false);
-  assert.equal(app.dataStore.has("office-any-viewer"), false, "old id is never written back");
+      routing: { handlers: { pdf: "native", docx: "any-viewer" } },
+      anyViewer: {
+        format: 2,
+        settings: { language: "en", tableStripe: true, enableDocx: true },
+        embedMaxHeight: 560,
+      },
+      officeSuite: {
+        pdfAutoSave: false,
+        pdfDefaultProfileId: "zotero-default",
+        pptxDefaultViewMode: "grid",
+      },
+    },
+  });
+
+  assert.equal(host.settings.format, 2);
+  assert.equal(host.settings.language, "en");
+  assert.equal(host.settings.pdfOwned, false);
+  assert.equal(host.settings.appearance.table.stripes, "on");
+  assert.equal(host.settings.embeds.embedMaxHeight, 560);
+  assert.equal(host.settings.office.pdfAutoSave, false);
+  assert.equal(host.settings.office.pptxDefaultViewMode, "grid");
+
+  // pdf was handed to the native reader; other formats still claimed.
+  const map = app.viewRegistry.extensionMap;
+  assert.equal(map.get("pdf"), "pdf");
+  assert.equal(map.get("docx"), "docx-editor-view");
+
+  // Commands use the persisted language immediately.
+  const openCmd = app.commands.get("omni-office:open-current-file");
+  assert.ok(openCmd.name.startsWith("OmniOffice:"));
+  assert.ok(openCmd.name.includes("Open current file"), `english command name, got: ${openCmd.name}`);
+
   host.unload();
 });
 
-test("unload removes every view, command, tab, event and restores native PDF", async () => {
+test("unload releases every view, command, tab, listener and restores native pdf", async () => {
   const { app, host } = await boot();
-  assert.equal(app.commands.size > 0, true);
-  assert.equal(app.setting.tabs.length, 3);
+  assert.equal(app.setting.tabs.length, 1);
+  assert.ok(app.commands.size > 0);
 
   host.unload();
-  // Allow fire-and-forget position persistence to finish.
-  await new Promise((r) => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 20));
 
   assert.equal(app.setting.tabs.length, 0);
   assert.equal(app.commands.size, 0);
   assert.equal(app.viewRegistry.views.size, 2, "only initial core views remain");
   assert.equal(app.viewRegistry.extensionMap.get("pdf"), "pdf");
-  assert.equal(app.viewRegistry.extensionMap.size, 2, "all plugin-claimed extensions released (pdf + md remain)");
+  assert.equal(app.viewRegistry.extensionMap.size, 2, "only pdf + md mappings remain");
   assert.equal(app.postProcessors.length, 0);
-  assert.equal(app.ribbonIcons.length, 0);
   assert.equal(app.workspace.countListeners("file-menu"), 0);
-  assert.equal(globalThis.__docListeners.get("click")?.size ?? 0, 0);
 });

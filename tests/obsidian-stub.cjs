@@ -307,8 +307,10 @@ class ItemView extends View {}
 class WorkspaceLeaf {
   constructor(app) { this.app = app; }
 }
-class TFile {
+class TAbstractFile {}
+class TFile extends TAbstractFile {
   constructor(path = "") {
+    super();
     this.path = path;
     const name = path.split("/").pop() || path;
     const dot = name.lastIndexOf(".");
@@ -347,7 +349,7 @@ async function loadPdfJs() { return globalThis.pdfjsLib || { getDocument: () => 
 
 module.exports = {
   Component, Plugin, PluginSettingTab, SettingTab, Setting, Notice, Menu, Modal,
-  FileView, ItemView, WorkspaceLeaf, TFile, TFolder, Vault, App, Editor, MarkdownView,
+  FileView, ItemView, WorkspaceLeaf, TAbstractFile, TFile, TFolder, Vault, App, Editor, MarkdownView,
   MarkdownFileInfo, MarkdownPostProcessorContext, FileSystemAdapter, Tasks, Platform,
   moment, setIcon, getIcon, normalizePath, getLanguage, createDiv, requestUrl, loadPdfJs,
   createEl, setTestLocale,

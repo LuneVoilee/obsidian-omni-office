@@ -43,6 +43,14 @@ function installBrowserGlobals() {
   globalThis.DOMParser = globalThis.DOMParser || class DOMParser {
     parseFromString() { return { querySelector: () => null, querySelectorAll: () => [], body: createEl("div") }; }
   };
+  globalThis.XMLSerializer = globalThis.XMLSerializer || class XMLSerializer {
+    serializeToString(node) {
+      if (!node) return "";
+      if (typeof node.outerHTML === "string") return node.outerHTML;
+      if (typeof node.xml === "string") return node.xml;
+      return "";
+    }
+  };
   globalThis.MutationObserver = globalThis.MutationObserver || class MutationObserver {
     constructor(cb) { this.cb = cb; }
     observe() {}
