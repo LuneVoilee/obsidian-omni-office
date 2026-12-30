@@ -1,0 +1,73 @@
+{
+  "name": "office-any-viewer",
+  "version": "0.1.0",
+  "description": "Preview files inline and in a reader tab, and edit Word, Excel, PowerPoint, CSV and PDF files.",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs && npm run test:upstream && npm run test:office",
+    "test:upstream": "node vendor/any-viewer/scripts/fragment.test.mjs && node vendor/any-viewer/scripts/iwork.test.mjs && node vendor/any-viewer/scripts/links.test.mjs && node vendor/any-viewer/scripts/decode.test.mjs && node vendor/any-viewer/scripts/style-settings.test.mjs && node vendor/any-viewer/scripts/nav-contract.test.mjs",
+    "test:office": "npm --prefix vendor/office-suite test",
+    "lint": "eslint .",
+    "deploy": "npm run build && node scripts/deploy.mjs",
+    "upstream:fetch": "node scripts/upstream.mjs fetch",
+    "upstream:status": "node scripts/upstream.mjs status",
+    "preflight": "node scripts/preflight.mjs",
+    "verify": "npm run typecheck && npm run lint && npm test"
+  },
+  "keywords": [
+    "office",
+    "docx",
+    "xlsx",
+    "pptx",
+    "pdf",
+    "embed",
+    "viewer",
+    "editor"
+  ],
+  "author": "LuneVoilee",
+  "license": "GPL-3.0-or-later",
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^20.14.0",
+    "@types/turndown": "^5.0.6",
+    "@typescript-eslint/parser": "^8.72.1",
+    "@xmldom/xmldom": "^0.9.12",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.4.2",
+    "globals": "^17.14.0",
+    "jiti": "^2.7.0",
+    "obsidian": "1.14.4",
+    "pdfjs-dist": "3.11.174",
+    "tslib": "^2.6.3",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.72.1"
+  },
+  "dependencies": {
+    "docx-preview": "^0.4.1",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "pdf-lib": "^1.17.1",
+    "pptx-preview": "^1.0.7",
+    "prosemirror-commands": "^1.6.0",
+    "prosemirror-history": "^1.4.1",
+    "prosemirror-inputrules": "^1.4.0",
+    "prosemirror-keymap": "^1.2.2",
+    "prosemirror-model": "^1.22.3",
+    "prosemirror-schema-list": "^1.4.1",
+    "prosemirror-state": "^1.4.3",
+    "prosemirror-tables": "^1.6.1",
+    "prosemirror-view": "^1.33.9",
+    "turndown": "^7.2.5",
+    "xlsx": "file:vendor-packages/xlsx-0.20.3.tgz"
+  },
+  "overrides": {
+    "uuid": "^11.1.1",
+    "echarts": "^6.1.0"
+  }
+}

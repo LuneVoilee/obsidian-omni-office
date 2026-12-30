@@ -1,0 +1,8 @@
+# Enforce LF across platforms (upstream tests regex-match LF and CI runs on Linux).
+* text=auto eol=lf
+*.png binary
+*.gif binary
+*.jpeg binary
+*.jpg binary
+*.tgz binary
+*.zip binary
