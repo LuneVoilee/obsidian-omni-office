@@ -18,6 +18,7 @@ import { SpreadsheetTabs, SpreadsheetTabsDelegate } from "./spreadsheet-tabs";
 import { SpreadsheetGrid, SpreadsheetGridDelegate } from "./spreadsheet-grid";
 import { SpreadsheetToolbar, SpreadsheetToolbarDelegate } from "./spreadsheet-toolbar";
 import { TextPromptModal } from "../common/text-prompt-modal";
+import type { ViewFragment } from "../view-fragment";
 
 export const VIEW_TYPE_SHEET = "spreadsheet-editor-view";
 
@@ -43,6 +44,7 @@ export class SpreadsheetView
   private gridContainerEl: HTMLElement | null = null;
   private bottomTabBarEl: HTMLElement | null = null;
   private saveTimer: number | null = null;
+  private pendingFragment: ViewFragment | null = null;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -92,6 +94,51 @@ export class SpreadsheetView
     this.setTheme(this.paperTheme);
     window.addEventListener("blur", this.onWindowBlur);
     this.history.push(this.workbook);
+
+    if (this.pendingFragment) {
+      const pending = this.pendingFragment;
+      this.pendingFragment = null;
+      this.applyFragment(pending);
+    }
+  }
+
+  /** Jump to a sheet / cell range requested by an embed deep link. */
+  applyFragment(fragment: ViewFragment): void {
+    if (!this.workbook) {
+      this.pendingFragment = fragment;
+      return;
+    }
+    const findSheetIndex = (name: string): number => {
+      const needle = name.trim().toLowerCase();
+      return this.workbook!.sheets.findIndex((s) => s.name.trim().toLowerCase() === needle);
+    };
+    if (fragment.type === "sheet") {
+      const idx = findSheetIndex(fragment.name);
+      if (idx >= 0) this.onSelectSheet(idx);
+      return;
+    }
+    if (fragment.type === "sheetRange") {
+      if (fragment.sheet) {
+        const idx = findSheetIndex(fragment.sheet);
+        if (idx >= 0 && idx !== (this.workbook.activeSheetIndex || 0)) this.onSelectSheet(idx);
+      }
+      const sheet = this.currentSheet;
+      const maxRow = Math.max(0, sheet.rowCount - 1);
+      const maxCol = Math.max(0, sheet.colCount - 1);
+      const r0 = Math.max(0, Math.min(maxRow, fragment.range.sr - 1));
+      const c0 = Math.max(0, Math.min(maxCol, fragment.range.sc - 1));
+      const r1 = Math.max(r0, Math.min(maxRow, fragment.range.er - 1));
+      const c1 = Math.max(c0, Math.min(maxCol, (fragment.range.ec > 0 ? fragment.range.ec : sheet.colCount) - 1));
+      this.grid.selectionRange = { startRow: r0, startCol: c0, endRow: r1, endCol: c1 };
+      this.grid.selectCell(r0, c0, sheet, true);
+      this.grid.selectionRange = { startRow: r0, startCol: c0, endRow: r1, endCol: c1 };
+      this.grid.updateSelectionHighlights();
+      this.updateFormulaBar();
+      const td = this.gridContainerEl?.querySelector(
+        `td[data-row="${r0}"][data-col="${c0}"]`
+      ) as HTMLElement | null;
+      td?.scrollIntoView({ block: "center", inline: "center" });
+    }
   }
 
   private onWindowBlur = () => {
@@ -102,9 +149,16 @@ export class SpreadsheetView
     window.removeEventListener("blur", this.onWindowBlur);
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     if (this.dirty) await this.saveNow();
+    this.grid.destroy();
     this.history.clear();
     this.workbook = null;
     this.xlsxDoc = null;
+  }
+
+  async onClose(): Promise<void> {
+    this.grid.destroy();
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    window.removeEventListener("blur", this.onWindowBlur);
   }
 
   get currentSheet(): SheetData {
@@ -144,7 +198,7 @@ export class SpreadsheetView
 
   private renderGrid(): void {
     if (!this.gridContainerEl) return;
-    this.grid.render(this.gridContainerEl, this.currentSheet, this);
+    this.grid.render(this.gridContainerEl, this.currentSheet, this, this.workbook ?? undefined);
     this.updateFormulaBar();
   }
 
@@ -181,7 +235,7 @@ export class SpreadsheetView
       sheet.cells[key].value = isNum ? num : val;
       sheet.cells[key].formatted = val;
     }
-    evaluateSheetFormulas(sheet);
+    evaluateSheetFormulas(sheet, this.workbook ?? undefined);
     this.grid.updateCellDOM(this.grid.activeCell.row, this.grid.activeCell.col, sheet);
     this.scheduleSave();
   }
@@ -255,7 +309,7 @@ export class SpreadsheetView
     }
 
     if (this.workbook) this.history.push(this.workbook);
-    evaluateSheetFormulas(sheet);
+    evaluateSheetFormulas(sheet, this.workbook ?? undefined);
     this.renderGrid();
     this.scheduleSave();
   }
@@ -353,7 +407,7 @@ export class SpreadsheetView
     }
 
     if (this.workbook) this.history.push(this.workbook);
-    evaluateSheetFormulas(sheet);
+    evaluateSheetFormulas(sheet, this.workbook ?? undefined);
     this.renderGrid();
     this.scheduleSave();
   }
@@ -409,7 +463,7 @@ export class SpreadsheetView
       }
 
       if (this.workbook) this.history.push(this.workbook);
-      evaluateSheetFormulas(sheet);
+      evaluateSheetFormulas(sheet, this.workbook ?? undefined);
       this.renderGrid();
       this.scheduleSave();
     } catch (err) {

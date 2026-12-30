@@ -15,6 +15,6 @@
     "strict": true,
     "lib": ["DOM", "ES2022"]
   },
-  "include": ["src/**/*.ts", "vendor/any-viewer/src/**/*.ts", "vendor/office-suite/src/**/*.ts"],
+  "include": ["src/**/*.ts", "vendor/office-suite/src/**/*.ts"],
   "exclude": ["node_modules"]
 }

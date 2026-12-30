@@ -5,11 +5,26 @@ import {
   cellKey,
   a1ToCoord,
   evaluateSheetFormulas,
+  evaluateWorkbookFormulas,
   defaultXlsxService,
   formatCellValue,
   CellStyle,
 } from "../../domain/spreadsheet";
 import { XlsxStyleService } from "../../domain/spreadsheet/services/xlsx-style-service";
+import { serialToDateString } from "../../domain/spreadsheet/formula/workbook-evaluator";
+
+/** Format static date cells (no formula) once the workbook is known. */
+function refreshStaticDateFormats(workbook: WorkbookData): void {
+  for (const sheet of workbook.sheets) {
+    for (const key in sheet.cells) {
+      const cell = sheet.cells[key];
+      if (!cell || cell.formula) continue;
+      if (cell.style?.numberFormat === "date" && typeof cell.value === "number") {
+        cell.formatted = serialToDateString(cell.value);
+      }
+    }
+  }
+}
 
 export class XlsxDocument {
   private zip: JSZip;
@@ -228,7 +243,6 @@ export class XlsxDocument {
       sheetData.rowCount = Math.max(40, maxRow + 10);
       sheetData.colCount = Math.max(26, maxCol + 5);
 
-      evaluateSheetFormulas(sheetData);
       sheets.push(sheetData);
     }
 
@@ -244,15 +258,15 @@ export class XlsxDocument {
       });
     }
 
-    return new XlsxDocument(
-      zip,
-      {
-        sheets,
-        activeSheetIndex: 0,
-      },
-      styleService,
-      originalWsDocs
-    );
+    const workbook: WorkbookData = {
+      sheets,
+      activeSheetIndex: 0,
+    };
+    // Evaluate after every sheet is parsed so cross-sheet references resolve.
+    evaluateWorkbookFormulas(workbook);
+    refreshStaticDateFormats(workbook);
+
+    return new XlsxDocument(zip, workbook, styleService, originalWsDocs);
   }
 
   getWorkbookData(): WorkbookData {

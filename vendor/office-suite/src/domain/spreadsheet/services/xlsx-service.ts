@@ -1,6 +1,6 @@
 import { WorkbookData } from "../models/workbook";
 import { coordToA1 } from "../models/coordinates";
-import { evaluateSheetFormulas } from "../formula/formula-engine";
+import { evaluateWorkbookFormulas } from "../formula/formula-engine";
 import { escapeXml } from "../../../core/utils/xml";
 import { CellValue } from "../models/cell";
 import { XlsxStyleService } from "./xlsx-style-service";
@@ -11,6 +11,38 @@ export interface SerializedXlsxXmls {
   workbookXml: string;
   relationshipsXml: string;
   stylesXml: string;
+}
+
+const SPREADSHEETML_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+/**
+ * Replacement <cols>/<sheetData>/<mergeCells> fragments are parsed without a
+ * default namespace and imported into the worksheet DOM. In the browser's
+ * XMLSerializer the imported elements keep a null namespace and serialize as
+ * `<sheetData xmlns="">`, which Excel/LibreOffice ignore. Re-attach the
+ * SpreadsheetML default namespace so the output stays schema-valid.
+ */
+export function repairWorksheetNamespaces(xml: string): string {
+  return xml.replace(/ xmlns=(""|'')/g, ` xmlns="${SPREADSHEETML_NS}"`);
+}
+
+/**
+ * `XlsxStyleService.parse` never reads `<cellStyleXfs>`, so `toXml()` emits
+ * `<cellStyleXfs count="0">` while still copying `<cellStyles>` whose `xfId`
+ * values reference those missing base styles (openpyxl refuses such files).
+ * Re-create one empty base style per referenced `xfId`.
+ */
+export function repairStylesCellStyleXfs(xml: string): string {
+  const block = /<cellStyleXfs\b[^>]*\/>|<cellStyleXfs\b[^>]*>[\s\S]*?<\/cellStyleXfs>/.exec(xml);
+  if (!block || !/\bcount="0"/.test(block[0])) return xml;
+
+  const referenced = Array.from(xml.matchAll(/<cellStyle\b[^>]*\bxfId="(\d+)"/g), (m) => Number(m[1]));
+  const count = referenced.length > 0 ? Math.max(...referenced) + 1 : 1;
+  const baseXfs = Array.from(
+    { length: count },
+    () => '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
+  ).join("");
+  return xml.replace(block[0], `<cellStyleXfs count="${count}">${baseXfs}</cellStyleXfs>`);
 }
 
 export class XlsxService {
@@ -31,6 +63,10 @@ export class XlsxService {
       return idx;
     };
 
+    // Recalculate every formula with the full workbook context so cross-sheet
+    // references written during editing are serialized with fresh values.
+    evaluateWorkbookFormulas(data);
+
     // 2. Build Worksheets XML
     const worksheets: { path: string; xml: string }[] = [];
 
@@ -45,7 +81,6 @@ export class XlsxService {
 
     for (let sIdx = 0; sIdx < data.sheets.length; sIdx++) {
       const sheet = data.sheets[sIdx];
-      evaluateSheetFormulas(sheet);
 
       // Group cells by row
       const rowMap = new Map<
@@ -195,7 +230,7 @@ export class XlsxService {
 
       worksheets.push({
         path: targetPath,
-        xml: finalWsXml,
+        xml: repairWorksheetNamespaces(finalWsXml),
       });
     }
 
@@ -230,7 +265,7 @@ export class XlsxService {
     relsXml += `</Relationships>`;
 
     // 6. Styles XML
-    const stylesXml = styleService.toXml();
+    const stylesXml = repairStylesCellStyleXfs(styleService.toXml());
 
     return {
       worksheets,

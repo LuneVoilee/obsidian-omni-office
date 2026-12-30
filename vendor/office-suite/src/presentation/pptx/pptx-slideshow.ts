@@ -33,6 +33,8 @@ export class PptxSlideshow {
 
   private keyListener: ((e: KeyboardEvent) => void) | null = null;
   private mouseMoveListener: ((e: MouseEvent) => void) | null = null;
+  private resizeListener: (() => void) | null = null;
+  private destroyed = false;
 
   start(
     presentation: PptxPresentation,
@@ -96,6 +98,10 @@ export class PptxSlideshow {
     if (this.mouseMoveListener) {
       window.removeEventListener("mousemove", this.mouseMoveListener);
       this.mouseMoveListener = null;
+    }
+    if (this.resizeListener) {
+      window.removeEventListener("resize", this.resizeListener);
+      this.resizeListener = null;
     }
 
     if (document.fullscreenElement) {
@@ -223,8 +229,16 @@ export class PptxSlideshow {
     };
     window.addEventListener("mousemove", this.mouseMoveListener);
 
-    // Window resize
-    window.addEventListener("resize", () => this.scaleSlideToWindow());
+    // Window resize (stored so stop()/destroy() can remove it)
+    this.resizeListener = () => this.scaleSlideToWindow();
+    window.addEventListener("resize", this.resizeListener);
+  }
+
+  /** Tear down the slideshow and release every window listener. */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.stop();
   }
 
   private showHudBriefly(): void {

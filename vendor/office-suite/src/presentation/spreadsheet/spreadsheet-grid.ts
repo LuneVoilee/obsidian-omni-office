@@ -1,5 +1,6 @@
 import {
   SheetData,
+  WorkbookData,
   CellCoord,
   CellRange,
   CellData,
@@ -7,6 +8,7 @@ import {
   coordToA1,
   evaluateSheetFormulas,
 } from "../../domain/spreadsheet";
+import { applySheetGridLayout } from "./grid-layout";
 
 export interface SpreadsheetGridDelegate {
   onSelectionChange(activeCoord: CellCoord, range: CellRange): void;
@@ -30,13 +32,25 @@ export class SpreadsheetGrid {
   public isSelecting = false;
   public isEditing = false;
 
-  render(container: HTMLElement, sheet: SheetData, delegate: SpreadsheetGridDelegate): void {
+  /** Managed global mouseup listener (bound once, removed in destroy()). */
+  private readonly onWindowMouseUp = (): void => {
+    this.isSelecting = false;
+  };
+  private mouseUpBound = false;
+
+  render(
+    container: HTMLElement,
+    sheet: SheetData,
+    delegate: SpreadsheetGridDelegate,
+    workbook?: WorkbookData
+  ): void {
     this.container = container;
     container.empty();
 
-    evaluateSheetFormulas(sheet);
+    evaluateSheetFormulas(sheet, workbook);
+    this.bindWindowMouseUp();
 
-    const table = container.createEl("table", { cls: "sheet-table" });
+    const table = container.createEl("table", { cls: "sheet-table omni-table" });
     this.tableEl = table;
 
     // Header Row (A, B, C...)
@@ -106,12 +120,28 @@ export class SpreadsheetGrid {
       }
     }
 
-    window.onmouseup = () => {
-      this.isSelecting = false;
-    };
+    applySheetGridLayout(table, sheet);
 
     this.updateSelectionHighlights();
     this.bindKeyboardEvents(container, sheet, delegate);
+  }
+
+  private bindWindowMouseUp(): void {
+    if (this.mouseUpBound) return;
+    this.mouseUpBound = true;
+    window.addEventListener("mouseup", this.onWindowMouseUp);
+  }
+
+  /** Release global listeners and DOM references when the owning view closes. */
+  destroy(): void {
+    if (this.mouseUpBound) {
+      window.removeEventListener("mouseup", this.onWindowMouseUp);
+      this.mouseUpBound = false;
+    }
+    this.container = null;
+    this.tableEl = null;
+    this.isSelecting = false;
+    this.isEditing = false;
   }
 
   renderCellContent(td: HTMLTableCellElement, cell?: CellData): void {
@@ -139,8 +169,6 @@ export class SpreadsheetGrid {
     if (s.underline && s.strike) styles.textDecoration = "underline line-through";
     else if (s.underline) styles.textDecoration = "underline";
     else if (s.strike) styles.textDecoration = "line-through";
-    if (s.color) styles.color = s.color;
-    if (s.background) styles.backgroundColor = s.background;
     if (s.align) styles.textAlign = s.align;
     if (s.fontSize) styles.fontSize = `${s.fontSize}pt`;
     if (s.fontFamily) styles.fontFamily = s.fontFamily;
@@ -148,7 +176,30 @@ export class SpreadsheetGrid {
     if (s.borderBottom) styles.borderBottom = s.borderBottom;
     if (s.borderLeft) styles.borderLeft = s.borderLeft;
     if (s.borderRight) styles.borderRight = s.borderRight;
+    if (s.wrap) {
+      styles.whiteSpace = "pre-wrap";
+      styles.overflowWrap = "break-word";
+    }
+    if (s.verticalAlign) styles.verticalAlign = s.verticalAlign;
     td.setCssStyles(styles);
+
+    // Source fill / font color are exposed as CSS custom properties instead of
+    // inline declarations, so the skin + table-style layer can override them
+    // (data-omni-cell-override="theme") without touching workbook data.
+    if (s.color) {
+      td.style.setProperty("--omni-cell-color", s.color);
+      td.dataset.hasColor = "1";
+    } else {
+      td.style.removeProperty("--omni-cell-color");
+      delete td.dataset.hasColor;
+    }
+    if (s.background) {
+      td.style.setProperty("--omni-cell-fill", s.background);
+      td.dataset.hasFill = "1";
+    } else {
+      td.style.removeProperty("--omni-cell-fill");
+      delete td.dataset.hasFill;
+    }
   }
 
   updateCellDOM(r: number, c: number, sheet: SheetData): void {

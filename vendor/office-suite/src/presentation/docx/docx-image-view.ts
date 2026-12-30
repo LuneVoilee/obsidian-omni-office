@@ -13,6 +13,8 @@ export class DocxImageView implements NodeView {
   private handles: HTMLElement[] = [];
   private isResizing = false;
   private isSelected = false;
+  /** Document-level deselect listener, removed in destroy() to avoid leaks. */
+  private documentClickHandler: ((e: MouseEvent) => void) | null = null;
 
   constructor(
     private node: PMNode,
@@ -93,11 +95,12 @@ export class DocxImageView implements NodeView {
       this.select();
     });
 
-    document.addEventListener("click", (e) => {
+    this.documentClickHandler = (e: MouseEvent) => {
       if (this.isSelected && !this.dom.contains(e.target as Node)) {
         this.deselect();
       }
-    });
+    };
+    document.addEventListener("click", this.documentClickHandler);
   }
 
   select(): void {
@@ -460,6 +463,10 @@ export class DocxImageView implements NodeView {
   }
 
   destroy(): void {
+    if (this.documentClickHandler) {
+      document.removeEventListener("click", this.documentClickHandler);
+      this.documentClickHandler = null;
+    }
     this.hideToolbar();
     this.hideTooltip();
   }

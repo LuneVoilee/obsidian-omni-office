@@ -11,6 +11,24 @@ import {
   cloneProfile,
 } from "../domain/pdf";
 
+/**
+ * Narrow host contract implemented by the OmniOffice plugin. Views hold this
+ * interface instead of the vendor plugin class, so the host can inject itself
+ * directly (no sub-plugin, no hardcoded plugin-id lookup).
+ */
+export interface OfficeHost {
+  settings: OfficeSuiteSettings;
+  saveSettings(): Promise<void>;
+  onColorSchemeChanged(listener: () => void): () => void;
+  notifyColorSchemeChanged(): void;
+  getColorSchemeForFile(filePath: string): PdfColorSchemeProfile;
+  setColorSchemeForFile(filePath: string, scheme: PdfColorSchemeProfile): Promise<void>;
+  /** pdf.js getDocument() options supplied by the host (offline CJK cmaps). */
+  pdfDocumentOptions?(): Record<string, unknown>;
+  /** Called once when pdf.js had to fall back to a no-CMap render. */
+  notifyPdfCmapFallback?(reason: string): void;
+}
+
 export interface OfficeSuiteSettings {
   pdfAutoSave: boolean;
   pdfDefaultProfileId: string;

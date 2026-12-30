@@ -1,83 +1,58 @@
-import { SheetData } from "../models/workbook";
-import { formatCellValue, CellValue } from "../models/cell";
-import { evaluateExpression, EvaluationContext } from "./expression-evaluator";
+import { SheetData, WorkbookData } from "../models/workbook";
+import { CellValue } from "../models/cell";
+import {
+  evaluateCellKey,
+  evaluateFormulaExpression,
+  evaluateSheetWithWorkbook,
+  evaluateWorkbookFormulas as evaluateWholeWorkbook,
+} from "./workbook-evaluator";
 
+/**
+ * Formula engine facade. The workbook context is an explicit argument (never a
+ * global lookup) so the editor and the read-only `![[...]]` embed share one
+ * deterministic cross-sheet evaluation path.
+ */
 export class FormulaEngine {
-  evaluateSheet(sheet: SheetData): void {
-    const visited = new Set<string>();
-    const evaluating = new Set<string>();
-
-    for (const key in sheet.cells) {
-      const cell = sheet.cells[key];
-      if (cell && cell.formula && cell.formula.startsWith("=")) {
-        this.evalCell(key, sheet, visited, evaluating);
-      }
-    }
+  evaluateSheet(sheet: SheetData, workbook?: WorkbookData): void {
+    evaluateSheetWithWorkbook(sheet, workbook);
   }
 
-  evalCell(key: string, sheet: SheetData, visited: Set<string>, evaluating: Set<string>): CellValue {
-    if (evaluating.has(key)) {
-      return "#CIRCULAR!";
-    }
-    const cell = sheet.cells[key];
-    if (!cell) return 0;
-    if (!cell.formula || !cell.formula.startsWith("=")) {
-      return cell.value;
-    }
-    if (visited.has(key)) {
-      return cell.value;
-    }
-
-    evaluating.add(key);
-    try {
-      const formulaStr = cell.formula.substring(1).trim();
-      const ctx: EvaluationContext = {
-        sheet,
-        visited,
-        evaluating,
-        evalCell: (k, s, v, e) => this.evalCell(k, s, v, e),
-      };
-      const result = evaluateExpression(formulaStr, ctx) as CellValue;
-      cell.value = result;
-      cell.formatted = formatCellValue(result, cell.style?.numberFormat);
-      visited.add(key);
-      return result;
-    } catch {
-      cell.value = "#ERROR!";
-      cell.formatted = "#ERROR!";
-      return "#ERROR!";
-    } finally {
-      evaluating.delete(key);
-    }
+  evaluateWorkbook(workbook: WorkbookData): void {
+    evaluateWholeWorkbook(workbook);
   }
 
   evaluateSingleExpression(
     expr: string,
     sheet: SheetData,
-    visited = new Set<string>(),
-    evaluating = new Set<string>()
+    workbook?: WorkbookData
   ): CellValue {
-    const ctx: EvaluationContext = {
-      sheet,
-      visited,
-      evaluating,
-      evalCell: (k, s, v, e) => this.evalCell(k, s, v, e),
-    };
-    return evaluateExpression(expr, ctx);
+    return evaluateFormulaExpression(expr, sheet, workbook);
+  }
+
+  evaluateCell(key: string, sheet: SheetData, workbook?: WorkbookData): CellValue {
+    return evaluateCellKey(sheet, key, workbook);
   }
 }
 
 export const defaultFormulaEngine = new FormulaEngine();
 
-export function evaluateSheetFormulas(sheet: SheetData): void {
-  defaultFormulaEngine.evaluateSheet(sheet);
+/**
+ * Recalculate every formula cell of `sheet`. Pass the owning `workbook` to
+ * resolve cross-sheet references (`=Sheet2!A1`, `SUM(Sheet2!A1:A10)`).
+ */
+export function evaluateSheetFormulas(sheet: SheetData, workbook?: WorkbookData): void {
+  defaultFormulaEngine.evaluateSheet(sheet, workbook);
+}
+
+/** Recalculate the whole workbook with consistent cached values/formatting. */
+export function evaluateWorkbookFormulas(workbook: WorkbookData): void {
+  defaultFormulaEngine.evaluateWorkbook(workbook);
 }
 
 export function evaluateExpressionStandalone(
   expr: string,
   sheet: SheetData,
-  visited = new Set<string>(),
-  evaluating = new Set<string>()
+  workbook?: WorkbookData
 ): CellValue {
-  return defaultFormulaEngine.evaluateSingleExpression(expr, sheet, visited, evaluating);
+  return defaultFormulaEngine.evaluateSingleExpression(expr, sheet, workbook);
 }

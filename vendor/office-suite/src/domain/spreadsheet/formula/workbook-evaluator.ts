@@ -1,14 +1,18 @@
-import type { CellData } from "../../../vendor/office-suite/src/domain/spreadsheet/models/cell";
-import type { CellValue } from "../../../vendor/office-suite/src/domain/spreadsheet/models/cell";
-import type { SheetData, WorkbookData } from "../../../vendor/office-suite/src/domain/spreadsheet/models/workbook";
+import type { CellData, CellValue } from "../models/cell";
+import type { SheetData, WorkbookData } from "../models/workbook";
 import { parseFormula, type BinaryOperator, type FormulaNode } from "./parser";
 
 /**
- * Host-side Excel formula engine used in place of upstream Office Suite's
- * 80-line evaluator. It supports sheet-qualified references, absolute refs,
- * nested calls, criteria functions (COUNTIF/COUNTIFS/SUMIF/…), lookups
- * (VLOOKUP/HLOOKUP/MATCH/INDEX), dates on Excel serials, TEXT/VALUE and the
- * usual error propagation semantics.
+ * Workbook-aware Excel formula evaluator.
+ *
+ * Every entry point receives the owning workbook explicitly — no global
+ * WeakMap or workspace leaf scanning — so read-only embeds (which have no
+ * WorkspaceLeaf) resolve cross-sheet references such as `=Sheet2!A1` and
+ * `SUM(Sheet2!A1:A10)` exactly like the editor.
+ *
+ * Supports sheet-qualified references, absolute refs, nested calls, criteria
+ * functions (COUNTIF/COUNTIFS/SUMIF/…), lookups (VLOOKUP/HLOOKUP/MATCH/INDEX),
+ * dates on Excel serials, TEXT/VALUE and the usual error propagation semantics.
  */
 
 const MS_PER_DAY = 86400000;

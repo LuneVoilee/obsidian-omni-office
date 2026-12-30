@@ -11,24 +11,31 @@ import { DocxDocument } from "../../infrastructure/docx/docx-document";
 import { DocxToolbar, DocxToolbarDelegate } from "./docx-toolbar";
 import { DocxCommands } from "./docx-commands";
 import { DocxImageView } from "./docx-image-view";
+import type { ViewFragment } from "../view-fragment";
 
 export const VIEW_TYPE_DOCX = "docx-editor-view";
 
-const docxInputRules = inputRules({
-  rules: [
-    wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
-    wrappingInputRule(
-      /^(\d+)\.\s$/,
-      schema.nodes.ordered_list,
-      (match) => ({ order: +match[1] }),
-      (match, node) => node.childCount + (node.attrs.order || 1) == +match[1]
-    ),
-    wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
-    textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (match) => ({
-      level: match[1].length,
-    })),
-  ],
-});
+/**
+ * Per-editor input rules. Building a fresh ProseMirror plugin for each
+ * DocxView instance avoids sharing mutable plugin state between tabs.
+ */
+function createDocxInputRules(): ReturnType<typeof inputRules> {
+  return inputRules({
+    rules: [
+      wrappingInputRule(/^\s*([-+*])\s$/, schema.nodes.bullet_list),
+      wrappingInputRule(
+        /^(\d+)\.\s$/,
+        schema.nodes.ordered_list,
+        (match) => ({ order: +match[1] }),
+        (match, node) => node.childCount + (node.attrs.order || 1) == +match[1]
+      ),
+      wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
+      textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, (match) => ({
+        level: match[1].length,
+      })),
+    ],
+  });
+}
 
 export class DocxView extends FileView implements DocxToolbarDelegate {
   allowNoFile = false;
@@ -41,6 +48,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
 
   private toolbar = new DocxToolbar();
   private saveTimer: number | null = null;
+  private pendingFragment: ViewFragment | null = null;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -109,7 +117,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
           "Mod-`": toggleMark(schema.marks.code),
           "Mod-Enter": insertPageBreakCmd,
         }),
-        docxInputRules,
+        createDocxInputRules(),
         keymap(baseKeymap),
       ],
     });
@@ -180,6 +188,55 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
         this.editorView.dispatch(this.editorView.state.tr);
       }
     }, 100);
+
+    if (this.pendingFragment) {
+      const pending = this.pendingFragment;
+      this.pendingFragment = null;
+      window.setTimeout(() => this.applyFragment(pending), 60);
+    }
+  }
+
+  /** Scroll to a deep-link target (heading text or 1-based page). */
+  applyFragment(fragment: ViewFragment): void {
+    if (!this.editorView) {
+      this.pendingFragment = fragment;
+      return;
+    }
+    const dom = this.editorView.dom as HTMLElement;
+    if (fragment.type === "heading") {
+      const needle = fragment.text.trim().toLowerCase();
+      if (!needle) return;
+      let targetPos: number | null = null;
+      this.editorView.state.doc.descendants((node, pos) => {
+        if (targetPos !== null) return false;
+        if (node.type.name === "heading" && node.textContent.toLowerCase().includes(needle)) {
+          targetPos = pos;
+          return false;
+        }
+        return true;
+      });
+      if (targetPos !== null) {
+        try {
+          const at = this.editorView.domAtPos(targetPos);
+          const el = at.node instanceof HTMLElement ? at.node : at.node.parentElement;
+          (el ?? dom).scrollIntoView({ block: "start" });
+          return;
+        } catch {
+          // fall through to document top
+        }
+      }
+      dom.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (fragment.type === "pages") {
+      const index = Math.max(0, Math.floor(fragment.start) - 1);
+      const breaks = dom.querySelectorAll<HTMLElement>(".docx-page-break");
+      if (index > 0 && breaks[index - 1]) {
+        breaks[index - 1].scrollIntoView({ block: "start" });
+        return;
+      }
+      dom.scrollIntoView({ block: "start" });
+    }
   }
 
   private onWindowBlur = () => {

@@ -1,10 +1,9 @@
-import { SpreadsheetGrid } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-grid";
-import type { MergeRange, SheetData } from "../../vendor/office-suite/src/domain/spreadsheet";
+import type { MergeRange, SheetData } from "../../domain/spreadsheet";
 
-/** Matches `.sheet-corner-header` / `.sheet-row-header` width in vendor/office-suite/styles.css. */
-const ROW_HEADER_WIDTH = 45;
-/** Default width SpreadsheetGrid.render applies when a sheet has no entry for a column. */
-const DEFAULT_COLUMN_WIDTH = 85;
+/** Matches `.sheet-corner-header` / `.sheet-row-header` width in styles.css. */
+export const ROW_HEADER_WIDTH = 45;
+/** Default width the grid applies when a sheet has no entry for a column. */
+export const DEFAULT_COLUMN_WIDTH = 85;
 
 export interface GridSpan {
   colSpan: number;
@@ -23,15 +22,6 @@ function cellKey(row: number, col: number): string {
 }
 
 /**
- * Upstream SpreadsheetGrid ignores `sheet.merges` entirely and renders every
- * cell of the 40×26 grid. Combined with `table-layout: fixed` + `width: auto`
- * and `.sheet-cell { white-space: nowrap }`, a long unwrapped text in a merged
- * band row (e.g. a sheet's title / design-principle paragraph sitting in A1/A2)
- * becomes column A's max-content width: Blink sizes the auto-width fixed table
- * from content, inflating column A to thousands of pixels while every other
- * column keeps its declared width. The sheet then appears as one giant column
- * with all other columns pushed off-screen.
- *
  * Clamp merges into the rendered grid and split them into master spans and
  * covered cells (overlapping masters are protected so a malformed workbook
  * cannot delete a real cell).
@@ -95,8 +85,8 @@ export function computeGridTableWidth(sheet: Pick<SheetData, "colCount" | "colWi
   return total;
 }
 
-/** Apply the fixed table width and the workbook's merged-cell layout to the rendered grid. */
-function applySheetGridLayout(table: HTMLTableElement, sheet: SheetData): void {
+/** Apply the fixed table width and the workbook's merged-cell layout to a rendered grid. */
+export function applySheetGridLayout(table: HTMLTableElement, sheet: SheetData): void {
   table.setCssStyles({ width: `${computeGridTableWidth(sheet)}px` });
 
   const layout = computeGridMergeLayout(sheet.merges, sheet.rowCount, sheet.colCount);
@@ -115,49 +105,4 @@ function applySheetGridLayout(table: HTMLTableElement, sheet: SheetData): void {
   for (const key of layout.covered) {
     cells.get(key)?.remove();
   }
-}
-
-let installed = false;
-
-/**
- * Host-side fix for Office Suite's spreadsheet grid format rendering; vendor/
- * stays untouched. Wraps the shared SpreadsheetGrid prototype:
- *  - render(): explicit table width + merged-cell spans;
- *  - applyCellStylesToDOM(): honor the workbook's wrapText / vertical align
- *    (both parsed into CellStyle but dropped by the upstream renderer).
- */
-export function installSpreadsheetGridFix(): void {
-  if (installed) return;
-  installed = true;
-
-  const proto = SpreadsheetGrid.prototype;
-  const originalRender: SpreadsheetGrid["render"] = Reflect.get(proto, "render");
-  proto.render = function (
-    this: SpreadsheetGrid,
-    ...args: Parameters<SpreadsheetGrid["render"]>
-  ): ReturnType<SpreadsheetGrid["render"]> {
-    const result = originalRender.apply(this, args);
-    const table = this.tableEl;
-    if (table) applySheetGridLayout(table, args[1]);
-    return result;
-  };
-
-  const originalApply: SpreadsheetGrid["applyCellStylesToDOM"] = Reflect.get(proto, "applyCellStylesToDOM");
-  proto.applyCellStylesToDOM = function (
-    this: SpreadsheetGrid,
-    ...args: Parameters<SpreadsheetGrid["applyCellStylesToDOM"]>
-  ): ReturnType<SpreadsheetGrid["applyCellStylesToDOM"]> {
-    const result = originalApply.apply(this, args);
-    const [td, cell] = args;
-    const style = cell?.style;
-    if (!style) return result;
-    const css: Partial<CSSStyleDeclaration> = {};
-    if (style.wrap) {
-      css.whiteSpace = "pre-wrap";
-      css.overflowWrap = "break-word";
-    }
-    if (style.verticalAlign) css.verticalAlign = style.verticalAlign;
-    td.setCssStyles(css);
-    return result;
-  };
 }

@@ -6,7 +6,8 @@ import { PptxSidebar, PptxSidebarDelegate } from "./pptx-sidebar";
 import { PptxStage, PptxStageDelegate } from "./pptx-stage";
 import { PptxNotes, PptxNotesDelegate } from "./pptx-notes";
 import { PptxSlideshow, PptxSlideshowDelegate } from "./pptx-slideshow";
-import type OfficeSuitePlugin from "../../main";
+import type { OfficeHost } from "../../settings/office-settings";
+import type { ViewFragment } from "../view-fragment";
 
 export const VIEW_TYPE_PPTX = "pptx-view";
 
@@ -22,7 +23,7 @@ export class PptxView
   allowNoFile = false;
   pptxDoc: PptxDocument | null = null;
 
-  private plugin?: OfficeSuitePlugin;
+  private plugin?: OfficeHost;
   private toolbar = new PptxToolbar();
   private sidebar = new PptxSidebar();
   private stage = new PptxStage();
@@ -30,6 +31,7 @@ export class PptxView
   private slideshow = new PptxSlideshow();
 
   private activeSlideIndex = 0;
+  private pendingFragment: ViewFragment | null = null;
   private isSidebarOpen = true;
   private isNotesOpen = false;
   private viewMode: PptxViewMode = "single";
@@ -47,7 +49,7 @@ export class PptxView
   private stageEl: HTMLElement | null = null;
   private notesEl: HTMLElement | null = null;
 
-  constructor(leaf: WorkspaceLeaf, plugin?: OfficeSuitePlugin) {
+  constructor(leaf: WorkspaceLeaf, plugin?: OfficeHost) {
     super(leaf);
     this.plugin = plugin;
   }
@@ -174,6 +176,12 @@ export class PptxView
       this.toolbar.updateNotesState(this.isNotesOpen);
       this.toolbar.setSaveStatus("saved");
 
+      if (this.pendingFragment) {
+        const pending = this.pendingFragment;
+        this.pendingFragment = null;
+        this.applyFragment(pending);
+      }
+
       this.updateNotesPanel();
     } catch (err: any) {
       console.error("Failed to load PowerPoint file:", err);
@@ -242,6 +250,18 @@ export class PptxView
   // -------------------------------------------------------------
   // TOOLBAR & NAVIGATION DELEGATE
   // -------------------------------------------------------------
+
+  /** Jump to a 1-based slide page requested by an embed deep link. */
+  applyFragment(fragment: ViewFragment): void {
+    if (fragment.type !== "pages") return;
+    if (!this.pptxDoc) {
+      this.pendingFragment = fragment;
+      return;
+    }
+    const count = this.pptxDoc.getSlideCount();
+    const target = Math.max(0, Math.min(count - 1, Math.floor(fragment.start) - 1));
+    this.goToSlide(target);
+  }
 
   onPrevSlide(): void {
     if (!this.pptxDoc) return;

@@ -32,7 +32,8 @@ import { PdfNotePopover } from "./pdf-note-popover";
 import { PdfCiteModal } from "./pdf-cite-modal";
 import { PdfColorSchemeModal } from "./pdf-color-scheme-modal";
 import { TextPromptModal } from "../common/text-prompt-modal";
-import type OfficeSuitePlugin from "../../main";
+import type { OfficeHost } from "../../settings/office-settings";
+import type { ViewFragment } from "../view-fragment";
 
 export const VIEW_TYPE_PDF = "pdf-editor-view";
 
@@ -67,7 +68,7 @@ export class PdfView
   readerTheme: "light" | "sepia" | "dark" = "light";
   paperTheme: "light" | "dark" = "light";
 
-  private plugin?: OfficeSuitePlugin;
+  private plugin?: OfficeHost;
   private activeColorScheme: PdfColorSchemeProfile = ZOTERO_DEFAULT_PROFILE;
   private unregisterColorSchemeListener?: () => void;
 
@@ -117,6 +118,7 @@ export class PdfView
   private wheelZoomDebounceTimer: number | null = null;
   private scrollRafId: number | null = null;
   private cachedPageTops: number[] = [];
+  private pendingFragment: ViewFragment | null = null;
   private startWheelZoomScale = 1.0;
   private cumulativeWheelScale = 1.0;
   private wheelFocalX = 0;
@@ -133,17 +135,19 @@ export class PdfView
   private touchCurrentRatio = 1.0;
   private touchCooldownTimer: number | null = null;
 
-  constructor(leaf: WorkspaceLeaf, plugin?: OfficeSuitePlugin) {
+  constructor(leaf: WorkspaceLeaf, plugin?: OfficeHost) {
     super(leaf);
     this.plugin = plugin;
     this.notePopover = new PdfNotePopover(this.app);
   }
 
-  getPlugin(): OfficeSuitePlugin | undefined {
+  getPlugin(): OfficeHost | undefined {
     if (this.plugin) return this.plugin;
+    const plugins = (this.app as any).plugins;
     return (
-      (this.app as any).plugins?.getPlugin?.("office-suite") ||
-      (this.app as any).plugins?.plugins?.["office-suite"]
+      plugins?.getPlugin?.("omni-office") ||
+      plugins?.plugins?.["omni-office"] ||
+      undefined
     );
   }
 
@@ -183,13 +187,7 @@ export class PdfView
     }
 
     try {
-      const pdfjsLib = await this.getPdfJsLibrary();
-      this.pdfjsLib = pdfjsLib;
-      this.pdfjsDoc = await pdfjsLib.getDocument({
-        data: new Uint8Array(bytes.slice(0)),
-        cMapUrl: "https://unpkg.com/pdfjs-dist@3.11.174/cmaps/",
-        cMapPacked: true,
-      }).promise;
+      this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
     } catch (err) {
       statusEl.setText(`Could not render PDF preview: ${(err as Error).message}`);
       console.error(err);
@@ -256,6 +254,11 @@ export class PdfView
 
     // Render all pages
     await this.renderAllPages();
+    if (this.pendingFragment) {
+      const pending = this.pendingFragment;
+      this.pendingFragment = null;
+      this.applyFragment(pending);
+    }
 
     // Handle deep-link target if leaf URL has #page=N
     this.handleDeepLinkNavigation();
@@ -465,6 +468,18 @@ export class PdfView
       const annotId = annotMatch[1];
       window.setTimeout(() => this.pulseAnnotation(annotId), 300);
     }
+  }
+
+  /** Scroll to a 1-based page requested by an embed deep link. */
+  applyFragment(fragment: ViewFragment): void {
+    if (fragment.type !== "pages") return;
+    if (!this.pdfDoc) {
+      this.pendingFragment = fragment;
+      return;
+    }
+    const count = this.pdfDoc.getPageCount();
+    const target = Math.max(0, Math.min(count - 1, Math.floor(fragment.start) - 1));
+    this.scrollToPage(target);
   }
 
   scrollToPage(pageIndex: number): void {
@@ -1522,6 +1537,30 @@ export class PdfView
 
   // ==================== Document Reloading after Page Operations ====================
 
+  /**
+   * Load a pdf.js document with the host's offline-first CMap options. When a
+   * CMap fetch still fails (exotic encoding + no network) retry without CMap
+   * options so embedded fonts keep rendering instead of leaving a blank pane.
+   */
+  private async loadPdfJsDocument(bytes: Uint8Array): Promise<any> {
+    const pdfjsLib = await this.getPdfJsLibrary();
+    this.pdfjsLib = pdfjsLib;
+    const host = this.getPlugin();
+    const extra = host?.pdfDocumentOptions?.() ?? {};
+    try {
+      return await pdfjsLib.getDocument({ data: new Uint8Array(bytes), ...extra }).promise;
+    } catch (err) {
+      if (Object.keys(extra).length === 0) throw err;
+      try {
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
+        host?.notifyPdfCmapFallback?.(String((err as Error)?.message ?? err));
+        return doc;
+      } catch {
+        throw err;
+      }
+    }
+  }
+
   private async getPdfJsLibrary(): Promise<any> {
     if (this.pdfjsLib) {
       return this.pdfjsLib;
@@ -1636,15 +1675,10 @@ export class PdfView
     try {
       const bytes = await this.app.vault.readBinary(this.file);
       this.pdfDoc = await PdfDocumentAdapter.load(bytes);
-      const pdfjsLib = await this.getPdfJsLibrary();
       if (this.pdfjsDoc) {
         this.pdfjsDoc.destroy();
       }
-      this.pdfjsDoc = await pdfjsLib.getDocument({
-        data: new Uint8Array(bytes.slice(0)),
-        cMapUrl: "https://unpkg.com/pdfjs-dist@3.11.174/cmaps/",
-        cMapPacked: true,
-      }).promise;
+      this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
 
       await this.enrichAnnotationsFromPdfJs();
 
