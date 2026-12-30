@@ -152,13 +152,16 @@ test("P1-04 Style Settings block parses with js-yaml/yaml and gives all 15 items
 test("P1-03 Chromium computed style keeps source font color in editor preserve mode and honors theme/selection", () => {
   const chromeCandidates = [
     process.env.CHROME_PATH,
+    ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean).flatMap(dir =>
+      ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map(name => path.join(dir, name))),
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
   ].filter(Boolean);
   const chrome = chromeCandidates.find((p) => fs.existsSync(p));
-  assert.ok(chrome, "Chrome or Edge executable available for computed-style test");
+  assert.ok(chrome, "Set CHROME_PATH to the Chrome or Chromium executable for computed-style tests");
 
   const css = fs.readFileSync(path.join(root, "styles.css"), "utf8").replace(/<\/style/gi, "<\\/style");
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head>

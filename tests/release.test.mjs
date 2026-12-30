@@ -152,3 +152,13 @@ test("release workflow only passes --tag to preflight on tag refs (manual branch
   assert.equal(tagRun.status, 0, `tag ref auto-detected tag must pass:\n${tagRun.stdout}${tagRun.stderr}`);
   assert.match(tagRun.stdout, /PASS  release tag matches manifest\.version exactly/);
 });
+
+test('CI and release export a Linux browser path before preflight', () => {
+  for (const name of ['ci', 'release']) {
+    const wf = read(`.github/workflows/${name}.yml`);
+    const probe = wf.indexOf('command -v google-chrome');
+    const exported = wf.indexOf('echo "CHROME_PATH=$browser" >> "$GITHUB_ENV"');
+    assert.ok(probe >= 0 && exported > probe && exported < wf.indexOf('node scripts/preflight.mjs'), name);
+    assert.match(wf, /command -v chromium\b/);
+  }
+});

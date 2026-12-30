@@ -84,6 +84,14 @@ jobs:
           fi
           echo "Release commit is contained in ${DEFAULT_BRANCH} with manifest.version ${MANIFEST_VERSION}."
 
+      - name: Locate Chrome for computed-style tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)"
+          "$browser" --version
+          echo "CHROME_PATH=$browser" >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: npm ci
 
