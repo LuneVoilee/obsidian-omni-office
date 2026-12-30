@@ -44,8 +44,17 @@ const rest = dropTargetName(rawRest);
 
 try {
   if (cmd === "fetch") {
-    console.log(`$ git fetch ${UPSTREAM.remote} --tags`);
-    execFileSync("git", ["fetch", UPSTREAM.remote, "--tags"], { cwd: root, stdio: "inherit" });
+    // Upstream tags are kept under an isolated namespace and never written to
+    // refs/tags/*: the OmniOffice release namespace (bare `X.Y.Z`) and the
+    // upstream Office Suite tags (e.g. `1.0.0`, `2.2.1`) otherwise collide.
+    const tagRefspec = `+refs/tags/*:refs/remotes/${UPSTREAM.remote}/tags/*`;
+    const branchRefspec = `+refs/heads/*:refs/remotes/${UPSTREAM.remote}/*`;
+    console.log(`$ git fetch ${UPSTREAM.remote} --no-tags ${branchRefspec} ${tagRefspec}`);
+    execFileSync("git", ["fetch", UPSTREAM.remote, "--no-tags", branchRefspec, tagRefspec], {
+      cwd: root,
+      stdio: "inherit",
+    });
+    console.log(`Upstream tags are available as refs/remotes/${UPSTREAM.remote}/tags/<name>.`);
   } else if (cmd === "status") {
     if (!rest.includes("--no-fetch")) {
       execFileSync("node", [fileURLToPath(import.meta.url), "fetch"], { cwd: root, stdio: "inherit" });

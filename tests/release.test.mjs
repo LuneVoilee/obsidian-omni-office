@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+
+test("THIRD_PARTY_LICENSES.md carries complete license texts for every bundled dependency", () => {
+  const licensesPath = path.join(root, "THIRD_PARTY_LICENSES.md");
+  assert.equal(fs.existsSync(licensesPath), true, "THIRD_PARTY_LICENSES.md is generated");
+  const licenses = read("THIRD_PARTY_LICENSES.md");
+  const notices = read("THIRD_PARTY_NOTICES.md");
+
+  assert.equal(/none found|no license file|TODO|FIXME/i.test(licenses), false, "no missing license placeholders");
+  assert.match(licenses, /## 1\. Runtime bundle packages/);
+  for (const pkg of [
+    "jszip",
+    "pdf-lib",
+    "@pdf-lib/standard-fonts",
+    "@pdf-lib/upng",
+    "pako",
+    "prosemirror-commands",
+    "prosemirror-history",
+    "prosemirror-inputrules",
+    "prosemirror-keymap",
+    "prosemirror-model",
+    "prosemirror-schema-list",
+    "prosemirror-state",
+    "prosemirror-transform",
+    "prosemirror-view",
+    "orderedmap",
+    "rope-sequence",
+    "tslib",
+    "w3c-keyname",
+  ]) {
+    assert.ok(licenses.includes(`## ${pkg} `), `license section for ${pkg}`);
+  }
+  assert.match(licenses, /Permission is hereby granted, free of charge/, "MIT license text present");
+  assert.match(licenses, /Redistributions of source code must retain/, "BSD 3-Clause text present");
+  assert.match(licenses, /GNU GENERAL PUBLIC LICENSE/, "GPL text present");
+  assert.match(licenses, /Adobe CMap resources/, "Adobe CMap notice present");
+  assert.match(licenses, /pdf\.js|pdfjs-dist/, "pdf.js reference license present");
+  assert.match(notices, /THIRD_PARTY_LICENSES\.md/, "notices point at the full license file");
+});
+
+test("release workflow only ships from version tags and publishes runtime + compliance files", () => {
+  const wf = read(".github/workflows/release.yml");
+  assert.match(
+    wf,
+    /on:\s*\n\s*push:\s*\n\s*tags:[\s\S]*?-\s*"\[0-9\]\*\.\[0-9\]\*\.\[0-9\]\*"/,
+    "triggered by bare X.Y.Z tags",
+  );
+  assert.equal(
+    /expectedTag\s*=\s*`v\$\{manifest\.version\}`/.test(wf),
+    false,
+    "release tag must not carry a v prefix",
+  );
+  assert.equal(/^\s*branches:/m.test(wf), false, "branch pushes must not trigger a release");
+  for (const artifact of [
+    "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_LICENSES.md",
+    "LICENSE",
+    "main.js",
+    "manifest.json",
+    "styles.css",
+  ]) {
+    assert.ok(wf.includes(artifact), `release workflow references ${artifact}`);
+  }
+  assert.match(wf, /preflight\.mjs --skip-git-clean --tag/, "preflight runs with the release tag");
+  assert.match(wf, /merge-base --is-ancestor/, "release commit must be reachable from the default branch");
+  assert.match(wf, /manifest\.version/, "manifest version validated against tag and default branch");
+  assert.match(wf, /attest-build-provenance/, "artifact attestation present");
+});
+
+test("manifest, package.json and versions.json stay consistent for release", () => {
+  const manifest = JSON.parse(read("manifest.json"));
+  const versions = JSON.parse(read("versions.json"));
+  const pkg = JSON.parse(read("package.json"));
+  assert.equal(manifest.id, "omni-office");
+  assert.equal(manifest.version, pkg.version);
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(versions[manifest.version], manifest.minAppVersion);
+  assert.match(manifest.minAppVersion, /^\d+\.\d+\.\d+$/);
+  assert.equal(/\bobsidian\b/i.test(manifest.description), false);
+  assert.ok(manifest.authorUrl, "authorUrl is filled");
+  // Obsidian community directory requires tag === manifest.version (no prefix).
+});
+
+test("preflight --tag rejects v-prefixed/mismatched tags and accepts manifest.version", () => {
+  const manifest = JSON.parse(read("manifest.json"));
+  const expected = String(manifest.version);
+  const wrong = `v${manifest.version}`;
+  const run = (tag) =>
+    spawnSync(
+      process.execPath,
+      ["scripts/preflight.mjs", "--skip-git-clean", "--skip-pipeline", "--tag", tag],
+      { cwd: root, encoding: "utf8" },
+    );
+
+  const failed = run(wrong);
+  assert.equal(failed.status, 1, `wrong tag must fail:\n${failed.stdout}${failed.stderr}`);
+  assert.match(failed.stdout, /FAIL  release tag matches manifest\.version exactly/);
+  assert.ok(failed.stdout.includes(wrong), "failure names the mismatched tag");
+
+  const passed = run(expected);
+  assert.equal(passed.status, 0, `expected tag ${expected} must pass:\n${passed.stdout}${passed.stderr}`);
+  assert.match(passed.stdout, /PASS  release tag matches manifest\.version exactly/);
+  assert.match(passed.stdout, /PASS  local tags stay in the X\.Y\.Z release namespace/);
+  assert.match(passed.stdout, /PASS  THIRD_PARTY_LICENSES\.md exists/);
+  // A green local gate must not claim that GitHub Release / directory listing succeeded.
+  assert.doesNotMatch(passed.stdout, /Safe to commit\/tag\/publish/);
+  assert.match(passed.stdout, /Local gate only/);
+  assert.match(passed.stdout, /community directory/);
+});

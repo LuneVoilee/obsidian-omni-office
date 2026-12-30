@@ -12,16 +12,28 @@
  * Options:
  *   --skip-git-clean   do not require a clean working tree (use when running
  *                      the gate before committing the version bump).
+ *   --skip-pipeline    skip npm ci/lint/typecheck/test/build (structural checks
+ *                      only; used by tests that exercise the gate itself so it
+ *                      does not recurse into `npm test`).
  */
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 
 const root = process.cwd();
 const skipGitClean = process.argv.includes("--skip-git-clean");
+const skipPipeline = process.argv.includes("--skip-pipeline");
+const tagArgIndex = process.argv.indexOf("--tag");
+const explicitTag =
+  tagArgIndex >= 0
+    ? process.argv[tagArgIndex + 1] ?? ""
+    : (process.env.GITHUB_REF ?? "").startsWith("refs/tags/")
+      ? process.env.GITHUB_REF_NAME ?? ""
+      : "";
 const failures = [];
 const passes = [];
+const warnings = [];
 
 function pass(label, detail = "") {
   passes.push(`${label}${detail ? " — " + detail : ""}`);
@@ -86,7 +98,104 @@ if (!versions) {
   versions[manifest.version]
     ? pass(`versions.json maps ${manifest.version}`, `-> ${versions[manifest.version]}`)
     : fail(`versions.json missing mapping for ${manifest.version}`);
+  if (versions[manifest.version] !== manifest.minAppVersion) {
+    fail(
+      `versions.json["${manifest.version}"] equals manifest.minAppVersion`,
+      `versions ${versions[manifest.version]} vs manifest ${manifest.minAppVersion}`,
+    );
+  } else {
+    pass(`versions.json["${manifest.version}"] equals manifest.minAppVersion`, String(manifest.minAppVersion));
+  }
+  if (explicitTag) {
+    const expectedTag = String(manifest.version);
+    explicitTag === expectedTag
+      ? pass("release tag matches manifest.version exactly", explicitTag)
+      : fail("release tag matches manifest.version exactly", `tag ${explicitTag}, expected ${expectedTag}`);
+  } else {
+    console.log("  SKIP  no release tag in context (pass --tag X.Y.Z on a tagged release)");
+  }
+  // Obsidian expects the Release tag to equal manifest.version (no `v`
+  // prefix). Legacy `vX.Y.Z` tags and tags imported from an upstream remote
+  // (`refs/remotes/upstream-*/tags/*`) are not OmniOffice release tags.
+  try {
+    const localTags = execSync("git tag -l", { cwd: root, encoding: "utf8", shell: true })
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const stray = [];
+    const ignoredUpstream = [];
+    for (const tag of localTags) {
+      // OmniOffice release namespace: bare `X.Y.Z`.
+      if (/^\d+\.\d+\.\d+$/.test(tag)) continue;
+      // Legacy pre-1.0 OmniOffice tags used a `v` prefix; they do not collide
+      // with the bare `X.Y.Z` release namespace.
+      if (/^v\d+\.\d+\.\d+$/.test(tag)) continue;
+      let fromUpstream = false;
+      if (/^[0-9A-Za-z._-]+$/.test(tag)) {
+        try {
+          const branches = execFileSync(
+            "git",
+            ["branch", "-r", "--contains", `refs/tags/${tag}`],
+            { cwd: root, encoding: "utf8" },
+          );
+          fromUpstream = /^\s*upstream-[^/\s]+\//m.test(branches);
+        } catch {
+          fromUpstream = false;
+        }
+      }
+      if (fromUpstream) ignoredUpstream.push(tag);
+      else stray.push(tag);
+    }
+    stray.length === 0
+      ? pass(
+          "local tags stay in the X.Y.Z release namespace",
+          ignoredUpstream.length
+            ? `ignored ${ignoredUpstream.length} upstream-imported tag(s)`
+            : "",
+        )
+      : fail("local tags outside X.Y.Z namespace", stray.slice(0, 8).join(", "));
+  } catch {
+    console.log("  SKIP  local tag namespace check (git unavailable)");
+  }
 }
+
+/* ---------- 3b. Bundled third-party license materials ---------- */
+section("Third-party licenses");
+const noticesText = existsSync(join(root, "THIRD_PARTY_NOTICES.md"))
+  ? readFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "utf8")
+  : "";
+const licensesText = existsSync(join(root, "THIRD_PARTY_LICENSES.md"))
+  ? readFileSync(join(root, "THIRD_PARTY_LICENSES.md"), "utf8")
+  : "";
+if (!licensesText) {
+  fail("THIRD_PARTY_LICENSES.md exists", "run: node scripts/licenses.mjs");
+} else {
+  pass("THIRD_PARTY_LICENSES.md exists", `${licensesText.length} bytes`);
+  for (const requirement of [
+    ["Adobe CMap license", /Adobe Systems Incorporated/],
+    ["BSD 3-Clause CMap conditions", /Redistributions of source code must retain/],
+    ["pako license", /pako/i],
+    ["pdf-lib", /pdf-lib/],
+    ["jszip", /jszip/i],
+    ["ProseMirror", /prosemirror/i],
+  ]) {
+    const [label, pattern] = requirement;
+    pattern.test(licensesText)
+      ? pass(`licenses include ${label}`)
+      : fail(`licenses missing ${label}`, "regenerate with scripts/licenses.mjs after npm install");
+  }
+  if (!/THIRD_PARTY_LICENSES\.md/.test(noticesText)) {
+    fail("THIRD_PARTY_NOTICES.md references THIRD_PARTY_LICENSES.md");
+  } else {
+    pass("THIRD_PARTY_NOTICES.md references THIRD_PARTY_LICENSES.md");
+  }
+}
+const releaseWorkflowText = existsSync(join(root, ".github", "workflows", "release.yml"))
+  ? readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8")
+  : "";
+/THIRD_PARTY_LICENSES\.md/.test(releaseWorkflowText)
+  ? pass("release workflow publishes license materials")
+  : fail("release workflow must attach THIRD_PARTY_LICENSES.md");
 
 /* ---------- 4. package.json dependency rules ---------- */
 section("package.json dependencies");
@@ -195,27 +304,53 @@ function run(label, command) {
   try {
     // execSync uses a shell, which resolves npm/npm.cmd on both Windows and
     // POSIX; execFileSync("npm", ...) fails with ENOENT on Windows.
-    execSync(command, { cwd: root, stdio: "pipe", encoding: "utf8", shell: true });
+    const output = execSync(command, {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      shell: true,
+      maxBuffer: 32 * 1024 * 1024,
+    });
     pass(label);
+    // Never hide lint warnings behind a green PASS line: surface the tool's
+    // own summary (e.g. "✖ 58 problems (0 errors, 58 warnings)") and count it.
+    const combined = String(output ?? "");
+    const summary = combined
+      .split(/\r?\n/)
+      .filter((line) => /problem|warning|✖|⚠/.test(line))
+      .slice(-4);
+    if (summary.length) {
+      for (const line of summary) console.log(`        ${line.trim()}`);
+      // Match the eslint summary line only, not the `line:column  warning`
+      // entries (whose column number would otherwise be mistaken for a count).
+      const count =
+        /✖\s+\d+\s+problems?\s*\(\s*\d+\s+errors?,\s*(\d+)\s+warnings?\s*\)/.exec(combined) ??
+        /(\d+)\s+warnings?\s+potentially fixable/.exec(combined);
+      if (count) warnings.push(`${label}: ${count[1]} warnings`);
+    }
   } catch (e) {
     const out = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
     fail(label, out || "command failed");
   }
 }
-// CI parity: the release workflow runs `npm ci` from scratch. A local
-// `npm run build` reuses the existing node_modules and will not surface an
-// ERESOLVE peer conflict (obsidian pins @codemirror/* to EXACT peer versions;
-// caret direct deps can drift above them and break CI only). --dry-run
-// resolves without touching node_modules.
-if (existsSync(join(root, "package-lock.json"))) {
-  run("npm ci --dry-run (CI install parity)", "npm ci --dry-run");
+if (skipPipeline) {
+  console.log("  SKIP  project pipeline checks (--skip-pipeline)");
 } else {
-  fail("package-lock.json missing", "CI npm ci will fail — commit the lockfile");
+  // CI parity: the release workflow runs `npm ci` from scratch. A local
+  // `npm run build` reuses the existing node_modules and will not surface an
+  // ERESOLVE peer conflict (obsidian pins @codemirror/* to EXACT peer versions;
+  // caret direct deps can drift above them and break CI only). --dry-run
+  // resolves without touching node_modules.
+  if (existsSync(join(root, "package-lock.json"))) {
+    run("npm ci --dry-run (CI install parity)", "npm ci --dry-run");
+  } else {
+    fail("package-lock.json missing", "CI npm ci will fail — commit the lockfile");
+  }
+  if (pkg?.scripts?.lint) run("npm run lint", "npm run lint");
+  if (pkg?.scripts?.typecheck) run("npm run typecheck", "npm run typecheck");
+  if (pkg?.scripts?.test) run("npm test", "npm test");
+  if (pkg?.scripts?.build) run("npm run build", "npm run build");
 }
-if (pkg?.scripts?.lint) run("npm run lint", "npm run lint");
-if (pkg?.scripts?.typecheck) run("npm run typecheck", "npm run typecheck");
-if (pkg?.scripts?.test) run("npm test", "npm test");
-if (pkg?.scripts?.build) run("npm run build", "npm run build");
 
 /* ---------- 8. Clean working tree (before tagging) ---------- */
 section("Git state");
@@ -236,10 +371,17 @@ if (skipGitClean) {
 
 /* ---------- Summary ---------- */
 console.log(`\n===== Preflight result: ${passes.length} passed, ${failures.length} failed =====`);
+if (warnings.length) {
+  console.log("\nWarnings (non-blocking, shown for review):");
+  for (const w of warnings) console.log("  - " + w);
+}
 if (failures.length) {
   console.log("\nFailures:");
   for (const f of failures) console.log("  - " + f);
   console.log("\nDo NOT tag or publish until every failure is fixed. No suppressions.");
   process.exit(1);
 }
-console.log("All checks passed. Safe to commit/tag/publish.");
+console.log(
+  `All structural checks passed${warnings.length ? ` with ${warnings.length} warning group(s) listed above` : ""}. ` +
+    "Local gate only: publish a GitHub Release on the bare X.Y.Z tag from the default branch so the Obsidian community directory can discover the plugin.",
+);

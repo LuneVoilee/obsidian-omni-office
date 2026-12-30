@@ -3,8 +3,11 @@ name: Build & Release
 on:
   push:
     tags:
-      - "v*.*.*"
-      - "*.*.*"
+      # Obsidian's community directory requires the Release tag to equal
+      # manifest.version (e.g. `1.0.0`), without a `v` prefix. Upstream Office
+      # Suite tags live under refs/remotes/upstream-office-suite/tags/* and
+      # must never trigger an OmniOffice release.
+      - "[0-9]*.[0-9]*.[0-9]*"
   workflow_dispatch:
 
 permissions:
@@ -23,33 +26,77 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Validate manifest and versions against tag
+      - name: Validate manifest, versions and tag
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const tag = process.env.GITHUB_REF_NAME || "";
+          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+          const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+          const expectedTag = String(manifest.version || "");
+          const errors = [];
+          // Obsidian's directory reads manifest.json from the default branch
+          // HEAD and expects the Release tag to equal manifest.version exactly
+          // (no `v` prefix).
+          if (tag !== expectedTag) {
+            errors.push(`Tag "${tag}" must be exactly "${expectedTag}" (manifest.version, no prefix).`);
+          }
+          if (!/^\d+\.\d+\.\d+$/.test(String(manifest.version || ""))) {
+            errors.push(`manifest.version "${manifest.version}" is not a pure x.y.z version.`);
+          }
+          if (!versions[manifest.version]) {
+            errors.push(`versions.json has no mapping for ${manifest.version}.`);
+          } else if (versions[manifest.version] !== manifest.minAppVersion) {
+            errors.push(
+              `versions.json["${manifest.version}"] is "${versions[manifest.version]}" but manifest.minAppVersion is "${manifest.minAppVersion}".`
+            );
+          }
+          if (errors.length) {
+            for (const e of errors) console.log(`::error::${e}`);
+            process.exit(1);
+          }
+          console.log(`Validated tag ${tag}, manifest ${manifest.version}, minAppVersion ${manifest.minAppVersion}.`);
+          NODE
+
+      - name: Ensure release commit is reachable from the default branch
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEFAULT_BRANCH="$(git ls-remote --symref origin HEAD | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2 }')"
+          if [[ -z "${DEFAULT_BRANCH}" ]]; then
+            echo "::error::Could not resolve the repository default branch from origin HEAD."
+            exit 1
+          fi
+          git fetch --no-tags origin "${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
+            echo "::error::Release commit ${GITHUB_SHA} is not contained in the default branch ${DEFAULT_BRANCH}; merge the candidate into ${DEFAULT_BRANCH} first so Obsidian reads the matching manifest.json."
+            exit 1
+          fi
+          DEFAULT_MANIFEST_VERSION="$(git show "refs/remotes/origin/${DEFAULT_BRANCH}:manifest.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))")"
           MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
-          if [[ "${TAG_VERSION}" != "${MANIFEST_VERSION}" ]]; then
-            echo "::error::Tag version (${TAG_VERSION}) does not match manifest.json version (${MANIFEST_VERSION})."
+          if [[ "${DEFAULT_MANIFEST_VERSION}" != "${MANIFEST_VERSION}" ]]; then
+            echo "::error::Default branch ${DEFAULT_BRANCH} manifest.version is ${DEFAULT_MANIFEST_VERSION}, expected ${MANIFEST_VERSION}."
             exit 1
           fi
-          if ! node -e "const v=require('./versions.json'); process.exit(v[process.argv[1]] ? 0 : 1)" "${MANIFEST_VERSION}"; then
-            echo "::error::versions.json has no mapping for ${MANIFEST_VERSION}."
-            exit 1
-          fi
+          echo "Release commit is contained in ${DEFAULT_BRANCH} with manifest.version ${MANIFEST_VERSION}."
 
       - name: Install dependencies
         run: npm ci
 
       - name: Run quality gate
-        run: node scripts/preflight.mjs --skip-git-clean
+        run: node scripts/preflight.mjs --skip-git-clean --tag "${GITHUB_REF_NAME}"
 
       - name: Verify release artifacts
         shell: bash
         run: |
-          for f in main.js manifest.json styles.css; do
+          set -euo pipefail
+          for f in main.js manifest.json styles.css THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.md LICENSE; do
             if [[ ! -f "$f" ]]; then
-              echo "::error::Missing build artifact: $f"
+              echo "::error::Missing release artifact: $f"
               exit 1
             fi
           done
@@ -62,6 +109,15 @@ jobs:
             main.js
             manifest.json
             styles.css
+
+      - name: Upload compliance materials
+        uses: actions/upload-artifact@v7
+        with:
+          name: omni-office-licenses
+          path: |
+            THIRD_PARTY_NOTICES.md
+            THIRD_PARTY_LICENSES.md
+            LICENSE
 
       - name: Generate build provenance attestations
         if: startsWith(github.ref, 'refs/tags/')
@@ -80,4 +136,7 @@ jobs:
             main.js
             manifest.json
             styles.css
+            THIRD_PARTY_NOTICES.md
+            THIRD_PARTY_LICENSES.md
+            LICENSE
           generate_release_notes: true

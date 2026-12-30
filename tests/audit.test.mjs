@@ -123,3 +123,19 @@ test("manifest identity: single omni-office plugin, clean description, versions 
   assert.equal(fs.existsSync(path.join(root, "THIRD_PARTY_NOTICES.md")), true);
   assert.equal(fs.existsSync(path.join(root, "CHANGELOG.md")), true);
 });
+
+test("core --omni-* tokens are evaluated on the Office container, not :root", () => {
+  const host = read("src/host.css");
+  // Defaults must live on the element that also carries data-omni-surface so
+  // Style Settings variables (--omni-ss-*) written on body/ancestors resolve
+  // at the point of use instead of being frozen at :root.
+  assert.equal(/:root\s*\{[^}]*--omni-/.test(host), false, "no --omni-* defaults under :root");
+  const surface = /\[data-omni-surface\]\s*\{([^}]*)\}/.exec(host);
+  assert.ok(surface, "[data-omni-surface] token block present");
+  assert.ok(surface[1].includes("--omni-surface: var(--omni-ss-surface,"));
+  assert.ok(surface[1].includes("--omni-accent: var(--omni-ss-accent,"));
+  assert.ok(surface[1].includes("--omni-cell-pad-x: var(--omni-ss-cell-pad-x,"));
+  for (const m of host.matchAll(/:root\s*\{([^}]*)\}/g)) {
+    assert.equal(/--omni-/.test(m[1]), false, ":root must not freeze --omni-* values");
+  }
+});
