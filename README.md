@@ -222,10 +222,13 @@ editing vendor files.
 
 - **Desktop only** (`isDesktopOnly: true`, minimum app version `1.13.0`): the
   editors rely on desktop ProseMirror/DOM and Node capabilities.
-- **Data-safety guardrails in 1.0.0**: XLSX row/column insert and delete are
+- **Data-safety guardrails in 1.0.0**: XLSX sheet renaming and row/column insertion and deletion are
   disabled (cell edits and formula editing save normally) because cross-sheet
   references cannot yet be migrated safely. CSV/TSV files stay single-sheet and
   support row/column insert and delete. DOCX files with column breaks open read-only.
+- **Saving Office files.** DOCX, XLSX, PPTX, CSV and TSV tabs check the disk version before writing. If another tab or application saved changes first, Omni Office leaves that version intact. Closing or switching files retries the save and writes any remaining edits to `name.recovery-<timestamp>.ext` alongside the original. Compare the two files manually. If recovery also fails, keep the app open, restore write access and retry.
+- **Large sheets.** The grid renders a window of rows and columns. Increase the row height to see clipped text. Copy, paste and formatting operations support up to 250,000 cells at a time. Undo stores up to 50 changes per stack with a memory limit. An oversized structural edit can reset undo history. CSV and TSV preserve the text data only, including when you adjust decimal places for display.
+- **Live embeds.** Changing a file refreshes its matching previews. PDF embeds use Omni Office only while it holds the PDF extension in the live registry.
 - **PDF conflicts**. Before writing, the editor checks the file for external changes.
   If it detects a change, saving pauses until you overwrite the disk version or
   keep it and discard your edits. You can also save a separate copy. Closing or
