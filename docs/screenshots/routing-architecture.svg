@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect x="0" y="0" width="760" height="360" rx="12" fill="#f6f8fa"/>
+  <text x="380" y="32" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2328">Office Any Viewer — Host + Sub-plugin Routing (schematic)</text>
+
+  <rect x="30" y="60" width="700" height="60" rx="8" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="380" y="85" text-anchor="middle" font-size="14" font-weight="600" fill="#0969da">Host plugin: office-any-viewer (src/main.ts)</text>
+  <text x="380" y="105" text-anchor="middle" font-size="12" fill="#1f2328">Single data.json namespaces (routing / anyViewer / officeSuite) + routing settings tab</text>
+
+  <line x1="230" y1="120" x2="190" y2="160" stroke="#57606a" stroke-width="2"/>
+  <line x1="530" y1="120" x2="570" y2="160" stroke="#57606a" stroke-width="2"/>
+
+  <rect x="30" y="162" width="335" height="110" rx="8" fill="#ffffff" stroke="#2da44e" stroke-width="2"/>
+  <text x="197" y="188" text-anchor="middle" font-size="14" font-weight="700" fill="#1a7f37">Any Viewer subtree (vendor/any-viewer)</text>
+  <text x="197" y="211" text-anchor="middle" font-size="12" fill="#1f2328">Inline embeds: ![[file.docx#page=2|300]] (always)</text>
+  <text x="197" y="231" text-anchor="middle" font-size="12" fill="#1f2328">Reader tab: thumbnails, outline, search, zoom</text>
+  <text x="197" y="251" text-anchor="middle" font-size="12" fill="#1f2328">Owns HTML / TXT / XLS / iWork when enabled</text>
+
+  <rect x="395" y="162" width="335" height="110" rx="8" fill="#ffffff" stroke="#bf8700" stroke-width="2"/>
+  <text x="562" y="188" text-anchor="middle" font-size="14" font-weight="700" fill="#9a6700">Office Suite subtree (vendor/office-suite)</text>
+  <text x="562" y="211" text-anchor="middle" font-size="12" fill="#1f2328">Docx ProseMirror WYSIWYG editor</text>
+  <text x="562" y="231" text-anchor="middle" font-size="12" fill="#1f2328">Spreadsheet formula grid, PPTX slideshow</text>
+  <text x="562" y="251" text-anchor="middle" font-size="12" fill="#1f2328">PDF annotations, color schemes, export</text>
+
+  <rect x="80" y="298" width="600" height="44" rx="8" fill="#fff8c5" stroke="#d4a72c"/>
+  <text x="380" y="325" text-anchor="middle" font-size="12" font-weight="600" fill="#7d4e00">Cross-open anytime via right-click menu or commands; PDF can switch to native reader</text>
+</svg>
