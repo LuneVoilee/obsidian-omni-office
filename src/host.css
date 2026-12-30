@@ -62,7 +62,6 @@
   --omni-table-header-fg: var(--omni-fg-muted);
   --omni-table-border: var(--omni-ss-table-border, var(--omni-grid-line));
   --omni-table-stripe: var(--omni-ss-table-stripe, rgba(15, 23, 42, 0.035));
-  --omni-table-row-hover: var(--omni-ss-table-row-hover, rgba(37, 99, 235, 0.06));
   --omni-table-link: var(--omni-accent);
   --omni-table-radius: var(--omni-ss-table-radius, 8px);
   --omni-table-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
@@ -134,7 +133,6 @@
   --omni-table-header-fg: var(--text-muted);
   --omni-table-border: var(--omni-ss-table-border, var(--background-modifier-border));
   --omni-table-stripe: var(--omni-ss-table-stripe, var(--background-secondary));
-  --omni-table-row-hover: var(--omni-ss-table-row-hover, var(--background-modifier-hover));
   --omni-table-link: var(--link-color, var(--interactive-accent));
   --omni-table-shadow: none;
   --omni-toolbar-bg: var(--background-secondary);
@@ -198,7 +196,6 @@
   --omni-table-header-fg: #a5abb6;
   --omni-table-border: var(--omni-ss-table-border, #343941);
   --omni-table-stripe: var(--omni-ss-table-stripe, rgba(255, 255, 255, 0.035));
-  --omni-table-row-hover: var(--omni-ss-table-row-hover, rgba(110, 168, 255, 0.08));
   --omni-table-link: #6ea8ff;
   --omni-table-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   --omni-toolbar-bg: #1d2025;
@@ -239,7 +236,6 @@
   --omni-table-header-fg: #6f624c;
   --omni-table-border: var(--omni-ss-table-border, #ded2ba);
   --omni-table-stripe: var(--omni-ss-table-stripe, rgba(92, 64, 24, 0.04));
-  --omni-table-row-hover: var(--omni-ss-table-row-hover, rgba(161, 92, 29, 0.08));
   --omni-table-link: #a15c1d;
   --omni-toolbar-bg: #f4ecda;
   --omni-toolbar-border: #ddd0b6;
@@ -354,10 +350,6 @@
 
 [data-omni-surface][data-omni-table-stripes="on"][data-omni-cell-override="theme"]:not([data-omni-embed-kind="sheet"]) .omni-table tbody tr:nth-child(even) td.sheet-cell:not(.sheet-cell-selected) {
   background-color: var(--omni-table-stripe);
-}
-
-[data-omni-surface] .omni-table tbody tr:hover td.sheet-cell:not([data-has-fill="1"]):not(.sheet-cell-selected) {
-  background-color: var(--omni-table-row-hover);
 }
 
 /* 4a. Grid variants — "spreadsheet" is the full cell-grid default. */
@@ -582,18 +574,37 @@
   background-image: linear-gradient(var(--omni-selection-bg), var(--omni-selection-bg));
 }
 [data-omni-surface].sheet-editor-root .sheet-table td.sheet-cell-active {
-  outline: 2px solid var(--interactive-accent);
+  outline: 2px solid var(--omni-accent);
   outline-offset: -1px;
 }
-[data-omni-surface].sheet-editor-root .sheet-table td.sheet-cell-active::before {
+[data-omni-surface].sheet-editor-root .sheet-table.omni-range td.sheet-cell-active { outline: none; }
+[data-omni-surface].sheet-editor-root .sheet-table th.omni-selected-header {
+  background: color-mix(in srgb, var(--omni-accent) 19%, var(--omni-table-header-bg));
+  color: var(--omni-table-header-fg);
+  box-shadow: inset 0 -2px var(--omni-accent);
+}
+[data-omni-surface].sheet-editor-root .sheet-table th.sheet-row-header.omni-selected-header {
+  box-shadow: inset -2px 0 var(--omni-accent);
+}
+.sheet-editor-root .sheet-table :is(.sheet-row-header, .sheet-col-header) { cursor: pointer; }
+.sheet-editor-root .sheet-grid-container { scroll-padding: 24px 0 0 45px; }
+.sheet-editor-root .sheet-table.omni-range td[data-omni-border]::before {
   content: "";
   position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 6px;
-  height: 6px;
-  background: var(--interactive-accent);
-  box-shadow: 0 0 0 1px var(--background-primary);
+  inset: 0;
+  pointer-events: none;
+  border: 0 solid var(--omni-accent);
+  border-width: var(--omni-top, 0) var(--omni-right, 0) var(--omni-bottom, 0) var(--omni-left, 0);
+}
+.sheet-editor-root td[data-omni-border~="top"] { --omni-top: 2px; }
+.sheet-editor-root td[data-omni-border~="bottom"] { --omni-bottom: 2px; }
+.sheet-editor-root td[data-omni-border~="left"] { --omni-left: 2px; }
+.sheet-editor-root td[data-omni-border~="right"] { --omni-right: 2px; }
+[data-omni-surface].sheet-editor-root .sheet-table td[data-omni-border~="bottom"][data-omni-border~="right"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--omni-accent), var(--omni-accent)) right bottom / 6px 6px no-repeat;
   pointer-events: none;
 }
 
@@ -1151,11 +1162,6 @@ settings:
     title: Zebra stripe tint
     type: variable-text
     default: 'rgba(15, 23, 42, 0.035)'
-  -
-    id: omni-ss-table-row-hover
-    title: Row hover tint
-    type: variable-text
-    default: 'rgba(37, 99, 235, 0.06)'
   -
     id: omni-ss-table-radius
     title: Table corner radius

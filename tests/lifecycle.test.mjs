@@ -86,12 +86,13 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   }
   assert.deepEqual(globalThis.__notices, [], "no failure notices on a clean load");
 
-  // One single settings tab with five groups.
+  // One single settings tab with six groups.
   assert.equal(app.setting.tabs.length, 1);
   const tab = app.setting.tabs[0];
   assert.equal(tab.id, "omni-office");
   const defs = tab.getSettingDefinitions();
-  assert.equal(defs.length, 5);
+  assert.equal(defs.length, 6);
+  assert.ok(defs[5].items.some(item => item.desc.includes("Ctrl+Shift+ArrowDown")));
   for (const group of defs) {
     assert.equal(group.type, "group");
     assert.ok(group.heading);
@@ -131,6 +132,34 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   assert.ok(app.postProcessors.length >= 1);
 
   host.unload();
+});
+
+test("spreadsheet key capture rejects conflicts and persists disable/reset", async () => {
+  const {app, host} = await boot();
+  const item = app.setting.tabs[0].getSettingDefinitions()[5].items.find(i => i.desc.endsWith(" F2"));
+  const button = { blur() { this.onblur(); } }, extras = [];
+  item.render({controlEl:{createEl:()=>button},addExtraButton(fn){
+    fn({setIcon(){return this},setTooltip(){return this},onClick(cb){extras.push(cb)}});
+  }});
+  const record = key => {
+    button.onclick();
+    button.onkeydown({key, preventDefault(){}, stopPropagation(){}});
+  };
+  record("F4");
+  assert.equal(button.textContent, "F2");
+  record("F8");
+  assert.equal(host.settings.sheetKeys.F2, "F8");
+  extras[0]();
+  await host.saveSettings();
+  const saved = app.dataStore.get("omni-office");
+  assert.equal(saved.sheetKeys.F2, "");
+  extras[1]();
+  assert.equal(button.textContent, "F2");
+  assert.equal(host.settings.sheetKeys.F2, undefined);
+  host.unload();
+  const reopened = await boot({seedData:saved});
+  assert.equal(reopened.host.settings.sheetKeys.F2, "");
+  reopened.host.unload();
 });
 
 test("PDF ownership toggle and single extension writer restore native pdf on release", async () => {

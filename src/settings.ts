@@ -1,3 +1,4 @@
+import { normalizeKeys, type Overrides } from "./core/sheet-keys";
 import {
   BUILT_IN_PROFILES,
   ZOTERO_DEFAULT_PROFILE,
@@ -55,6 +56,7 @@ export interface EmbedSettings {
 export interface OmniOfficeSettings {
   format: 2;
   language: LanguagePref;
+  sheetKeys: Overrides;
   appearance: AppearanceSettings;
   embeds: EmbedSettings;
   /** True while Omni Office owns the `.pdf` tab extension (native reader otherwise). */
@@ -70,6 +72,7 @@ export interface OmniOfficeSettings {
 export const DEFAULT_SETTINGS: OmniOfficeSettings = {
   format: 2,
   language: "auto",
+  sheetKeys: {},
   appearance: {
     tabSkin: "office-native",
     embedSkin: "compact-flat",
@@ -261,6 +264,7 @@ export function normalizeSettings(raw: unknown): OmniOfficeSettings {
   const settings: OmniOfficeSettings = {
     format: 2,
     language,
+    sheetKeys: normalizeKeys(asRecord(rec.sheetKeys)),
     appearance,
     embeds: normalizeEmbeds(rec.embeds, legacyAnyViewer),
     pdfOwned,

@@ -1,3 +1,4 @@
+import { headerIndex } from "./sheet-selection";
 import { Menu, Modal, type App } from "obsidian";
 import { SpreadsheetToolbar, type SpreadsheetToolbarDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-toolbar";
 import { SpreadsheetTabs, type SpreadsheetTabsDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-tabs";
@@ -25,12 +26,11 @@ export function headerActions(grid: HTMLElement, delegate: SpreadsheetToolbarDel
     if (!header) return;
     // Virtual windows start at arbitrary rows and columns. Use the absolute label.
     const axis = header.classList.contains("sheet-row-header") ? "row" : "col";
-    const label = header.textContent?.trim() ?? "";
-    const index = axis === "row" ? Number(label) : Array.from(label).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
-    if (!(index > 0)) return;
+    const index = headerIndex(header, axis);
+    if (!(index >= 0)) return;
     event.preventDefault();
     event.stopPropagation();
-    select(axis, index - 1);
+    select(axis, index);
     const menu = new Menu();
     structure(menu, delegate, axis);
     menu.showAtMouseEvent(event);
@@ -104,9 +104,19 @@ export class SheetToolbar extends SpreadsheetToolbar {
       groups.push(node);
       return node;
     };
+    const shortcutButton = (parent: HTMLElement, icon: string, name: string, chord: string, run: () => void) => {
+      const button = sheetButton(parent, icon, name, run);
+      const refresh = () => {
+        const key = this.host.settings.sheetKeys?.[chord] ?? chord;
+        button.title = key ? `${name} (${key})` : name;
+        button.setAttribute("aria-label", button.title);
+      };
+      button.onmouseenter = button.onfocus = refresh;
+      refresh();
+    };
     const history = group();
-    sheetButton(history, "undo-2", `${t("sheetUndo")} (Ctrl+Z)`, () => d.onUndo());
-    sheetButton(history, "redo-2", `${t("sheetRedo")} (Ctrl+Y)`, () => d.onRedo());
+    shortcutButton(history, "undo-2", t("sheetUndo"), "Ctrl+Z", () => d.onUndo());
+    shortcutButton(history, "redo-2", t("sheetRedo"), "Ctrl+Y", () => d.onRedo());
     const numbers = group();
     sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
     sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
@@ -127,7 +137,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
       ["bold", "bold", "sheetBold", "B"], ["italic", "italic", "sheetItalic", "I"],
       ["underline", "underline", "sheetUnderline", "U"], ["strike", "strikethrough", "sheetStrike", ""],
     ] as const) {
-      sheetButton(styles, icon, t(key) + (shortcut ? ` (Ctrl+${shortcut})` : ""), () => d.onToggleStyle(prop));
+      shortcutButton(styles, icon, t(key), shortcut ? `Ctrl+${shortcut}` : "", () => d.onToggleStyle(prop));
     }
     const colors = group();
     for (const fill of [false, true]) {

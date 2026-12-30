@@ -125,7 +125,7 @@ test("P1-02 two consecutive real plugin startups preserve legacy-only fields in 
 // P1-04: Style Settings YAML uses group name + item title fields
 // ---------------------------------------------------------------------------
 
-test("P1-04 Style Settings block parses with js-yaml/yaml and gives all 15 items a title", () => {
+test("P1-04 Style Settings block parses with js-yaml/yaml and gives all 14 items a title", () => {
   const YAML = require("yaml");
   const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
   const start = css.indexOf("/* @settings");
@@ -136,7 +136,8 @@ test("P1-04 Style Settings block parses with js-yaml/yaml and gives all 15 items
   assert.equal(doc.name, "Omni Office", "top-level group keeps name");
   assert.equal(doc.id, "omni-office");
   assert.ok(Array.isArray(doc.settings));
-  assert.equal(doc.settings.length, 15);
+  assert.equal(doc.settings.length, 14);
+  assert.doesNotMatch(css, /--omni-table-row-hover|--omni-ss-table-row-hover/);
   for (const item of doc.settings) {
     assert.ok(typeof item.title === "string" && item.title.length > 0, `${item.id} has title`);
     assert.equal(item.name, undefined, `${item.id} does not misuse group-level name`);

@@ -60,9 +60,9 @@ layer. A checklist for capturing real UI screenshots from your build lives in
   extension is claimed by someone else, or when the plugin unloads. Turning
   ownership or the PDF embed preview off also hands already-claimed PDF embeds
   back to Obsidian's native embed.
-- **Single settings surface** — one **Omni Office** tab with five groups
+- **Single settings surface** — one **Omni Office** tab with six groups
   (General & Language, Appearance & Skins, Inline Embeds, Formats & PDF,
-  Presentation) replaces the old multi-tab setup. Existing v0.1 `data.json`
+  Presentation, Spreadsheet shortcuts) replaces the old multi-tab setup. Existing v0.1 `data.json`
   files migrate automatically.
 
 ## Installation
@@ -172,7 +172,7 @@ Rules:
 
 ### Settings
 
-**Settings → Omni Office** contains five groups:
+**Settings → Omni Office** contains six groups:
 
 1. **General & Language** — interface language (`auto` / 中文 / English).
 2. **Appearance & Skins** — tab skin, embed skin, default paper, and table
@@ -183,6 +183,9 @@ Rules:
    color-scheme profile, and the fallback CMap URL.
 5. **Presentation** — PPTX default view mode, transitions, speed and slide
    badge display.
+6. **Spreadsheet shortcuts** — click a binding and press the new keys. Use × to disable it or the reset arrow to restore the default. Ctrl also accepts Cmd on macOS.
+
+Drag across cells to follow the selection outline and highlighted headers. Click or drag row numbers or column letters to select entire rows or columns. Ctrl+Arrow moves to the edge of contiguous data. Across a gap it finds the next populated cell, or the sheet boundary if none remains. Ctrl+Shift+Arrow extends from the same anchor using those stops.
 
 Active editors and live embeds update immediately when settings change — skin
 and paper tokens, embed height/row/column caps, per-format embed toggles, CMap

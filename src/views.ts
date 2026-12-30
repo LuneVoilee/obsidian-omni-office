@@ -1,3 +1,5 @@
+import { SelectionGrid } from "./core/sheet-selection";
+import { bindSheetKeys } from "./core/sheet-keys";
 import { SheetToolbar, SheetTabs, headerActions } from "./core/sheet-editor";
 import { mountGridChrome } from "./core/sheet-ui";
 import type { TFile, WorkspaceLeaf } from "obsidian";
@@ -54,11 +56,14 @@ export class OmniDocxView extends DocxView implements HostedEditorView {
 }
 
 export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements HostedEditorView {
+  private readonly selection = new SelectionGrid();
   private readonly controls: SheetToolbar;
   private readonly sheetTabs: SheetTabs;
 
   constructor(leaf: WorkspaceLeaf, private readonly host: OmniOfficePlugin) {
     super(leaf);
+    this["grid"] = this.selection;
+    bindSheetKeys(this.contentEl, this.selection, this, () => this.currentSheet, () => host.settings.sheetKeys);
     // Use the engine's existing delegates, including on conflict recovery rebuilds.
     this.controls = new SheetToolbar(this.contentEl, host);
     this.sheetTabs = new SheetTabs(this.app);
@@ -92,8 +97,10 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
   protected override onSheetRestored(): void {
     this.applyHostAppearance();
     const grid = this["gridContainerEl"];
+    if (grid) this.selection.bindHeaders(grid, () => this.currentSheet, this);
     if (grid && !this.readOnly) headerActions(grid, this, (axis, index) => {
-      this.onAddressEnter({ ...this["grid"].activeCell, [axis]: index });
+      this.selection.selectHeader(this.currentSheet, axis, index);
+      this.onSelectionChange(this.selection.activeCell, this.selection.selectionRange);
     });
   }
 

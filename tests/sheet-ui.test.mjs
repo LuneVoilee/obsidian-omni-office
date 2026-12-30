@@ -101,6 +101,58 @@ try {
   assert.deepEqual(await active.evaluate(el => {
     const css=getComputedStyle(el);return [css.backgroundColor,css.backgroundImage,css.color,css.outlineWidth];
   }), ["rgb(17, 34, 51)","none","rgb(255, 255, 255)","2px"]);
+  const cell = (r,c) => get(`.sheet-editor-root td[data-row="${r}"][data-col="${c}"]`);
+  const range = () => page.evaluate(() => view.grid.selectionRange);
+  await cell(2,2).hover();
+  await page.mouse.down();
+  await cell(0,0).hover();
+  assert.equal(await cell(0,0).getAttribute("data-omni-border"), "top left");
+  assert.equal(await cell(2,2).getAttribute("data-omni-border"), "bottom right");
+  assert.equal(await cell(0,0).evaluate(el => getComputedStyle(el,"::before").borderTopWidth), "2px");
+  assert.equal(await active.evaluate(el => getComputedStyle(el).outlineStyle), "none");
+  assert.equal(await get(".omni-selected-header").count(), 6);
+  await page.mouse.up();
+  await get(".sheet-row-header").nth(1).hover();
+  await page.mouse.down();
+  await get(".sheet-row-header").nth(2).hover();
+  await page.mouse.up();
+  assert.equal((await range()).startRow, 1);
+  assert.equal((await range()).endRow, 2);
+  assert.equal((await range()).endCol, await page.evaluate(() => view.currentSheet.colCount-1));
+  await get(".sheet-col-header").nth(1).click();
+  assert.equal((await range()).endRow, await page.evaluate(() => view.currentSheet.rowCount-1));
+  await cell(0,0).click();
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  assert.deepEqual(await range(), {startRow:0,startCol:0,endRow:2,endCol:0});
+  await page.keyboard.press("Control+Shift+ArrowUp");
+  assert.equal((await range()).endRow, 0);
+  await page.evaluate(() => { view.host.settings.sheetKeys = {"Ctrl+Shift+ArrowRight":"Alt+J"}; });
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  assert.equal((await range()).endCol, 0);
+  await page.keyboard.press("Alt+j");
+  assert.equal((await range()).endCol, 3);
+  await page.evaluate(() => {
+    view.currentSheet.cells["5,0"] = {value:0};
+    view.currentSheet.cells["6,0"] = {value:false};
+    view.currentSheet.cells["4,0"] = {style:{bold:true}};
+  });
+  await cell(2,0).click();
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  assert.equal((await range()).endRow, 5);
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  assert.equal((await range()).endRow, 6);
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  assert.equal((await range()).endRow, await page.evaluate(() => view.currentSheet.rowCount-1));
+  await page.evaluate(() => {
+    for (const r of [4,5,6]) delete view.currentSheet.cells[`${r},0`];
+    view.onAddressEnter({row:0,col:0});
+    view.host.settings.sheetKeys = { F2:"Alt+E", Escape:"Alt+Q" };
+  });
+  await cell(0,0).click();
+  await page.keyboard.press("Alt+e");
+  assert.equal(await get(".sheet-cell-editor").isVisible(), true);
+  await page.keyboard.press("Alt+q");
+  assert.equal(await get(".sheet-cell-editor").isVisible(), false);
   assert.equal(await get(".omni-sheet-more").isVisible(), false);
   await editor.evaluate(el => el.style.width="280px");
   await get(".omni-sheet-more").click();
@@ -116,6 +168,7 @@ try {
   assert.match(await get("dialog").textContent(), /Tax Table/);
   await get("dialog button").first().click();
   await get(".sheet-col-header").first().click({button:"right"});
+  assert.equal((await range()).startCol, 0);
   assert.deepEqual(await page.evaluate(() => items.map(i=>i.title)), ["Insert column to the right", "Delete column"]);
   const embedded = get(".omni-embed td").first();
   assert.deepEqual(await embedded.evaluate(el => {

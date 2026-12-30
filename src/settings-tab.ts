@@ -1,3 +1,4 @@
+import { bindings, chordOf, lookup } from "./core/sheet-keys";
 import {
   App,
   Notice,
@@ -8,7 +9,7 @@ import {
 } from "obsidian";
 import type OmniOfficePlugin from "./main";
 import { DEFAULT_SETTINGS } from "./settings";
-import { configureI18n, t } from "./i18n";
+import { configureI18n, getCurrentLanguage, t } from "./i18n";
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -17,7 +18,7 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
 }
 
 /**
- * Single Omni Office settings page. Five groups cover language, appearance &
+ * Single Omni Office settings page. Six groups cover language, appearance &
  * skins (including the shared table style layer), inline embeds, format
  * ownership / PDF and PowerPoint defaults. Every control reads and writes the
  * nested OmniOfficeSettings object directly through `getControlValue` /
@@ -39,7 +40,50 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
       this.embedsGroup(),
       this.formatsGroup(),
       this.pptxGroup(),
+      this.shortcutGroup(),
     ];
+  }
+
+  private shortcutGroup(): SettingDefinitionGroup {
+    const localized = (en: string, zh: string) => getCurrentLanguage() === "zh" ? zh : en;
+    return {
+      type: "group",
+      heading: localized("Spreadsheet shortcuts", "表格快捷键"),
+      items: bindings.map(({ chord, en, zh }) => ({
+        name: localized(en, zh),
+        desc: localized(`Default ${chord}`, `默认 ${chord}`),
+        render: setting => {
+          const keys = this.host.settings.sheetKeys;
+          const button = setting.controlEl.createEl("button", { type: "button" });
+          const refresh = () => { button.textContent = (keys[chord] ?? chord) || localized("Disabled", "已停用"); };
+          const save = (value: string) => {
+            const conflict = value && lookup(keys, value);
+            if (conflict && conflict.chord !== chord) {
+              new Notice(localized(`Already assigned to ${conflict.en}`, `该按键已分配给“${conflict.zh}”`));
+            } else {
+              if (value === chord) delete keys[chord];
+              else keys[chord] = value;
+              void this.host.saveSettings();
+            }
+            button.blur();
+            refresh();
+          };
+          refresh();
+          button.onclick = () => {
+            button.textContent = localized("Press keys…", "请按下快捷键…");
+            button.onkeydown = e => {
+              e.preventDefault();
+              e.stopPropagation();
+              const key = chordOf(e);
+              if (key) save(key);
+            };
+          };
+          button.onblur = () => { button.onkeydown = null; refresh(); };
+          setting.addExtraButton(b => b.setIcon("x").setTooltip(localized("Disable", "停用")).onClick(() => save("")));
+          setting.addExtraButton(b => b.setIcon("rotate-ccw").setTooltip(localized("Restore default", "恢复默认")).onClick(() => save(chord)));
+        },
+      })),
+    };
   }
 
   private generalGroup(): SettingDefinitionGroup {
