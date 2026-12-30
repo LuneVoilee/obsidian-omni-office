@@ -18,7 +18,7 @@ const outfile = path.join(tmp, "xlsx-namespace.cjs");
 esbuild.buildSync({
   stdin: {
     contents: `
-      export { installXlsxNamespaceFix, repairWorksheetNamespaces } from "./src/core/xlsx-namespace";
+      export { installXlsxNamespaceFix, repairWorksheetNamespaces, repairStylesCellStyleXfs } from "./src/core/xlsx-namespace";
       export { XlsxDocument } from "./vendor/office-suite/src/infrastructure/spreadsheet/xlsx-document";
       export { default as JSZip } from "jszip";
     `,
@@ -167,6 +167,18 @@ test("installXlsxNamespaceFix keeps worksheet children in the SpreadsheetML name
   data.sheets[0].cells["0,0"].value = "Edited";
   const reloaded = await M.XlsxDocument.load(await doc.save(data));
   assert.equal(reloaded.getWorkbookData().sheets[0].cells["0,0"].value, "Edited");
+});
+
+test("repairStylesCellStyleXfs rebuilds the base style table when it is empty", () => {
+  const broken = `<styleSheet xmlns="${SPREADSHEETML_NS}"><cellStyleXfs count="0">\n  </cellStyleXfs><cellXfs count="1"><xf xfId="0"/></cellXfs><cellStyles count="3"><cellStyle name="A" xfId="0"/><cellStyle name="B" xfId="1"/><cellStyle name="C" xfId="2"/></cellStyles></styleSheet>`;
+  const fixed = M.repairStylesCellStyleXfs(broken);
+  assert.match(fixed, /<cellStyleXfs count="3">/);
+  assert.equal((fixed.match(/<xf numFmtId="0" fontId="0" fillId="0" borderId="0"\/>/g) || []).length, 3);
+  const parsed = parseXml(fixed);
+  assert.equal(parsed.getElementsByTagName("cellStyleXfs")[0].getElementsByTagName("xf").length, 3);
+
+  const healthy = `<styleSheet xmlns="${SPREADSHEETML_NS}"><cellStyleXfs count="1"><xf xfId="0"/></cellStyleXfs></styleSheet>`;
+  assert.equal(M.repairStylesCellStyleXfs(healthy), healthy);
 });
 
 test("repairWorksheetNamespaces handles both quote styles and leaves normal XML untouched", () => {

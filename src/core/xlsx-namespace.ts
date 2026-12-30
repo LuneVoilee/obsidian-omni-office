@@ -19,6 +19,25 @@ export function repairWorksheetNamespaces(xml: string): string {
   );
 }
 
+/**
+ * Upstream XlsxStyleService.parse never reads `<cellStyleXfs>`, so `toXml()`
+ * emits `<cellStyleXfs count="0">` while still copying `<cellStyles>` whose
+ * `xfId` values point at the missing base styles (openpyxl refuses such files).
+ * Re-create one empty base style per referenced `xfId`.
+ */
+export function repairStylesCellStyleXfs(xml: string): string {
+  const block = /<cellStyleXfs\b[^>]*\/>|<cellStyleXfs\b[^>]*>[\s\S]*?<\/cellStyleXfs>/.exec(xml);
+  if (!block || !/\bcount="0"/.test(block[0])) return xml;
+
+  const referenced = Array.from(xml.matchAll(/<cellStyle\b[^>]*\bxfId="(\d+)"/g), (m) => Number(m[1]));
+  const count = referenced.length > 0 ? Math.max(...referenced) + 1 : 1;
+  const baseXfs = Array.from(
+    { length: count },
+    () => '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
+  ).join("");
+  return xml.replace(block[0], `<cellStyleXfs count="${count}">${baseXfs}</cellStyleXfs>`);
+}
+
 let installed = false;
 
 /** Wrap the shared XlsxService singleton's serializer; vendor/ stays untouched. */
@@ -37,6 +56,7 @@ export function installXlsxNamespaceFix(): void {
     for (const worksheet of bundle.worksheets) {
       worksheet.xml = repairWorksheetNamespaces(worksheet.xml);
     }
+    bundle.stylesXml = repairStylesCellStyleXfs(bundle.stylesXml);
     return bundle;
   };
 }
