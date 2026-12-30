@@ -1,3 +1,14 @@
+/* Sheet deletion dialogs live outside the editor surface. */
+.modal-button-container button.mod-warning[data-omni-action="delete-sheet"] {
+  --omni-danger: #bf242c;
+  --omni-on-danger: #fff;
+  background: var(--omni-danger);
+  color: var(--omni-on-danger);
+}
+.modal-button-container button.mod-warning[data-omni-action="delete-sheet"]:is(:hover, :focus-visible) {
+  --omni-danger: #a61b23;
+}
+
 /* ==========================================================================
    Omni Office — unified token layer, skins, paper, table styles & embed chrome
    --------------------------------------------------------------------------

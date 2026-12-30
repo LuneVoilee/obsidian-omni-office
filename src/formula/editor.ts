@@ -1,4 +1,5 @@
-import { Modal, Notice, type App } from "obsidian";
+import { showSheetDeleteDialog } from "../core/sheet-delete";
+import { Notice, type App } from "obsidian";
 import { HyperFormula } from "hyperformula";
 import { t } from "../i18n";
 import { functions, normalize, quoted } from "./compat";
@@ -27,16 +28,12 @@ export class Feedback {
   }
 }
 export function confirmDelete(app: App, name: string, remove: () => void) {
-  const modal = new Modal(app);
-  modal.titleEl.setText(t("hfDelete", name));
-  modal.contentEl.createEl("p", { text: t("hfDeleteInfo", name) });
-  const buttons = modal.contentEl.createDiv({ cls: "modal-button-container" });
-  buttons.createEl("button", { text: t("hfCancel") }).onclick = () => modal.close();
-  buttons.createEl("button", { text: t("hfConfirm"), cls: "mod-warning" }).onclick = () => {
-    modal.close();
-    remove();
-  };
-  modal.open();
+  showSheetDeleteDialog(app, {
+    title: t("hfDelete", name),
+    description: t("hfDeleteInfo", name),
+    cancel: t("hfCancel"),
+    confirm: t("hfConfirm"),
+  }, remove);
 }
 export function acceptsReference(text: string, pos: number, end = pos) {
   const left = text.slice(0, pos).replace(quoted, "X");

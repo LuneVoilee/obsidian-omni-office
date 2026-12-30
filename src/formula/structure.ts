@@ -1,3 +1,4 @@
+import { needsPaneMigration } from "../core/sheet-delete";
 import {
   a1ToCoord,
   coordToA1,
@@ -81,6 +82,7 @@ export function obstruction(book: WorkbookData, op: Shift, docs: Document[], fil
   if (object) return block(object);
   for (const [i, doc] of docs.entries()) {
     const local = op.id === `sheet_${i + 1}`;
+    if (needsPaneMigration(doc, local, op.axis)) return block("pane");
     for (const tag of [
       "extLst",
       "sheetProtection",
@@ -90,7 +92,6 @@ export function obstruction(book: WorkbookData, op: Shift, docs: Document[], fil
       "rowBreaks",
       "colBreaks",
       "sortState",
-      "pane",
       "hyperlinks",
     ]) {
       if ((local || op.axis === "sheet") && doc.getElementsByTagName(tag).length) return block(tag);
