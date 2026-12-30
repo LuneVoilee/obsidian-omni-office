@@ -1,0 +1,1097 @@
+/* ==========================================================================
+   OmniOffice — unified token layer, skins, paper, table styles & embed chrome
+   --------------------------------------------------------------------------
+   One rendering engine (Office Suite) + one CSS Token layer.
+   - Colors, surfaces, radii, spacing and typography are driven by --omni-*.
+   - Skins / paper / table styles are orthogonal `data-omni-*` attributes set
+     on the tab editor root and on each inline `![[...]]` embed root, so a
+     tab and an embed can use different skins at the same time.
+   - Cell fills/colors rendered by the engine arrive as CSS variables
+     (`--omni-cell-fill` / `--omni-cell-color` + `data-has-fill` /
+     `data-has-color`); the workbook XML/style data is never rewritten.
+   - Style Settings users can tune the core tokens from the `OmniOffice` block
+     at the bottom of this file.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Core tokens (defaults = Office-native skin, light paper)
+   -------------------------------------------------------------------------- */
+:root {
+  /* Surfaces */
+  --omni-bg: #f3f4f6;
+  --omni-surface: #ffffff;
+  --omni-surface-alt: #f7f8fa;
+  --omni-surface-hover: rgba(15, 23, 42, 0.06);
+  --omni-surface-active: rgba(15, 23, 42, 0.1);
+
+  /* Text */
+  --omni-fg: #1f2329;
+  --omni-fg-muted: #5f6672;
+  --omni-fg-faint: #8b919c;
+
+  /* Lines & accents */
+  --omni-border: #e1e4e8;
+  --omni-border-strong: #c9ced6;
+  --omni-grid-line: #e4e7ec;
+  --omni-accent: #2563eb;
+  --omni-on-accent: #ffffff;
+  --omni-accent-soft: rgba(37, 99, 235, 0.12);
+  --omni-focus-ring: #2563eb;
+  --omni-selection-bg: rgba(37, 99, 235, 0.16);
+  --omni-danger: #d14343;
+  --omni-warning: #c27a00;
+  --omni-success: #1f8a4c;
+
+  /* Table layer */
+  --omni-table-bg: var(--omni-surface);
+  --omni-table-fg: var(--omni-fg);
+  --omni-table-header-bg: var(--omni-surface-alt);
+  --omni-table-header-fg: var(--omni-fg-muted);
+  --omni-table-border: var(--omni-grid-line);
+  --omni-table-stripe: rgba(15, 23, 42, 0.035);
+  --omni-table-row-hover: rgba(37, 99, 235, 0.06);
+  --omni-table-link: var(--omni-accent);
+  --omni-table-radius: 8px;
+  --omni-table-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --omni-cell-pad-y: 5px;
+  --omni-cell-pad-x: 9px;
+  --omni-table-font-size: 13px;
+  --omni-cell-fill: transparent;
+  --omni-cell-color: inherit;
+
+  /* Chrome (toolbars, panels, buttons) */
+  --omni-toolbar-bg: var(--omni-surface);
+  --omni-toolbar-border: var(--omni-border);
+  --omni-toolbar-fg: var(--omni-fg-muted);
+  --omni-toolbar-hover-bg: var(--omni-surface-hover);
+  --omni-toolbar-active-bg: var(--omni-accent-soft);
+  --omni-toolbar-active-fg: var(--omni-accent);
+
+  /* Embeds */
+  --omni-embed-bg: var(--omni-surface);
+  --omni-embed-border: var(--omni-border);
+  --omni-embed-radius: 8px;
+  --omni-embed-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --omni-embed-header-bg: var(--omni-surface-alt);
+  --omni-embed-header-fg: var(--omni-fg-muted);
+  --omni-embed-max-height: 420px;
+
+  /* Geometry & typography */
+  --omni-radius-sm: 4px;
+  --omni-radius-md: 8px;
+  --omni-radius-lg: 12px;
+  --omni-font-ui: var(--font-interface, "Inter", "Segoe UI", "PingFang SC", sans-serif);
+  --omni-page-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 8px 24px rgba(15, 23, 42, 0.08);
+  --omni-scrollbar-thumb: rgba(15, 23, 42, 0.22);
+}
+
+/* --------------------------------------------------------------------------
+   2. Paper mode (independent of skin): light is the token default above,
+      dark & sepia remap surfaces / text / lines.
+   -------------------------------------------------------------------------- */
+[data-omni-paper="dark"] {
+  --omni-bg: #17191d;
+  --omni-surface: #202328;
+  --omni-surface-alt: #262a30;
+  --omni-surface-hover: rgba(255, 255, 255, 0.07);
+  --omni-surface-active: rgba(255, 255, 255, 0.12);
+  --omni-fg: #e6e8ec;
+  --omni-fg-muted: #a5abb6;
+  --omni-fg-faint: #767d89;
+  --omni-border: #333840;
+  --omni-border-strong: #454c57;
+  --omni-grid-line: #343941;
+  --omni-accent: #6ea8ff;
+  --omni-on-accent: #0c1420;
+  --omni-accent-soft: rgba(110, 168, 255, 0.16);
+  --omni-focus-ring: #6ea8ff;
+  --omni-selection-bg: rgba(110, 168, 255, 0.22);
+  --omni-table-bg: var(--omni-surface);
+  --omni-table-fg: var(--omni-fg);
+  --omni-table-header-bg: #282c33;
+  --omni-table-header-fg: #a5abb6;
+  --omni-table-border: #343941;
+  --omni-table-stripe: rgba(255, 255, 255, 0.035);
+  --omni-table-row-hover: rgba(110, 168, 255, 0.08);
+  --omni-table-link: #6ea8ff;
+  --omni-table-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --omni-toolbar-bg: #1d2025;
+  --omni-toolbar-border: #333840;
+  --omni-toolbar-fg: #a5abb6;
+  --omni-toolbar-hover-bg: rgba(255, 255, 255, 0.07);
+  --omni-toolbar-active-bg: rgba(110, 168, 255, 0.16);
+  --omni-toolbar-active-fg: #6ea8ff;
+  --omni-embed-bg: #1d2025;
+  --omni-embed-border: #333840;
+  --omni-embed-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --omni-embed-header-bg: #24282e;
+  --omni-embed-header-fg: #a5abb6;
+  --omni-page-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --omni-scrollbar-thumb: rgba(255, 255, 255, 0.2);
+}
+
+[data-omni-paper="sepia"] {
+  --omni-bg: #efe6d4;
+  --omni-surface: #f8f2e4;
+  --omni-surface-alt: #f2ead8;
+  --omni-surface-hover: rgba(92, 64, 24, 0.07);
+  --omni-surface-active: rgba(92, 64, 24, 0.12);
+  --omni-fg: #3b3123;
+  --omni-fg-muted: #6f624c;
+  --omni-fg-faint: #93856c;
+  --omni-border: #ddd0b6;
+  --omni-border-strong: #c7b797;
+  --omni-grid-line: #ded2ba;
+  --omni-accent: #a15c1d;
+  --omni-on-accent: #fffaf0;
+  --omni-accent-soft: rgba(161, 92, 29, 0.14);
+  --omni-focus-ring: #a15c1d;
+  --omni-selection-bg: rgba(161, 92, 29, 0.18);
+  --omni-table-bg: var(--omni-surface);
+  --omni-table-fg: var(--omni-fg);
+  --omni-table-header-bg: #f0e7d4;
+  --omni-table-header-fg: #6f624c;
+  --omni-table-border: #ded2ba;
+  --omni-table-stripe: rgba(92, 64, 24, 0.04);
+  --omni-table-row-hover: rgba(161, 92, 29, 0.08);
+  --omni-table-link: #a15c1d;
+  --omni-toolbar-bg: #f4ecda;
+  --omni-toolbar-border: #ddd0b6;
+  --omni-toolbar-fg: #6f624c;
+  --omni-toolbar-hover-bg: rgba(92, 64, 24, 0.07);
+  --omni-toolbar-active-bg: rgba(161, 92, 29, 0.14);
+  --omni-toolbar-active-fg: #a15c1d;
+  --omni-embed-bg: #f8f2e4;
+  --omni-embed-border: #ddd0b6;
+  --omni-embed-shadow: 0 1px 2px rgba(92, 64, 24, 0.08);
+  --omni-embed-header-bg: #f2ead8;
+  --omni-embed-header-fg: #6f624c;
+  --omni-page-shadow: 0 1px 3px rgba(92, 64, 24, 0.14), 0 8px 24px rgba(92, 64, 24, 0.1);
+  --omni-scrollbar-thumb: rgba(92, 64, 24, 0.24);
+}
+
+/* --------------------------------------------------------------------------
+   3. Skins (orthogonal to paper; can differ per surface)
+   -------------------------------------------------------------------------- */
+
+/* 3a. Office native (desktop office look) — defaults already apply. */
+[data-omni-skin="office-native"] {
+  --omni-table-radius: 8px;
+  --omni-embed-radius: 8px;
+}
+
+/* 3b. Follow Obsidian theme — map tokens onto Obsidian's own variables so
+   the plugin blends into any theme (including community themes). */
+[data-omni-skin="obsidian-native"] {
+  --omni-bg: var(--background-secondary, var(--background-primary));
+  --omni-surface: var(--background-primary);
+  --omni-surface-alt: var(--background-secondary);
+  --omni-surface-hover: var(--background-modifier-hover);
+  --omni-surface-active: var(--background-modifier-active-hover, var(--background-modifier-hover));
+  --omni-fg: var(--text-normal);
+  --omni-fg-muted: var(--text-muted);
+  --omni-fg-faint: var(--text-faint);
+  --omni-border: var(--background-modifier-border);
+  --omni-border-strong: var(--background-modifier-border-hover, var(--background-modifier-border));
+  --omni-grid-line: var(--background-modifier-border);
+  --omni-accent: var(--interactive-accent);
+  --omni-on-accent: var(--text-on-accent, #ffffff);
+  --omni-accent-soft: var(--background-modifier-hover);
+  --omni-focus-ring: var(--interactive-accent);
+  --omni-selection-bg: var(--text-selection, var(--background-modifier-hover));
+  --omni-table-bg: var(--background-primary);
+  --omni-table-fg: var(--text-normal);
+  --omni-table-header-bg: var(--background-secondary);
+  --omni-table-header-fg: var(--text-muted);
+  --omni-table-border: var(--background-modifier-border);
+  --omni-table-stripe: var(--background-secondary);
+  --omni-table-row-hover: var(--background-modifier-hover);
+  --omni-table-link: var(--link-color, var(--interactive-accent));
+  --omni-table-shadow: none;
+  --omni-toolbar-bg: var(--background-secondary);
+  --omni-toolbar-border: var(--background-modifier-border);
+  --omni-toolbar-fg: var(--text-muted);
+  --omni-toolbar-hover-bg: var(--background-modifier-hover);
+  --omni-toolbar-active-bg: var(--background-modifier-hover);
+  --omni-toolbar-active-fg: var(--text-normal);
+  --omni-embed-bg: var(--background-primary);
+  --omni-embed-border: var(--background-modifier-border);
+  --omni-embed-radius: var(--radius-m, 8px);
+  --omni-embed-shadow: none;
+  --omni-embed-header-bg: var(--background-secondary);
+  --omni-embed-header-fg: var(--text-muted);
+  --omni-page-shadow: none;
+  --omni-radius-sm: var(--radius-s, 4px);
+  --omni-radius-md: var(--radius-m, 8px);
+  --omni-radius-lg: var(--radius-l, 12px);
+  --omni-font-ui: var(--font-interface, var(--font-text));
+}
+
+/* 3c. Compact flat — note-friendly inline reading: tight paddings, no shadow. */
+[data-omni-skin="compact-flat"] {
+  --omni-radius-sm: 3px;
+  --omni-radius-md: 5px;
+  --omni-radius-lg: 7px;
+  --omni-table-radius: 6px;
+  --omni-embed-radius: 6px;
+  --omni-table-shadow: none;
+  --omni-embed-shadow: none;
+  --omni-cell-pad-y: 3px;
+  --omni-cell-pad-x: 7px;
+  --omni-table-font-size: 12px;
+  --omni-embed-header-bg: transparent;
+}
+
+/* --------------------------------------------------------------------------
+   4. Table style layer (shared by spreadsheet grid + embeds)
+   -------------------------------------------------------------------------- */
+[data-omni-surface] .omni-table {
+  border-collapse: collapse;
+  border-spacing: 0;
+  table-layout: auto;
+  background: var(--omni-table-bg);
+  color: var(--omni-table-fg);
+  font-family: var(--omni-font-ui);
+  font-size: var(--omni-table-font-size);
+}
+
+[data-omni-surface] .omni-table th,
+[data-omni-surface] .omni-table td {
+  border: 1px solid var(--omni-table-border);
+  box-sizing: border-box;
+}
+
+[data-omni-surface] .omni-table th {
+  background: var(--omni-table-header-bg);
+  color: var(--omni-table-header-fg);
+  font-weight: 600;
+  text-align: center;
+}
+
+[data-omni-surface] .omni-table td.sheet-cell {
+  background-color: var(--omni-table-bg);
+  color: var(--omni-table-fg);
+  padding: var(--omni-cell-pad-y) var(--omni-cell-pad-x);
+  line-height: 1.45;
+  vertical-align: middle;
+  border-color: var(--omni-table-border);
+}
+
+[data-omni-surface] .omni-table td.sheet-cell a {
+  color: var(--omni-table-link);
+}
+
+/* Cell text style classes (static styling stays in CSS). */
+[data-omni-surface] .omni-table td.omni-cell-bold {
+  font-weight: 700;
+}
+
+[data-omni-surface] .omni-table td.omni-cell-italic {
+  font-style: italic;
+}
+
+[data-omni-surface] .omni-table td.omni-cell-underline {
+  text-decoration: underline;
+}
+
+[data-omni-surface] .omni-table td.omni-cell-strike {
+  text-decoration: line-through;
+}
+
+[data-omni-surface] .omni-table td.omni-cell-underline.omni-cell-strike {
+  text-decoration: underline line-through;
+}
+
+[data-omni-surface] .omni-table td.omni-cell-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+/* Source cell colors (preserved by default; variables only, XML untouched). */
+[data-omni-surface] .omni-table td[data-has-fill="1"] {
+  background-color: var(--omni-cell-fill);
+}
+
+[data-omni-surface] .omni-table td[data-has-color="1"] {
+  color: var(--omni-cell-color);
+}
+
+/* Theme blending: visually hide source fills/fonts without touching the file. */
+[data-omni-surface][data-omni-cell-override="theme"] .omni-table td[data-has-fill="1"] {
+  background-color: var(--omni-table-bg);
+}
+
+[data-omni-surface][data-omni-cell-override="theme"] .omni-table td[data-has-color="1"] {
+  color: var(--omni-table-fg);
+}
+
+/* Zebra stripes — only cells without an explicit source fill. */
+[data-omni-surface][data-omni-table-stripes="on"] .omni-table tbody tr:nth-child(even) td.sheet-cell:not([data-has-fill="1"]) {
+  background-color: var(--omni-table-stripe);
+}
+
+[data-omni-surface][data-omni-table-stripes="on"][data-omni-cell-override="theme"] .omni-table tbody tr:nth-child(even) td.sheet-cell {
+  background-color: var(--omni-table-stripe);
+}
+
+[data-omni-surface] .omni-table tbody tr:hover td.sheet-cell:not([data-has-fill="1"]) {
+  background-color: var(--omni-table-row-hover);
+}
+
+/* 4a. Grid variants — "spreadsheet" is the full cell-grid default. */
+[data-omni-surface][data-omni-table-style="spreadsheet"] .omni-table th,
+[data-omni-surface][data-omni-table-style="spreadsheet"] .omni-table td {
+  border: 1px solid var(--omni-table-border);
+}
+
+[data-omni-surface][data-omni-table-style="horizontal"] .omni-table th,
+[data-omni-surface][data-omni-table-style="horizontal"] .omni-table td {
+  border: none;
+  border-bottom: 1px solid var(--omni-table-border);
+}
+
+[data-omni-surface][data-omni-table-style="horizontal"] .omni-table thead th {
+  border-bottom: 1px solid var(--omni-table-border-strong, var(--omni-border-strong));
+}
+
+[data-omni-surface][data-omni-table-style="minimal"] .omni-table th,
+[data-omni-surface][data-omni-table-style="minimal"] .omni-table td {
+  border: none;
+}
+
+[data-omni-surface][data-omni-table-style="minimal"] .omni-table thead tr th {
+  border-top: 2px solid var(--omni-table-fg);
+  border-bottom: 1px solid var(--omni-table-fg);
+  background: transparent;
+}
+
+[data-omni-surface][data-omni-table-style="minimal"] .omni-table tbody tr:last-child td {
+  border-bottom: 2px solid var(--omni-table-fg);
+}
+
+/* 4b. Cell density */
+[data-omni-surface][data-omni-density="compact"] {
+  --omni-cell-pad-y: 2px;
+  --omni-cell-pad-x: 6px;
+  --omni-table-font-size: 12px;
+}
+
+/* 4c. Corner / frame variants */
+[data-omni-surface][data-omni-table-radius="rounded"] {
+  --omni-table-radius: 12px;
+  --omni-table-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+
+[data-omni-surface][data-omni-table-radius="flat"] {
+  --omni-table-radius: 8px;
+  --omni-table-shadow: none;
+}
+
+[data-omni-surface][data-omni-table-radius="square"] {
+  --omni-table-radius: 0px;
+  --omni-table-shadow: none;
+}
+
+/* Table frame wrappers */
+[data-omni-surface] .omni-sheet-scroll,
+[data-omni-surface] .sheet-grid-container,
+[data-omni-surface] .omni-table-frame {
+  border: 1px solid var(--omni-table-border);
+  border-radius: var(--omni-table-radius);
+  background: var(--omni-table-bg);
+  box-shadow: var(--omni-table-shadow);
+  overflow: auto;
+}
+
+/* --------------------------------------------------------------------------
+   5. Tab editors — shared chrome mapped onto tokens
+   -------------------------------------------------------------------------- */
+[data-omni-surface="tab"] {
+  background: var(--omni-bg);
+  color: var(--omni-fg);
+  font-family: var(--omni-font-ui);
+}
+
+[data-omni-surface="tab"] :is(.docx-editor-toolbar, .sheet-toolbar, .office-pptx-toolbar-container, .pdf-editor-toolbar-wrap) {
+  background: var(--omni-toolbar-bg);
+  border-color: var(--omni-toolbar-border);
+  color: var(--omni-toolbar-fg);
+}
+
+[data-omni-surface="tab"] :is(.docx-toolbar-btn, .sheet-toolbar-btn, .office-pptx-toolbar-btn, .pdf-toolbar-btn),
+[data-omni-surface="tab"] :is(.docx-toolbar-select, .sheet-toolbar-select, .pdf-toolbar-select) {
+  color: var(--omni-toolbar-fg);
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: var(--omni-radius-sm);
+}
+
+[data-omni-surface="tab"] :is(.docx-toolbar-btn, .sheet-toolbar-btn, .office-pptx-toolbar-btn, .pdf-toolbar-btn):hover {
+  background-color: var(--omni-toolbar-hover-bg);
+  color: var(--omni-fg);
+}
+
+[data-omni-surface="tab"] :is(.docx-toolbar-btn, .sheet-toolbar-btn, .office-pptx-toolbar-btn, .pdf-toolbar-btn).is-active {
+  background-color: var(--omni-toolbar-active-bg);
+  color: var(--omni-toolbar-active-fg);
+}
+
+/* 5a. DOCX */
+[data-omni-surface] .docx-editor-root,
+[data-omni-surface] .docx-editor-host,
+[data-omni-surface] .docx-theme-light.docx-editor-root,
+[data-omni-surface] .docx-theme-light .docx-editor-host,
+[data-omni-surface] .docx-theme-dark.docx-editor-root,
+[data-omni-surface] .docx-theme-dark .docx-editor-host {
+  background: var(--omni-bg);
+}
+
+[data-omni-surface] .ProseMirror,
+[data-omni-surface] .docx-theme-light .ProseMirror,
+[data-omni-surface] .docx-theme-dark .ProseMirror {
+  background: var(--omni-surface);
+  color: var(--omni-fg);
+  caret-color: var(--omni-fg);
+  border-radius: var(--omni-radius-md);
+  box-shadow: var(--omni-page-shadow);
+}
+
+[data-omni-surface] .ProseMirror :is(h1, h2, h3, h4, h5, h6),
+[data-omni-surface] .docx-theme-light .ProseMirror :is(h1, h2, h3, h4, h5, h6),
+[data-omni-surface] .docx-theme-dark .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--omni-fg);
+}
+
+[data-omni-surface] .ProseMirror blockquote,
+[data-omni-surface] .docx-theme-light .ProseMirror blockquote,
+[data-omni-surface] .docx-theme-dark .ProseMirror blockquote {
+  background: var(--omni-surface-alt);
+  color: var(--omni-fg-muted);
+  border-left-color: var(--omni-accent);
+}
+
+[data-omni-surface] .ProseMirror code,
+[data-omni-surface] .docx-theme-light .ProseMirror code,
+[data-omni-surface] .docx-theme-dark .ProseMirror code {
+  background: var(--omni-surface-alt);
+  color: var(--omni-fg);
+}
+
+[data-omni-surface] .ProseMirror table,
+[data-omni-surface] .ProseMirror td,
+[data-omni-surface] .ProseMirror th {
+  border-color: var(--omni-table-border);
+  color: var(--omni-table-fg);
+}
+
+/* 5b. Spreadsheet editor */
+[data-omni-surface] .sheet-editor-root,
+[data-omni-surface] .sheet-theme-light.sheet-editor-root,
+[data-omni-surface] .sheet-theme-dark.sheet-editor-root {
+  background: var(--omni-bg);
+}
+
+[data-omni-surface] :is(.sheet-formula-bar, .sheet-tab-bar),
+[data-omni-surface] .sheet-theme-light .sheet-formula-bar,
+[data-omni-surface] .sheet-theme-dark .sheet-formula-bar,
+[data-omni-surface] .sheet-theme-light .sheet-tab-bar,
+[data-omni-surface] .sheet-theme-dark .sheet-tab-bar {
+  background: var(--omni-toolbar-bg);
+  border-color: var(--omni-toolbar-border);
+}
+
+[data-omni-surface] :is(.sheet-formula-input, .sheet-address-input),
+[data-omni-surface] .sheet-theme-light :is(.sheet-formula-input, .sheet-address-input),
+[data-omni-surface] .sheet-theme-dark :is(.sheet-formula-input, .sheet-address-input) {
+  background: var(--omni-surface);
+  color: var(--omni-fg);
+  border-color: var(--omni-border);
+  caret-color: var(--omni-fg);
+}
+
+[data-omni-surface] .sheet-grid-container,
+[data-omni-surface] .sheet-theme-light .sheet-grid-container,
+[data-omni-surface] .sheet-theme-dark .sheet-grid-container {
+  background: var(--omni-bg);
+}
+
+[data-omni-surface] .sheet-table,
+[data-omni-surface] .sheet-theme-light .sheet-table,
+[data-omni-surface] .sheet-theme-dark .sheet-table {
+  background: var(--omni-table-bg);
+  color: var(--omni-table-fg);
+}
+
+[data-omni-surface] .sheet-table .sheet-corner-header,
+[data-omni-surface] .sheet-table .sheet-col-header,
+[data-omni-surface] .sheet-table .sheet-row-header,
+[data-omni-surface] .sheet-theme-light .sheet-corner-header,
+[data-omni-surface] .sheet-theme-light .sheet-col-header,
+[data-omni-surface] .sheet-theme-light .sheet-row-header,
+[data-omni-surface] .sheet-theme-dark .sheet-corner-header,
+[data-omni-surface] .sheet-theme-dark .sheet-col-header,
+[data-omni-surface] .sheet-theme-dark .sheet-row-header {
+  background: var(--omni-table-header-bg);
+  color: var(--omni-table-header-fg);
+  border-color: var(--omni-table-border);
+}
+
+[data-omni-surface] .sheet-table .sheet-cell,
+[data-omni-surface] .sheet-theme-light .sheet-cell,
+[data-omni-surface] .sheet-theme-dark .sheet-cell {
+  background: var(--omni-table-bg);
+  color: var(--omni-table-fg);
+  border-color: var(--omni-table-border);
+}
+
+[data-omni-surface] .sheet-theme-light .sheet-cell-editor,
+[data-omni-surface] .sheet-theme-dark .sheet-cell-editor {
+  background: var(--omni-surface);
+  color: var(--omni-fg);
+  caret-color: var(--omni-fg);
+  outline-color: var(--omni-focus-ring);
+}
+
+[data-omni-surface] .sheet-table td.sheet-cell-selected,
+[data-omni-surface] .sheet-grid-container .sheet-cell-selected {
+  background: var(--omni-selection-bg);
+}
+
+[data-omni-surface] .sheet-table td.sheet-cell-active,
+[data-omni-surface] .sheet-grid-container .sheet-cell-active {
+  outline-color: var(--omni-focus-ring);
+}
+
+[data-omni-surface] :is(.sheet-tab, .sheet-theme-light .sheet-tab, .sheet-theme-dark .sheet-tab) {
+  color: var(--omni-fg-muted);
+}
+
+[data-omni-surface] :is(.sheet-tab.is-active, .sheet-theme-light .sheet-tab.is-active, .sheet-theme-dark .sheet-tab.is-active) {
+  background: var(--omni-surface);
+  color: var(--omni-accent);
+  border-top-color: var(--omni-accent);
+}
+
+/* 5c. PDF editor */
+[data-omni-surface] .pdf-page-view,
+[data-omni-surface] .pdf-theme-light .pdf-page-view,
+[data-omni-surface] .pdf-theme-dark .pdf-page-view,
+[data-omni-surface] .pdf-theme-sepia .pdf-page-view {
+  background: var(--omni-surface);
+  box-shadow: var(--omni-page-shadow);
+}
+
+/* --------------------------------------------------------------------------
+   6. Inline embeds (`![[...]]`) — chrome, stages, pager, cards
+   -------------------------------------------------------------------------- */
+.omni-embed {
+  display: block;
+  margin: 0.75em 0;
+  max-width: 100%;
+  border: 1px solid var(--omni-embed-border);
+  border-radius: var(--omni-embed-radius);
+  background: var(--omni-embed-bg);
+  box-shadow: var(--omni-embed-shadow);
+  overflow: hidden;
+  font-family: var(--omni-font-ui);
+  color: var(--omni-fg);
+}
+
+.omni-embed-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: var(--omni-embed-header-bg);
+  color: var(--omni-embed-header-fg);
+  border-bottom: 1px solid var(--omni-embed-border);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.omni-embed-header-icon {
+  display: inline-flex;
+  color: var(--omni-fg-muted);
+}
+
+.omni-embed-header-title {
+  font-weight: 600;
+  color: var(--omni-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omni-embed-badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--omni-accent-soft);
+  color: var(--omni-accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.omni-embed-header-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.omni-embed-icon-btn,
+.omni-appearance-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--omni-radius-sm);
+  background: transparent;
+  color: var(--omni-fg-muted);
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.omni-embed-icon-btn:hover,
+.omni-appearance-btn:hover {
+  background: var(--omni-surface-hover);
+  color: var(--omni-fg);
+}
+
+.omni-embed-icon-btn svg,
+.omni-appearance-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.omni-embed-stage {
+  max-height: var(--omni-embed-max-height);
+  overflow: auto;
+  background: var(--omni-embed-bg);
+}
+
+.omni-embed-loading {
+  padding: 14px 16px;
+  color: var(--omni-fg-muted);
+  font-size: 12px;
+}
+
+.omni-embed-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--omni-border);
+  background: var(--omni-surface-alt);
+  color: var(--omni-fg-muted);
+  font-size: 11px;
+}
+
+.omni-embed-note-btn {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--omni-border);
+  border-radius: var(--omni-radius-sm);
+  background: var(--omni-surface);
+  color: var(--omni-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.omni-embed-note-btn:hover {
+  background: var(--omni-accent-soft);
+}
+
+/* 6a. DOCX read-only */
+.omni-docx-readonly {
+  padding: 12px 16px;
+  color: var(--omni-fg);
+  background: var(--omni-surface);
+  line-height: 1.6;
+  font-size: 14px;
+}
+
+.omni-docx-readonly :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--omni-fg);
+}
+
+.omni-docx-readonly img {
+  max-width: 100%;
+  height: auto;
+}
+
+.omni-docx-readonly table {
+  border-collapse: collapse;
+  max-width: 100%;
+}
+
+.omni-docx-readonly td,
+.omni-docx-readonly th {
+  border: 1px solid var(--omni-table-border);
+  padding: 4px 8px;
+}
+
+/* 6b. Sheet embed */
+.omni-embed-sheet-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--omni-surface-alt);
+  border-bottom: 1px solid var(--omni-border);
+  overflow-x: auto;
+}
+
+.omni-embed-sheet-tab {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border: 1px solid var(--omni-border);
+  border-radius: var(--omni-radius-sm);
+  background: var(--omni-surface);
+  color: var(--omni-fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.omni-embed-sheet-tab.is-active {
+  background: var(--omni-accent-soft);
+  color: var(--omni-accent);
+  border-color: transparent;
+}
+
+.omni-sheet-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+
+.omni-embed-table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: auto;
+}
+
+.omni-embed-table .sheet-cell {
+  white-space: pre-wrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+}
+
+/* 6c. PPTX embed */
+.omni-pptx-frame > * {
+  transform-origin: top left;
+}
+
+.omni-pptx-viewport {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  background: var(--omni-bg);
+  overflow: hidden;
+}
+
+.omni-pptx-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--omni-radius-sm);
+  box-shadow: var(--omni-page-shadow);
+  background: var(--omni-surface);
+}
+
+/* 6d. PDF embed */
+.omni-pdf-viewport {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  background: var(--omni-bg);
+  overflow: auto;
+}
+
+.omni-pdf-canvas {
+  display: block;
+  background: #ffffff;
+  box-shadow: var(--omni-page-shadow);
+}
+
+[data-omni-paper="dark"] .omni-pdf-canvas {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+[data-omni-paper="sepia"] .omni-pdf-canvas {
+  filter: sepia(0.22) contrast(0.96) brightness(1.02);
+}
+
+/* 6e. Pager */
+.omni-embed-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--omni-embed-border);
+  background: var(--omni-surface-alt);
+  font-size: 11px;
+  color: var(--omni-fg-muted);
+}
+
+.omni-embed-pager-btn {
+  padding: 2px 9px;
+  border: 1px solid var(--omni-border);
+  border-radius: var(--omni-radius-sm);
+  background: var(--omni-surface);
+  color: var(--omni-fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.omni-embed-pager-btn:hover:not(:disabled) {
+  background: var(--omni-accent-soft);
+  color: var(--omni-accent);
+}
+
+.omni-embed-pager-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.omni-embed-pager-counter {
+  min-width: 3.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 6f. File card (degraded / disabled / oversized / parse failure) */
+.omni-embed-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--omni-embed-border);
+  border-radius: var(--omni-embed-radius);
+  background: var(--omni-embed-bg);
+  color: var(--omni-fg);
+  font-size: 13px;
+}
+
+.omni-embed-stage > .omni-embed-card,
+.omni-embed-degraded > .omni-embed-card {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.omni-embed-degraded > .omni-embed-card {
+  padding: 10px 12px;
+}
+
+.omni-embed-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--omni-radius-md);
+  background: var(--omni-accent-soft);
+  color: var(--omni-accent);
+}
+
+.omni-embed-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.omni-embed-card-title {
+  font-weight: 600;
+  color: var(--omni-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omni-embed-card-meta {
+  font-size: 11px;
+  color: var(--omni-fg-muted);
+}
+
+.omni-embed-card-message {
+  font-size: 11px;
+  color: var(--omni-fg-faint);
+}
+
+.omni-embed-card-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.omni-embed-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--omni-border);
+  border-radius: var(--omni-radius-sm);
+  background: var(--omni-surface);
+  color: var(--omni-fg);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.omni-embed-action-btn:hover {
+  background: var(--omni-surface-hover);
+}
+
+.omni-embed-action-btn.mod-cta {
+  border-color: transparent;
+  background: var(--omni-accent);
+  color: var(--omni-on-accent);
+}
+
+.omni-embed-action-btn.mod-cta:hover {
+  filter: brightness(1.06);
+}
+
+.omni-embed-action-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.omni-embed-action-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Selection / focus rings inside editors */
+[data-omni-surface] :focus-visible {
+  outline-color: var(--omni-focus-ring);
+}
+
+/* Scrollbars inside our surfaces */
+[data-omni-surface] ::-webkit-scrollbar-thumb,
+.omni-embed ::-webkit-scrollbar-thumb {
+  background: var(--omni-scrollbar-thumb);
+}
+
+/* --------------------------------------------------------------------------
+   7. Style Settings integration
+   -------------------------------------------------------------------------- */
+/* @settings
+
+name: OmniOffice
+id: omni-office
+settings:
+  -
+    id: omni-accent
+    name: Accent color
+    description: Accent used for buttons, badges, selection and focus rings.
+    type: variable-color
+    format: hex
+    default: '#2563eb'
+    variable: --omni-accent
+  -
+    id: omni-bg
+    name: Editor backdrop
+    type: variable-color
+    format: hex
+    default: '#f3f4f6'
+    variable: --omni-bg
+  -
+    id: omni-surface
+    name: Paper surface
+    type: variable-color
+    format: hex
+    default: '#ffffff'
+    variable: --omni-surface
+  -
+    id: omni-fg
+    name: Text color
+    type: variable-color
+    format: hex
+    default: '#1f2329'
+    variable: --omni-fg
+  -
+    id: omni-border
+    name: Border color
+    type: variable-color
+    format: hex
+    default: '#e1e4e8'
+    variable: --omni-border
+  -
+    id: omni-table-bg
+    name: Table background
+    type: variable-color
+    format: hex
+    default: '#ffffff'
+    variable: --omni-table-bg
+  -
+    id: omni-table-header-bg
+    name: Table header background
+    type: variable-color
+    format: hex
+    default: '#f7f8fa'
+    variable: --omni-table-header-bg
+  -
+    id: omni-table-border
+    name: Table grid color
+    type: variable-color
+    format: hex
+    default: '#e4e7ec'
+    variable: --omni-table-border
+  -
+    id: omni-table-stripe
+    name: Zebra stripe tint
+    type: variable-text
+    default: 'rgba(15, 23, 42, 0.035)'
+    variable: --omni-table-stripe
+  -
+    id: omni-table-row-hover
+    name: Row hover tint
+    type: variable-text
+    default: 'rgba(37, 99, 235, 0.06)'
+    variable: --omni-table-row-hover
+  -
+    id: omni-table-radius
+    name: Table corner radius
+    type: variable-text
+    default: '8px'
+    variable: --omni-table-radius
+  -
+    id: omni-embed-radius
+    name: Embed corner radius
+    type: variable-text
+    default: '8px'
+    variable: --omni-embed-radius
+  -
+    id: omni-cell-pad-y
+    name: Cell vertical padding
+    type: variable-text
+    default: '5px'
+    variable: --omni-cell-pad-y
+  -
+    id: omni-cell-pad-x
+    name: Cell horizontal padding
+    type: variable-text
+    default: '9px'
+    variable: --omni-cell-pad-x
+  -
+    id: omni-table-font-size
+    name: Table font size
+    type: variable-number-slider
+    default: 13
+    min: 10
+    max: 18
+    step: 1
+    format: px
+    variable: --omni-table-font-size
+*/
