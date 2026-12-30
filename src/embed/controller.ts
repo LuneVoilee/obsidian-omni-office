@@ -1,3 +1,5 @@
+import { rebuildNativeEmbeds } from "./native-rebuild";
+import { EmbedRegistry } from "./registry";
 import { Notice, setIcon, type EventRef, type MarkdownPostProcessorContext, type TFile } from "obsidian";
 import type OmniOfficePlugin from "../main";
 import { applyEmbedAppearance, createAppearanceButton } from "../core/appearance";
@@ -67,6 +69,8 @@ interface EmbedRecord {
   root: HTMLElement;
   stage: HTMLElement;
   file: TFile;
+  // TFile.path has already changed when the rename event fires.
+  filePath: string;
   kind: OmniFragmentKind;
   fragment?: ParsedFragment;
   gate: RenderGate;
@@ -127,7 +131,7 @@ function isKindEnabled(plugin: OmniOfficePlugin, kind: OmniFragmentKind): boolea
     case "pdf":
       // PDF embeds are only ours while Omni Office owns the PDF extension; when
       // ownership is handed back, Obsidian's native embed must take over.
-      return embeds.enablePdf && Boolean(plugin.settings.pdfOwned);
+      return embeds.enablePdf && (plugin.ownsPdf?.() ?? Boolean(plugin.settings.pdfOwned));
   }
 }
 
@@ -146,7 +150,7 @@ function isKindEnabled(plugin: OmniOfficePlugin, kind: OmniFragmentKind): boolea
  *    write into a disposed or superseded embed.
  */
 export class EmbedController {
-  private readonly records = new Map<HTMLElement, EmbedRecord>();
+  private readonly records = new EmbedRegistry<EmbedRecord>();
   private readonly budget = new TakeoverBudget(MAX_SPAN_TAKEOVERS);
   private readonly queue = new TaskQueue(MAX_CONCURRENT_RENDERS);
   private readonly observers = new Map<Document, MutationObserver>();
@@ -158,7 +162,6 @@ export class EmbedController {
   private disposed = false;
   private manualWorkspaceRefs: Array<{ offref?: (ref: EventRef) => void; ref: EventRef }> = [];
   private manualVaultRefs: Array<{ offref?: (ref: EventRef) => void; ref: EventRef }> = [];
-  private lastSweepDoc: Document | null = null;
 
   constructor(private readonly plugin: OmniOfficePlugin) {}
 
@@ -214,7 +217,9 @@ export class EmbedController {
     const observer = new MutationObserver((mutations) => this.onMutations(mutations));
     const target = doc.body ?? doc.documentElement;
     if (target && typeof observer.observe === "function") {
-      observer.observe(target, { childList: true, subtree: true });
+      observer.observe(target, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-src"],
+      });
       this.observers.set(doc, observer);
       return observer;
     }
@@ -228,25 +233,30 @@ export class EmbedController {
       clearBasenameMissCache();
       this.scheduleSweep();
     };
-    const bind = (name: string, host: unknown): void => {
-      const emitter = host as
-        | { on?: (n: string, cb: () => void) => EventRef; offref?: (r: EventRef) => void }
-        | undefined;
-      if (!emitter || typeof emitter.on !== "function") return;
-      try {
-        const ref = emitter.on(name, resync);
-        if (ref) {
-          if (typeof this.plugin.registerEvent === "function") this.plugin.registerEvent(ref);
-          else this.manualVaultRefs.push({ ref, offref: emitter.offref?.bind(emitter) });
-        }
-      } catch {
-        /* optional event surface */
+    const release = (path: string): void => {
+      for (const record of this.records.atPath(path)) {
+        this.disposeRecord(record, true);
+        record.span.dataset.omniEmbedPending = "1";
       }
+      resync();
     };
-    bind("resolved", app?.metadataCache);
-    bind("create", app?.vault);
-    bind("delete", app?.vault);
-    bind("rename", app?.vault);
+    const track = (ref: EventRef, emitter: { offref(ref: EventRef): void }): void => {
+      if (!ref) return;
+      if (typeof this.plugin.registerEvent === "function") this.plugin.registerEvent(ref);
+      else this.manualVaultRefs.push({ ref, offref: emitter.offref?.bind(emitter) });
+    };
+    const vault = app?.vault;
+    if (typeof vault?.on === "function") {
+      track(vault.on("modify", file => {
+        if (this.records.invalidate(file)) this.scheduleSweep();
+      }), vault);
+      track(vault.on("delete", file => release(file.path)), vault);
+      track(vault.on("rename", (_file, oldPath) => release(oldPath)), vault);
+      track(vault.on("create", resync), vault);
+    }
+    if (typeof app?.metadataCache?.on === "function") {
+      track(app.metadataCache.on("resolved", resync), app.metadataCache);
+    }
   }
 
   /**
@@ -299,6 +309,11 @@ export class EmbedController {
     return found;
   }
 
+  refreshKind(kind: OmniFragmentKind): void {
+    this.releaseKind(kind);
+    this.scheduleSweep();
+  }
+
   /** Re-claim or release embeds after embed settings change. */
   refreshSettings(): void {
     if (this.disposed) return;
@@ -320,71 +335,7 @@ export class EmbedController {
 
   /** Ask Obsidian to rebuild reset embeds with its native renderers. */
   private requestNativeRebuild(spans: HTMLElement[] = []): void {
-    const workspace = this.plugin.app?.workspace as
-      | {
-          trigger?: (name: string) => void;
-          iterateAllLeaves?: (cb: (leaf: unknown) => void) => void;
-        }
-      | undefined;
-    const rerendered = new Set<object>();
-    const containsSpan = (view: { [key: string]: unknown }): boolean => {
-      if (!spans.length) return true;
-      const candidates: Array<{ contains?: (node: Node) => boolean }> = [];
-      const isContainer = (value: unknown): value is { contains: (node: Node) => boolean } =>
-        !!value && typeof value === "object" && typeof (value as { contains?: unknown }).contains === "function";
-      const push = (value: unknown): void => {
-        if (isContainer(value)) candidates.push(value);
-      };
-      push(view.containerEl);
-      push(view.contentEl);
-      const preview = view.previewMode as { containerEl?: unknown } | undefined;
-      push(preview?.containerEl);
-      const editor = view.editor as { cm?: { contentDOM?: unknown } } | undefined;
-      push(editor?.cm?.contentDOM);
-      return candidates.some((root) => spans.some((span) => root === span || root.contains?.(span)));
-    };
-    const rerenderView = (view: Record<string, unknown>, preferPreview: boolean): void => {
-      if (!view || rerendered.has(view)) return;
-      rerendered.add(view);
-      const preview = view.previewMode as { rerender?: (full?: boolean) => void } | undefined;
-      const editor = view.editor as { refresh?: () => void } | undefined;
-      try {
-        if (preferPreview && typeof preview?.rerender === "function") {
-          preview.rerender(true);
-        } else if (typeof editor?.refresh === "function") {
-          // Live Preview embeds live in the editor; refresh re-creates widgets.
-          editor.refresh();
-        } else if (typeof preview?.rerender === "function") {
-          preview.rerender(true);
-        }
-      } catch {
-        /* rerender is best-effort */
-      }
-    };
-    try {
-      if (workspace && typeof workspace.iterateAllLeaves === "function") {
-        workspace.iterateAllLeaves((leaf) => {
-          const view = (leaf as { view?: Record<string, unknown> } | null)?.view;
-          if (!view || !containsSpan(view)) return;
-          const preview = (view as { previewMode?: unknown }).previewMode;
-          const getMode = (view as { getMode?: () => string }).getMode;
-          const mode =
-            typeof getMode === "function"
-              ? getMode.call(view)
-              : (view as { currentMode?: unknown }).currentMode === preview
-                ? "preview"
-                : "source";
-          rerenderView(view, mode === "preview");
-        });
-      }
-    } catch {
-      /* optional workspace iteration */
-    }
-    try {
-      workspace?.trigger?.("layout-change");
-    } catch {
-      /* ignore */
-    }
+    rebuildNativeEmbeds(this.plugin.app?.workspace, spans);
     this.scheduleSweep();
   }
 
@@ -408,7 +359,6 @@ export class EmbedController {
     if (released) {
       // Obsidian's native embed loader picks up `.internal-embed:not(.is-loaded)`
       // on layout changes; removing `is-loaded` lets it rebuild the embed.
-      this.sweepTimer = null;
       this.requestNativeRebuild(releasedSpans);
     }
   }
@@ -597,7 +547,7 @@ export class EmbedController {
     sourcePath?: string,
     opts?: { afterNativeWait?: boolean },
   ): void {
-    if (this.disposed || this.records.has(span)) return;
+    if (this.disposed || this.records.has(span) || span.ownerDocument?.defaultView?.closed) return;
     const cl = span.classList;
     if (cl?.contains?.(CLAIMED_CLASS) || cl?.contains?.(SKIP_CLASS)) return;
     // Another preview plugin already owns this span — do not fight it.
@@ -636,7 +586,8 @@ export class EmbedController {
     // never blindly to the active file of another split pane.
     const effectiveSource = this.resolveSourcePath(span, sourcePath);
     const file = resolveOfficeFile(this.plugin.app, linkpath, effectiveSource);
-    if (!file) {
+    const vault = this.plugin.app.vault;
+    if (!file || (typeof vault.getAbstractFileByPath === "function" && vault.getAbstractFileByPath(file.path) !== file)) {
       // Unresolved links stay claimable: a later metadata / vault / layout
       // event retries them, and an unresolved relative link must never be
       // permanently skipped just because the note context wasn't ready yet.
@@ -684,6 +635,7 @@ export class EmbedController {
       root,
       stage: root,
       file,
+      filePath: file.path,
       kind,
       fragment,
       gate,
@@ -726,7 +678,7 @@ export class EmbedController {
     span.dataset.omniEmbedState = degradeMessage ? "degraded" : "claimed";
     clearChildren(span);
     span.appendChild(root);
-    this.records.set(span, record);
+    this.records.add(record);
 
     // Per-span guard against Obsidian / other plugins rewriting the children.
     if (typeof MutationObserver !== "undefined") {
@@ -894,7 +846,7 @@ export class EmbedController {
   private onSpanMutated(record: EmbedRecord): void {
     if (record.disposed || this.disposed) return;
     if (record.span.isConnected === false) {
-      this.disposeRecord(record);
+      this.disposeRecord(record, true);
       return;
     }
     if (
@@ -999,7 +951,7 @@ export class EmbedController {
   private collectDisconnected(): void {
     for (const record of Array.from(this.records.values())) {
       if (record.disposed) continue;
-      if (record.span.isConnected === false) this.disposeRecord(record);
+      if (record.span.isConnected === false) this.disposeRecord(record, true);
     }
   }
 
@@ -1012,6 +964,11 @@ export class EmbedController {
     let needsSweep = false;
     let sawRemoval = false;
     for (const mutation of mutations) {
+      if (mutation.type === "attributes") {
+        // Link text may be updated after the rename sweep, on the same span.
+        if ((mutation.target as HTMLElement).dataset?.omniEmbedPending === "1") needsSweep = true;
+        continue;
+      }
       if (mutation.type !== "childList") continue;
       const target = mutation.target as HTMLElement | null;
       if (target && typeof target.closest === "function" && target.closest(".omni-embed")) {
@@ -1060,6 +1017,9 @@ export class EmbedController {
         closed = true;
       }
       if (!closed) continue;
+      for (const record of this.records.values()) {
+        if (record.span.ownerDocument === doc) this.disposeRecord(record, true);
+      }
       try {
         observer.disconnect();
       } catch {
@@ -1072,6 +1032,12 @@ export class EmbedController {
   private runSweep(): void {
     if (this.disposed) return;
     this.pruneClosedObservers();
+    if (!isKindEnabled(this.plugin, "pdf")) this.releaseKind("pdf");
+    for (const record of this.records.drainInvalidated()) {
+      const { span, sourcePath } = record;
+      this.disposeRecord(record, true);
+      if (span.isConnected !== false) this.tryClaim(span, sourcePath, { afterNativeWait: true });
+    }
     const docs = new Set<Document>(this.observers.keys());
     if (typeof document !== "undefined") docs.add(document);
     let swept = false;

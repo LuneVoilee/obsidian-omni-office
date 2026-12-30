@@ -8,6 +8,7 @@ import { NATIVE_PDF_VIEW_TYPE, OFFICE_EXTENSION_VIEW } from "./views";
 export interface OpenHost {
   app: App;
   settings: OmniOfficeSettings;
+  ownsPdf?(): boolean;
 }
 
 /** Identical open requests (double-click fires click+click+dblclick) collapse. */
@@ -115,7 +116,7 @@ export async function openOfficeFile(
 
   // Handed-back PDFs live in Obsidian's native `pdf` view, not in our editor
   // view, so an existing tab must be looked up under the native view type.
-  const nativePdf = ext === "pdf" && !host.settings.pdfOwned;
+  const nativePdf = ext === "pdf" && !(host.ownsPdf?.() ?? host.settings.pdfOwned);
   const existing = findOpenLeaf(
     host.app,
     nativePdf ? NATIVE_PDF_VIEW_TYPE : viewType,

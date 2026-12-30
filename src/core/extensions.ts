@@ -234,6 +234,11 @@ export class ExtensionOwnership {
     }
   }
 
+  owns(ext: string): boolean {
+    const claim = this.claims.get(ext);
+    return claim !== undefined && this.readOwner(ext) === claim;
+  }
+
   get claimedExtensions(): string[] {
     return Array.from(this.claims.keys());
   }

@@ -257,7 +257,16 @@ export default class OmniOfficePlugin extends Plugin {
   /** Reconcile extension ownership with the current `pdfOwned` preference. */
   syncExtensions(): void {
     const result = this.ownership.sync(this.settings.pdfOwned);
-    if (result.claimed.includes("pdf")) new Notice(t("noticePdfOwned"));
+    if (result.claimed.includes("pdf")) {
+      new Notice(t("noticePdfOwned"));
+      this.embedController?.refreshKind("pdf");
+    } else if (!this.ownsPdf()) {
+      this.embedController?.releaseKind("pdf");
+    }
+  }
+
+  ownsPdf(): boolean {
+    return this.settings.pdfOwned && this.ownership.owns("pdf");
   }
 
   async setPdfOwned(owned: boolean): Promise<void> {
@@ -265,8 +274,6 @@ export default class OmniOfficePlugin extends Plugin {
     this.settings.pdfOwned = owned;
     this.syncExtensions();
     if (!owned) {
-      // Already-claimed PDF embeds must go back to Obsidian's native preview.
-      this.embedController?.releaseKind("pdf");
       new Notice(t("noticePdfRestored"));
     }
     await this.saveSettings();

@@ -518,3 +518,109 @@ test("closed popout windows are pruned from the document observers", async () =>
   assert.equal(controller.observers.has(popoutDoc), false, "closed document is not re-observed");
   controller.dispose();
 });
+
+test("remount reclaims the same span and modify events refresh only the affected file", async () => {
+  const dom = installFakeDom();
+  const file = makeFile("first.tsv", "before\t1");
+  const { plugin } = makePlugin([file, makeFile("second.tsv")]);
+  const callbacks = new Map();
+  plugin.app.vault.on = (event, callback) => { callbacks.set(event, callback); return { event }; };
+  plugin.app.vault.offref = ref => callbacks.delete(ref.event);
+  const first = makeSpan("first.tsv");
+  const second = makeSpan("second.tsv");
+  dom.body.appendChild(first);
+  dom.body.appendChild(second);
+  const controller = new EmbedController(plugin);
+  controller.register();
+  first.remove();
+  controller.sweep(dom.body);
+  dom.body.appendChild(first);
+  controller.sweep(dom.body);
+  assert.equal(controller.activeCount, 2);
+  const other = second.querySelector(".omni-embed");
+  dom.IntersectionObserver.intersectAll();
+  await flush();
+  assert.equal(first.querySelector("td").textContent, "before");
+  file.text = "after\t1";
+  callbacks.get("modify")(file);
+  callbacks.get("modify")(file);
+  await new Promise(resolve => setTimeout(resolve, 160));
+  dom.IntersectionObserver.intersectAll();
+  await flush();
+  assert.equal(first.querySelector("td").textContent, "after");
+  assert.equal(second.querySelector(".omni-embed"), other);
+  controller.dispose();
+  assert.equal(callbacks.size, 0);
+});
+
+test("PDF preference alone cannot claim a foreign-owned embed", () => {
+  const dom = installFakeDom();
+  const { plugin } = makePlugin([makeFile("paper.pdf")]);
+  plugin.settings.pdfOwned = true;
+  plugin.ownsPdf = () => false;
+  dom.body.appendChild(makeSpan("paper.pdf"));
+  const controller = new EmbedController(plugin);
+  controller.register();
+  assert.equal(controller.activeCount, 0);
+  controller.dispose();
+});
+
+test("delete and rename release all old-path embeds and create or late link edits reclaim once", async () => {
+  const dom = installFakeDom();
+  const files = [makeFile("old.tsv"), makeFile("other.tsv")];
+  const { plugin } = makePlugin(files);
+  const callbacks = new Map();
+  const vault = plugin.app.vault;
+  vault.on = (name, fn) => { callbacks.set(name, fn); return { name }; };
+  vault.offref = ref => callbacks.delete(ref.name);
+  vault.getAbstractFileByPath = path => files.find(file => file.path === path) ?? null;
+  const spans = [makeSpan("old.tsv"), makeSpan("old.tsv#A1")];
+  const other = makeSpan("other.tsv");
+  for (const span of [...spans, other]) dom.body.appendChild(span);
+  const controller = new EmbedController(plugin);
+  controller.register();
+  const otherRoot = other.querySelector(".omni-embed");
+  let sweeps = 0;
+  const run = controller.runSweep.bind(controller);
+  controller.runSweep = () => { sweeps++; run(); };
+  const wait = () => new Promise(resolve => setTimeout(resolve, 160));
+  function checkReleased() {
+    assert.equal(controller.activeCount, 1);
+    for (const span of spans) {
+      assert.equal(span.classList.contains("omni-embed-done"), false);
+      assert.equal(span.querySelector(".omni-embed"), null);
+      dom.MutationObserver.fire(span);
+      controller.onMutations([{ type: "childList", target: span, removedNodes: [otherRoot] }]);
+    }
+  }
+  try {
+    assert.equal(controller.activeCount, 3);
+    callbacks.get("modify")(files[0]);
+    files.shift();
+    callbacks.get("delete")(makeFile("old.tsv"));
+    checkReleased();
+    await wait();
+    assert.equal(controller.activeCount, 1);
+    plugin.app.metadataCache.getFirstLinkpathDest = vault.getAbstractFileByPath;
+    const next = makeFile("old.tsv");
+    files.push(next);
+    callbacks.get("create")(next);
+    await wait();
+    assert.equal(controller.activeCount, 3);
+    Object.assign(next, makeFile("new.tsv"));
+    callbacks.get("rename")(next, "old.tsv");
+    checkReleased();
+    await wait();
+    assert.equal(controller.activeCount, 1);
+    spans[0].setAttribute("src", "new.tsv");
+    controller.onMutations([{ type: "attributes", target: spans[0], attributeName: "src" }]);
+    await wait();
+    await wait();
+    assert.equal(controller.activeCount, 2);
+    assert.equal(spans[0].classList.contains("omni-embed-done"), true);
+    assert.equal(other.querySelector(".omni-embed"), otherRoot);
+    assert.equal(sweeps, 4);
+    assert.equal(controller.sweepTimer, null);
+  } finally { controller.dispose(); }
+  assert.equal(callbacks.size, 0);
+});

@@ -227,3 +227,12 @@ test("unload releases every view, command, tab, listener and restores native pdf
   assert.equal(app.postProcessors.length, 0);
   assert.equal(app.workspace.countListeners("file-menu"), 0);
 });
+
+test("PDF ownership follows the live registry even after a foreign takeover", async () => {
+  const { app, host } = await boot();
+  assert.equal(host.ownsPdf(), true);
+  app.viewRegistry.extensionMap.pdf = "foreign-view";
+  assert.equal(host.ownsPdf(), false);
+  host.unload();
+  assert.equal(app.viewRegistry.extensionMap.pdf, "foreign-view");
+});
