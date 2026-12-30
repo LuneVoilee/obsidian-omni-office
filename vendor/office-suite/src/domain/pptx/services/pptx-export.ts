@@ -1,4 +1,5 @@
 import { PptxPresentation, PptxSlide } from "../models/slide";
+import { sanitizeExternalHyperlinkUrl } from "./pptx-link";
 
 export class PptxExport {
   /**
@@ -66,7 +67,8 @@ export class PptxExport {
               let t = r.isSlideNumber ? String(slide.slideNumber) : r.text;
               if (r.bold) t = `**${t}**`;
               if (r.italic) t = `*${t}*`;
-              if (r.hyperlink?.url) t = `[${t}](${r.hyperlink.url})`;
+              const safeUrl = sanitizeExternalHyperlinkUrl(r.hyperlink?.url);
+              if (safeUrl) t = `[${t}](${safeUrl})`;
               return t;
             })
             .join("");

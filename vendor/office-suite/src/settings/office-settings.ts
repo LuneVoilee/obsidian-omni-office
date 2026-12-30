@@ -79,7 +79,11 @@ export function normalizeSettings(loadedData: any): OfficeSuiteSettings {
   if (["single", "scroll", "grid"].includes(loadedData.pptxDefaultViewMode)) {
     settings.pptxDefaultViewMode = loadedData.pptxDefaultViewMode;
   }
-  if (typeof loadedData.pptxDefaultTransition === "string") {
+  const PPTX_TRANSITIONS = ["auto", "fade", "push", "wipe", "zoom", "flip", "cut"];
+  if (
+    typeof loadedData.pptxDefaultTransition === "string" &&
+    PPTX_TRANSITIONS.includes(loadedData.pptxDefaultTransition)
+  ) {
     settings.pptxDefaultTransition = loadedData.pptxDefaultTransition;
   }
   if (typeof loadedData.pptxShowSlideNumberBadge === "boolean") {

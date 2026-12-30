@@ -125,7 +125,7 @@ export async function renderPptxEmbed(ctx: EmbedRenderContext): Promise<void> {
     currentSlide = slideEl;
     fit();
     if (counterEl) {
-      counterEl.textContent = t("embedPageCounter", current, range.end - range.start + 1);
+      counterEl.textContent = t("embedPageCounter", current - range.start + 1, range.end - range.start + 1);
     }
     if (prevBtn) prevBtn.disabled = current <= range.start;
     if (nextBtn) nextBtn.disabled = current >= range.end;

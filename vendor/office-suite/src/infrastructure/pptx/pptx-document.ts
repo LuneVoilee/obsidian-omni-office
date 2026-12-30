@@ -15,6 +15,7 @@ import {
   DEFAULT_TRANSITION,
   PptxExport,
 } from "../../domain/pptx";
+import { sanitizeExternalHyperlinkUrl } from "../../domain/pptx/services/pptx-link";
 
 export interface PptxSlideEntry {
   rId: string;
@@ -2074,7 +2075,12 @@ function parseShapeTree(
     }
     // 3. Graphic Frames (<p:graphicFrame>) -> Tables
     else if (tag === "graphicFrame") {
-      const el = parseGraphicFrameElement(child, zIndex++, themeColors);
+      const el = parseGraphicFrameElement(
+        child,
+        zIndex++,
+        themeColors,
+        slideRelMap
+      );
       if (el) {
         if (skipPlaceholders) el.isLayoutElement = true;
         elements.push(el);
@@ -2187,7 +2193,7 @@ function parseSpElement(
 
     const pNodes = txBody.getElementsByTagNameNS("*", "p");
     for (let i = 0; i < pNodes.length; i++) {
-      const p = parseParagraph(pNodes[i], themeColors);
+      const p = parseParagraph(pNodes[i], themeColors, slideRelMap);
       paragraphs.push(p);
 
       if (isTitlePh) {
@@ -2266,7 +2272,8 @@ function parsePicElement(
 function parseGraphicFrameElement(
   frame: Element,
   zIndex: number,
-  themeColors: Record<string, string>
+  themeColors: Record<string, string>,
+  slideRelMap: Record<string, string>
 ): PptxElement | null {
   const nvGraphicFramePr = frame.getElementsByTagNameNS(
     "*",
@@ -2315,7 +2322,9 @@ function parseGraphicFrameElement(
       if (txBody) {
         const pNodes = txBody.getElementsByTagNameNS("*", "p");
         for (let k = 0; k < pNodes.length; k++) {
-          cellParagraphs.push(parseParagraph(pNodes[k], themeColors));
+          cellParagraphs.push(
+            parseParagraph(pNodes[k], themeColors, slideRelMap)
+          );
         }
       }
 
@@ -2436,7 +2445,8 @@ function parseConnectorElement(
 
 function parseParagraph(
   pNode: Element,
-  themeColors: Record<string, string>
+  themeColors: Record<string, string>,
+  slideRelMap: Record<string, string> = {}
 ): PptxParagraph {
   const pPr = pNode.getElementsByTagNameNS("*", "pPr")[0];
   let align: PptxParagraph["align"] = "left";
@@ -2503,7 +2513,7 @@ function parseParagraph(
     const tag = child.localName;
 
     if (tag === "r") {
-      const run = parseRun(child, themeColors, defaultProps);
+      const run = parseRun(child, themeColors, defaultProps, slideRelMap);
       runs.push(run);
     } else if (tag === "fld") {
       const run = parseField(child, themeColors, defaultProps);
@@ -2529,7 +2539,8 @@ function parseRun(
     fontFamily?: string;
     color?: string;
     bold?: boolean;
-  }
+  },
+  slideRelMap: Record<string, string> = {}
 ): PptxRun {
   const t = rNode.getElementsByTagNameNS("*", "t")[0]?.textContent || "";
   const rPr = rNode.getElementsByTagNameNS("*", "rPr")[0];
@@ -2566,9 +2577,24 @@ function parseRun(
 
     const hlinkClick = rPr.getElementsByTagNameNS("*", "hlinkClick")[0];
     if (hlinkClick) {
-      const url = hlinkClick.getAttribute("action") || "";
-      const tooltip = hlinkClick.getAttribute("tooltip") || undefined;
-      hyperlink = { url, tooltip };
+      const rid =
+        hlinkClick.getAttribute("r:id") ||
+        hlinkClick.getAttributeNS(
+          "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+          "id"
+        );
+      const action = hlinkClick.getAttribute("action") || "";
+      // Prefer the relationship target (the real destination); fall back to
+      // the action attribute only when it is itself an allowed absolute URL.
+      // `ppaction://...` commands and internal relative targets are dropped.
+      const target = rid ? slideRelMap[rid] : undefined;
+      const url =
+        sanitizeExternalHyperlinkUrl(target) ||
+        sanitizeExternalHyperlinkUrl(action);
+      if (url) {
+        const tooltip = hlinkClick.getAttribute("tooltip") || undefined;
+        hyperlink = { url, tooltip };
+      }
     }
   }
 

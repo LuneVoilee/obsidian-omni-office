@@ -55,8 +55,24 @@ export class PptxToolbar {
   private notesBtn: HTMLButtonElement | null = null;
   private sidebarBtn: HTMLButtonElement | null = null;
   private searchInputEl: HTMLInputElement | null = null;
+  private menuCloseHandler: ((e: MouseEvent) => void) | null = null;
+  private menuCloseTimer: number | null = null;
+
+  /** Remove any open dropdown and its document listener/timer. */
+  closeMenus(): void {
+    if (this.menuCloseTimer !== null) {
+      window.clearTimeout(this.menuCloseTimer);
+      this.menuCloseTimer = null;
+    }
+    if (this.menuCloseHandler) {
+      document.removeEventListener("click", this.menuCloseHandler);
+      this.menuCloseHandler = null;
+    }
+    document.querySelectorAll(".office-pptx-dropdown-menu").forEach((el) => el.remove());
+  }
 
   render(container: HTMLElement, delegate: PptxToolbarDelegate): void {
+    this.closeMenus();
     this.containerEl = container;
     this.delegate = delegate;
     this.containerEl.empty();
@@ -417,9 +433,10 @@ export class PptxToolbar {
   private openActionsMenu(anchorEl: HTMLElement): void {
     const existingMenu = document.querySelector(".office-pptx-dropdown-menu");
     if (existingMenu) {
-      existingMenu.remove();
+      this.closeMenus();
       return;
     }
+    this.closeMenus();
 
     const rect = anchorEl.getBoundingClientRect();
     const menu = document.body.createDiv({ cls: "office-pptx-dropdown-menu" });
@@ -431,7 +448,7 @@ export class PptxToolbar {
     setIcon(exportIcon, "file-output");
     exportItem.createSpan({ text: "Export slides to Markdown note" });
     exportItem.onclick = () => {
-      menu.remove();
+      this.closeMenus();
       this.delegate?.onExportMarkdown();
     };
 
@@ -440,7 +457,7 @@ export class PptxToolbar {
     setIcon(linkIcon, "link");
     linkItem.createSpan({ text: "Copy Deep Link to Current Slide" });
     linkItem.onclick = () => {
-      menu.remove();
+      this.closeMenus();
       this.delegate?.onCopySlideLink();
     };
 
@@ -449,16 +466,21 @@ export class PptxToolbar {
     setIcon(printIcon, "printer");
     printItem.createSpan({ text: "Print Slides / Save as PDF" });
     printItem.onclick = () => {
-      menu.remove();
+      this.closeMenus();
       this.delegate?.onPrint();
     };
 
     const closeHandler = (e: MouseEvent) => {
       if (!menu.contains(e.target as Node) && e.target !== anchorEl) {
-        menu.remove();
-        document.removeEventListener("click", closeHandler);
+        this.closeMenus();
       }
     };
-    window.setTimeout(() => document.addEventListener("click", closeHandler), 10);
+    this.menuCloseHandler = closeHandler;
+    this.menuCloseTimer = window.setTimeout(() => {
+      this.menuCloseTimer = null;
+      if (this.menuCloseHandler === closeHandler) {
+        document.addEventListener("click", closeHandler);
+      }
+    }, 10);
   }
 }

@@ -6,6 +6,7 @@ import {
   PptxRun,
   PptxTable,
 } from "../models/slide";
+import { sanitizeExternalHyperlinkUrl } from "./pptx-link";
 
 export interface PptxRenderOptions {
   showSlideNumberBadge?: boolean;
@@ -303,12 +304,13 @@ export class PptxRenderer {
   private static renderRun(run: PptxRun, slide: PptxSlide): HTMLElement {
     let span: HTMLElement;
 
-    if (run.hyperlink?.url) {
+    const safeUrl = sanitizeExternalHyperlinkUrl(run.hyperlink?.url);
+    if (safeUrl) {
       const a = document.createElement("a");
-      a.href = run.hyperlink.url;
+      a.href = safeUrl;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-      if (run.hyperlink.tooltip) {
+      if (run.hyperlink?.tooltip) {
         a.title = run.hyperlink.tooltip;
       }
       span = a;

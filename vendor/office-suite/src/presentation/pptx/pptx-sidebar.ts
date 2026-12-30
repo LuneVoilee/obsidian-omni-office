@@ -17,6 +17,15 @@ export class PptxSidebar {
   private activeSlideIndex = 0;
   private searchQuery = "";
   private slideCardEls: HTMLElement[] = [];
+  private showSlideNumberBadge = true;
+
+  setShowSlideNumberBadge(show: boolean): void {
+    if (this.showSlideNumberBadge === show) return;
+    this.showSlideNumberBadge = show;
+    if (this.containerEl && this.presentation && this.delegate) {
+      this.render(this.containerEl, this.presentation, this.activeSlideIndex, this.delegate);
+    }
+  }
 
   render(
     container: HTMLElement,
@@ -63,10 +72,12 @@ export class PptxSidebar {
       cardEl.dataset.slideIndex = String(i);
 
       // Slide number badge
-      cardEl.createDiv({
-        cls: "office-pptx-thumbnail-num",
-        text: String(slide.slideNumber),
-      });
+      if (this.showSlideNumberBadge) {
+        cardEl.createDiv({
+          cls: "office-pptx-thumbnail-num",
+          text: String(slide.slideNumber),
+        });
+      }
 
       // Quick hover action buttons for slide
       const actionsEl = cardEl.createDiv({ cls: "office-pptx-thumbnail-actions" });

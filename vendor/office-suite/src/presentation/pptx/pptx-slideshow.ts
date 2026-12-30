@@ -22,6 +22,7 @@ export class PptxSlideshow {
   private activeSlideIndex = 0;
   private delegate: PptxSlideshowDelegate | null = null;
   private transitionOverride: TransitionType | "auto" = "auto";
+  private transitionSpeed: "fast" | "medium" | "slow" = "medium";
 
   private timerInterval: any = null;
   private startTime = 0;
@@ -35,6 +36,10 @@ export class PptxSlideshow {
   private mouseMoveListener: ((e: MouseEvent) => void) | null = null;
   private resizeListener: (() => void) | null = null;
   private destroyed = false;
+
+  setTransitionSpeed(speed: "fast" | "medium" | "slow"): void {
+    this.transitionSpeed = speed;
+  }
 
   start(
     presentation: PptxPresentation,
@@ -322,6 +327,8 @@ export class PptxSlideshow {
       transDir = toSlide.transition.direction || "l";
       duration = toSlide.transition.durationMs || 400;
     }
+    const factor = this.transitionSpeed === "fast" ? 0.55 : this.transitionSpeed === "slow" ? 1.7 : 1;
+    duration = Math.round(duration * factor);
 
     if (transType === "none" || transType === "cut") {
       this.renderCurrentSlide();

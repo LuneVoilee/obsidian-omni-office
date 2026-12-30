@@ -32,14 +32,20 @@ export class PptxView
 
   private activeSlideIndex = 0;
   private pendingFragment: ViewFragment | null = null;
+  private deepLinkSubpath = "";
   private isSidebarOpen = true;
   private isNotesOpen = false;
   private viewMode: PptxViewMode = "single";
   private transitionOverride: TransitionType | "auto" = "auto";
+  private transitionSpeed: "fast" | "medium" | "slow" = "medium";
+  private showSlideNumberBadge = true;
   private zoomLevel: number | "fit" = "fit";
 
   private dirty = false;
   private saveTimer: number | null = null;
+  private saveChain: Promise<void> = Promise.resolve();
+  private editRevision = 0;
+  private cleaned = true;
 
   private rootEl: HTMLElement | null = null;
   private toolbarEl: HTMLElement | null = null;
@@ -135,25 +141,19 @@ export class PptxView
 
   async onLoadFile(file: TFile): Promise<void> {
     try {
+      if (this.pptxDoc) await this.cleanupSession(true);
+      this.cleaned = false;
+      this.deepLinkSubpath = "";
+      this.editRevision = 0;
+      this.pendingFragment = null;
+      this.readHostDefaults();
+
       const data = await this.app.vault.readBinary(file);
       this.pptxDoc = await PptxDocument.load(data);
       const pres = this.pptxDoc.getPresentation();
 
       this.activeSlideIndex = 0;
       this.dirty = false;
-
-      // Check URL deep link / subpath (e.g. #slide=3)
-      const state = this.leaf.getViewState()?.state as Record<string, unknown> | undefined;
-      const subpath = typeof state?.subpath === "string" ? state.subpath : undefined;
-      if (subpath && subpath.includes("slide=")) {
-        const match = subpath.match(/slide=(\d+)/);
-        if (match) {
-          const targetSlide = parseInt(match[1], 10) - 1;
-          if (targetSlide >= 0 && targetSlide < pres.slides.length) {
-            this.activeSlideIndex = targetSlide;
-          }
-        }
-      }
 
       // Render components
       if (this.sidebarEl) {
@@ -175,7 +175,9 @@ export class PptxView
       this.toolbar.updateSidebarState(this.isSidebarOpen);
       this.toolbar.updateNotesState(this.isNotesOpen);
       this.toolbar.setSaveStatus("saved");
+      this.applyStageSettings();
 
+      this.handleDeepLinkNavigation();
       if (this.pendingFragment) {
         const pending = this.pendingFragment;
         this.pendingFragment = null;
@@ -196,16 +198,108 @@ export class PptxView
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
-    if (this.dirty) await this.saveNow();
+    await this.cleanupSession(true);
     return super.onUnloadFile(file);
   }
 
   async onClose(): Promise<void> {
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
-    if (this.dirty) await this.saveNow();
-    this.stage.destroy();
-    this.slideshow.stop();
+    await this.cleanupSession(true);
+    const base = Object.getPrototypeOf(PptxView.prototype) as { onClose?: () => Promise<void> | void };
+    if (typeof base.onClose === "function") await base.onClose.call(this);
+  }
+
+  /** Read host presentation defaults (view mode, transition, speed, badges). */
+  private readHostDefaults(): void {
+    const hostSettings = this.plugin?.settings;
+    if (!hostSettings) return;
+    const modes: string[] = ["single", "scroll", "grid"];
+    if (modes.includes(hostSettings.pptxDefaultViewMode)) {
+      this.viewMode = hostSettings.pptxDefaultViewMode as PptxViewMode;
+    }
+    const transitions = ["auto", "fade", "push", "wipe", "zoom", "flip", "cut", "none"];
+    if (transitions.includes(hostSettings.pptxDefaultTransition)) {
+      this.transitionOverride = hostSettings.pptxDefaultTransition as TransitionType | "auto";
+    }
+    if (["fast", "medium", "slow"].includes(hostSettings.pptxTransitionSpeed)) {
+      this.transitionSpeed = hostSettings.pptxTransitionSpeed;
+    }
+    if (typeof hostSettings.pptxShowSlideNumberBadge === "boolean") {
+      this.showSlideNumberBadge = hostSettings.pptxShowSlideNumberBadge;
+    }
+  }
+
+  private applyStageSettings(): void {
+    this.stage.setTransitionOverride(this.transitionOverride);
+    this.stage.setTransitionSpeed(this.transitionSpeed);
+    this.stage.setShowSlideNumberBadge(this.showSlideNumberBadge);
+    this.sidebar.setShowSlideNumberBadge(this.showSlideNumberBadge);
+  }
+
+  /** Called by the host after PPTX settings change: apply to this open view. */
+  applyHostSettings(): void {
+    this.readHostDefaults();
+    if (!this.pptxDoc || !this.stageEl) return;
+    this.stage.setViewMode(this.viewMode);
+    this.applyStageSettings();
+    this.toolbar.updateViewMode(this.viewMode);
+    this.refreshSidebarThumbnails();
+  }
+
+  /** Obsidian hands wikilink subpaths (including eState subpaths) to the view here. */
+  setEphemeralState(state: { subpath?: string; [key: string]: unknown } | null | undefined): void {
+    const subpath = typeof state?.subpath === "string" ? state.subpath : "";
+    if (!subpath) return;
+    this.handleSubpath(subpath);
+  }
+
+  private handleSubpath(subpath: string): void {
+    this.deepLinkSubpath = subpath;
+    const match = subpath.match(/(?:slide|page)=(\d+)/i) ?? subpath.match(/^#?(\d+)$/);
+    if (!match) return;
+    const slide = parseInt(match[1], 10);
+    if (Number.isFinite(slide) && slide > 0) {
+      this.applyFragment({ type: "pages", start: slide, end: slide });
+    }
+  }
+
+  private handleDeepLinkNavigation(): void {
+    const state = this.leaf.getViewState();
+    let subpath = (state.state as any)?.subpath || this.deepLinkSubpath || "";
+    const eState = (typeof (this as any).getEphemeralState === "function"
+      ? (this as any).getEphemeralState()
+      : undefined) as { subpath?: string } | undefined;
+    if (!subpath && eState?.subpath) subpath = String(eState.subpath);
+    if (subpath) this.handleSubpath(subpath);
+  }
+
+  private async cleanupSession(flush: boolean): Promise<void> {
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (flush) {
+      if (this.dirty) await this.saveNow();
+      await this.saveChain;
+    }
+    this.cleaned = true;
+    try {
+      this.stage.destroy();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.slideshow.stop();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.toolbar.closeMenus();
+    } catch {
+      /* ignore */
+    }
+    this.pptxDoc = null;
+    this.pendingFragment = null;
+    this.dirty = false;
   }
 
   onResize(): void {
@@ -219,23 +313,41 @@ export class PptxView
   // -------------------------------------------------------------
 
   private requestSave(): void {
+    if (this.cleaned) return;
+    this.editRevision++;
     this.dirty = true;
     this.toolbar.setSaveStatus("unsaved");
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
       void this.saveNow();
     }, 800);
   }
 
-  private async saveNow(): Promise<void> {
+  /** Serialize saves; target file and edit revision are captured at write start. */
+  private saveNow(): Promise<void> {
+    const run = this.saveChain.then(() => this.performSave());
+    this.saveChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async performSave(): Promise<void> {
+    if (this.cleaned) return;
     if (!this.dirty || !this.pptxDoc || !this.file) return;
+    const file = this.file;
+    const doc = this.pptxDoc;
+    const revision = this.editRevision;
     try {
       this.toolbar.setSaveStatus("saving");
-      const bytes = await this.pptxDoc.save();
+      const bytes = await doc.save();
       const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      await this.app.vault.modifyBinary(this.file, arrayBuffer);
-      this.dirty = false;
-      this.toolbar.setSaveStatus("saved");
+      await this.app.vault.modifyBinary(file, arrayBuffer);
+      if (revision === this.editRevision) {
+        this.dirty = false;
+        this.toolbar.setSaveStatus("saved");
+      } else if (!this.cleaned) {
+        this.requestSave();
+      }
     } catch (err: any) {
       console.error("Failed to save PowerPoint presentation:", err);
       new Notice(`Failed to save presentation: ${err?.message || err}`);
@@ -260,6 +372,7 @@ export class PptxView
     }
     const count = this.pptxDoc.getSlideCount();
     const target = Math.max(0, Math.min(count - 1, Math.floor(fragment.start) - 1));
+    this.pendingFragment = null;
     this.goToSlide(target);
   }
 
@@ -325,6 +438,7 @@ export class PptxView
 
   onStartSlideshow(): void {
     if (!this.pptxDoc) return;
+    this.slideshow.setTransitionSpeed(this.transitionSpeed);
     this.slideshow.start(
       this.pptxDoc.getPresentation(),
       this.activeSlideIndex,

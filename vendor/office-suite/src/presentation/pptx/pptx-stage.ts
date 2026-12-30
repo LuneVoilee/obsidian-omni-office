@@ -21,6 +21,8 @@ export class PptxStage {
   private viewMode: PptxViewMode = "single";
   private zoomLevel: number | "fit" = "fit";
   private transitionOverride: TransitionType | "auto" = "auto";
+  private transitionSpeed: "fast" | "medium" | "slow" = "medium";
+  private showSlideNumberBadge = true;
   private isTransitioning = false;
 
   private selectedElementId: string | null = null;
@@ -109,6 +111,20 @@ export class PptxStage {
     this.transitionOverride = t;
   }
 
+  setTransitionSpeed(speed: "fast" | "medium" | "slow"): void {
+    this.transitionSpeed = speed;
+  }
+
+  setShowSlideNumberBadge(show: boolean): void {
+    if (this.showSlideNumberBadge === show) return;
+    this.showSlideNumberBadge = show;
+    if (this.presentation) this.refreshView();
+  }
+
+  private speedFactor(): number {
+    return this.transitionSpeed === "fast" ? 0.55 : this.transitionSpeed === "slow" ? 1.7 : 1;
+  }
+
   goToSlide(newIndex: number, forceInstant = false): void {
     if (!this.presentation) return;
     if (newIndex < 0 || newIndex >= this.presentation.slides.length) return;
@@ -174,7 +190,7 @@ export class PptxStage {
 
     // Render slide canvas
     const slideNode = PptxRenderer.renderSlide(slide, this.presentation, {
-      showSlideNumberBadge: true,
+      showSlideNumberBadge: this.showSlideNumberBadge,
       totalSlides: this.presentation.slides.length,
     });
     slideNode.addClass("office-pptx-active-slide");
@@ -316,6 +332,8 @@ export class PptxStage {
       duration = toSlide.transition.durationMs || 400;
     }
 
+    duration = Math.round(duration * this.speedFactor());
+
     if (transType === "none" || transType === "cut") {
       this.renderSingleSlide(toIndex);
       this.isTransitioning = false;
@@ -332,7 +350,7 @@ export class PptxStage {
 
     // New slide element
     const newSlideEl = PptxRenderer.renderSlide(toSlide, this.presentation, {
-      showSlideNumberBadge: true,
+      showSlideNumberBadge: this.showSlideNumberBadge,
       totalSlides: this.presentation.slides.length,
     });
     newSlideEl.addClass("office-pptx-active-slide");
@@ -413,7 +431,7 @@ export class PptxStage {
 
       // Slide canvas
       const slideNode = PptxRenderer.renderSlide(slide, this.presentation, {
-        showSlideNumberBadge: true,
+        showSlideNumberBadge: this.showSlideNumberBadge,
         totalSlides: this.presentation.slides.length,
       });
       card.appendChild(slideNode);
