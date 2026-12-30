@@ -157,3 +157,40 @@ test("grid renderer exposes source colors as CSS variables without mutating the 
   assert.equal(sheet.cells["0,0"].style.background, "#112233");
   grid.destroy();
 });
+
+test("digit sheet names parse as sheet refs and TODAY returns a serial number", async () => {
+  const parser = await loadSource("vendor/office-suite/src/domain/spreadsheet/formula/parser.ts");
+  const ast = parser.parseFormula("=Q1!A1");
+  assert.equal(ast.kind, "ref");
+  assert.equal(ast.sheet, "Q1");
+  assert.equal(ast.row, 0);
+  assert.equal(ast.col, 0);
+
+  const sheet = spreadsheet.createDefaultSheet("s", "S", 5, 5);
+  const today = spreadsheet.evaluateExpressionStandalone("=TODAY()", sheet);
+  assert.equal(typeof today, "number");
+  assert.equal(spreadsheet.evaluateExpressionStandalone("=TODAY()+7", sheet), today + 7);
+});
+
+test("large ranges keep their size: COUNTIF blanks and INDEX beyond the populated area", () => {
+  const sheet = spreadsheet.createDefaultSheet("s", "S", 5, 5);
+  sheet.cells["0,0"] = { value: 1 };
+  const evalExpr = (formula) => spreadsheet.evaluateExpressionStandalone(formula, sheet, { sheets: [sheet], activeSheetIndex: 0 });
+
+  // Only A1 is populated; all other cells in the range are blank.
+  assert.equal(evalExpr('=COUNTIF(A1:A20000,"")'), 19999);
+  assert.equal(evalExpr('=COUNTIF(A1:A20001,"")'), 20000);
+  assert.equal(evalExpr('=COUNTIF(A1:A10,"")'), 9);
+  assert.equal(evalExpr('=COUNTIF(A1:A20000,">0")'), 1);
+  assert.equal(evalExpr('=COUNTIFS(A1:A20000,"",B1:B20000,"")'), 19999);
+
+  // Whole-column references keep the full range instead of clipping to used cells.
+  const empty = evalExpr("=INDEX(A:A,30000)");
+  assert.notEqual(empty, "#REF!");
+  assert.equal(empty === undefined || empty === null || empty === "" || empty === 0, true, `INDEX blank cell value: ${String(empty)}`);
+  assert.equal(evalExpr("=INDEX(A:A,1)"), 1);
+  assert.equal(evalExpr('=SUM(A:A)'), 1);
+
+  // SUMIF over a sparse large range sums matching populated cells only.
+  assert.equal(evalExpr('=SUMIF(A1:A20000,">0",A1:A20000)'), 1);
+});

@@ -2,9 +2,10 @@ import JSZip from "jszip";
 import {
   WorkbookData,
   SheetData,
+  CellData,
   cellKey,
   a1ToCoord,
-  evaluateSheetFormulas,
+  coordToA1,
   evaluateWorkbookFormulas,
   defaultXlsxService,
   formatCellValue,
@@ -12,17 +13,194 @@ import {
 } from "../../domain/spreadsheet";
 import { XlsxStyleService } from "../../domain/spreadsheet/services/xlsx-style-service";
 import { serialToDateString } from "../../domain/spreadsheet/formula/workbook-evaluator";
+import { escapeXml } from "../../core/utils/xml";
+
+const MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PKG_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /** Format static date cells (no formula) once the workbook is known. */
 function refreshStaticDateFormats(workbook: WorkbookData): void {
+  const date1904 = workbook.date1904 === true;
   for (const sheet of workbook.sheets) {
     for (const key in sheet.cells) {
       const cell = sheet.cells[key];
       if (!cell || cell.formula) continue;
       if (cell.style?.numberFormat === "date" && typeof cell.value === "number") {
-        cell.formatted = serialToDateString(cell.value);
+        cell.formatted = serialToDateString(cell.value, date1904);
       }
     }
+  }
+}
+
+function getParser(): DOMParser {
+  return typeof DOMParser !== "undefined"
+    ? new DOMParser()
+    : new (globalThis as any).DOMParser();
+}
+
+function getSerializer(): XMLSerializer {
+  return typeof XMLSerializer !== "undefined"
+    ? new XMLSerializer()
+    : new (globalThis as any).XMLSerializer();
+}
+
+function serializeXml(doc: Document): string {
+  let out = getSerializer().serializeToString(doc);
+  if (!out.startsWith("<?xml")) {
+    out = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + out;
+  }
+  return out;
+}
+
+/** Resolve a relationship target relative to the `xl/` workbook part. */
+function normalizePartTarget(target: string): string {
+  let t = target.replace(/\\/g, "/");
+  if (t.startsWith("/")) return t.slice(1);
+  const parts = `xl/${t}`.split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return out.join("/");
+}
+
+function copyAttributes(target: Element, source: Element | null, skip: Set<string>): void {
+  if (!source || !source.attributes) return;
+  for (let i = 0; i < source.attributes.length; i++) {
+    const attr = source.attributes.item(i);
+    if (!attr || skip.has(attr.name)) continue;
+    try {
+      target.setAttribute(attr.name, attr.value);
+    } catch {
+      /* skip namespace-declaring attributes */
+    }
+  }
+}
+
+function localNameOf(el: Element): string {
+  return el.localName || (el.nodeName || "").split(":").pop() || "";
+}
+
+/** True when a formula-result string is an Excel error code (#REF!, #N/A, ...). */
+function isErrorLiteral(value: string): boolean {
+  return /^#[A-Z0-9\/]+[!?]$/.test(value);
+}
+
+/** Deep-enough clone of a cell for edit-baseline comparisons. */
+function cloneCell(cell: CellData): CellData {
+  return {
+    ...cell,
+    ...(cell.style ? { style: { ...cell.style } } : {}),
+  };
+}
+
+function cloneSheet(sheet: SheetData): SheetData {
+  const cells: Record<string, CellData> = {};
+  for (const key in sheet.cells) {
+    const cell = sheet.cells[key];
+    if (cell) cells[key] = cloneCell(cell);
+  }
+  return {
+    ...sheet,
+    cells,
+    colWidths: { ...sheet.colWidths },
+    rowHeights: { ...sheet.rowHeights },
+    ...(sheet.merges ? { merges: sheet.merges.map((m) => ({ ...m })) } : {}),
+  };
+}
+
+/** Stable signature of the editable fields of a cell (formatted is derived). */
+function cellSignature(cell: CellData | undefined): string {
+  if (!cell) return "";
+  return JSON.stringify([cell.value, cell.formula ?? null, cell.style ?? null, cell.rawStyleIndex ?? null]);
+}
+
+function cellUnchanged(current: CellData | undefined, baseline: CellData | undefined): boolean {
+  if (!current && !baseline) return true;
+  if (!current || !baseline) return false;
+  return cellSignature(current) === cellSignature(baseline);
+}
+
+interface SheetMeta {
+  name: string;
+  rId: string;
+  sheetId: number;
+  path: string;
+  kind: "worksheet" | "unsupported";
+  root: Element | null;
+}
+
+/** Appends new shared strings while keeping original rich-text `<si>` entries intact. */
+class SharedStringsPatcher {
+  private doc: Document | null;
+  private root: Element | null;
+  private texts: string[] = [];
+  private indexByText = new Map<string, number>();
+  private refs = 0;
+  private changed = false;
+  private hadDocument: boolean;
+
+  constructor(doc: Document | null, texts: string[]) {
+    this.doc = doc;
+    this.hadDocument = doc !== null;
+    this.root = doc ? doc.documentElement : null;
+    this.texts = texts.slice();
+    for (let i = 0; i < texts.length; i++) {
+      if (!this.indexByText.has(texts[i])) this.indexByText.set(texts[i], i);
+    }
+  }
+
+  hasDocument(): boolean {
+    return this.doc !== null;
+  }
+
+  getRefs(): number {
+    return this.refs;
+  }
+
+  getTexts(): string[] {
+    return this.texts;
+  }
+
+  getIndex(text: string): number {
+    this.refs++;
+    const existing = this.indexByText.get(text);
+    if (existing !== undefined) return existing;
+    if (!this.doc) {
+      this.doc = getParser().parseFromString(
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sst xmlns="${MAIN_NS}" count="0" uniqueCount="0"/>`,
+        "application/xml"
+      );
+      this.root = this.doc.documentElement;
+    }
+    const si = this.doc.createElementNS(MAIN_NS, "si");
+    const t = this.doc.createElementNS(MAIN_NS, "t");
+    if (/^\s|\s$|\n/.test(text)) t.setAttribute("xml:space", "preserve");
+    t.appendChild(this.doc.createTextNode(text));
+    si.appendChild(t);
+    this.root!.appendChild(si);
+    const idx = this.texts.length;
+    this.texts.push(text);
+    this.indexByText.set(text, idx);
+    this.changed = true;
+    return idx;
+  }
+
+  /** True when the shared-strings part must be written back to the zip. */
+  needsWrite(): boolean {
+    return this.changed || (!this.hadDocument && this.refs > 0);
+  }
+
+  serialize(totalRefs: number): string {
+    if (this.root) {
+      const unique = this.root.getElementsByTagName("si").length || this.texts.length;
+      this.root.setAttribute("count", String(Math.max(totalRefs, unique)));
+      this.root.setAttribute("uniqueCount", String(unique));
+    }
+    return serializeXml(this.doc!);
   }
 }
 
@@ -31,6 +209,16 @@ export class XlsxDocument {
   private workbookData: WorkbookData;
   private styleService: XlsxStyleService;
   private originalWsDocs: Map<string, Document>;
+  private sheetsMeta: SheetMeta[] = [];
+  /** Loaded state per sheet id: cells whose content still matches are written verbatim. */
+  private baselineById = new Map<string, SheetData>();
+  private wbDoc: Document | null = null;
+  private wbRelsDoc: Document | null = null;
+  private sstDoc: Document | null = null;
+  private sstTexts: string[] = [];
+  private stylesDoc: Document | null = null;
+  private contentTypesDoc: Document | null = null;
+  private readOnlyReasons: string[] = [];
 
   private constructor(
     zip: JSZip,
@@ -44,27 +232,27 @@ export class XlsxDocument {
     this.originalWsDocs = originalWsDocs;
   }
 
-  static async load(bytes: ArrayBuffer): Promise<XlsxDocument> {
+  static async load(bytes: ArrayBuffer | Uint8Array): Promise<XlsxDocument> {
     const zip = await JSZip.loadAsync(bytes);
-    const parser =
-      typeof DOMParser !== "undefined"
-        ? new DOMParser()
-        : new (globalThis as any).DOMParser();
+    const parser = getParser();
 
-    // 0. Parse Styles Table
+    // 0. Styles Table
     let styleService = new XlsxStyleService();
+    let stylesDoc: Document | null = null;
     const stylesFile = zip.file("xl/styles.xml");
     if (stylesFile) {
       const stylesXml = await stylesFile.async("text");
+      stylesDoc = parser.parseFromString(stylesXml, "application/xml");
       styleService = new XlsxStyleService(stylesXml);
     }
 
     // 1. Shared Strings Table
     const sharedStrings: string[] = [];
+    let sstDoc: Document | null = null;
     const sstFile = zip.file("xl/sharedStrings.xml");
     if (sstFile) {
       const sstXml = await sstFile.async("text");
-      const sstDoc = parser.parseFromString(sstXml, "application/xml");
+      sstDoc = parser.parseFromString(sstXml, "application/xml");
       const siNodes = sstDoc.getElementsByTagName("si");
       for (let i = 0; i < siNodes.length; i++) {
         const tNodes = siNodes[i].getElementsByTagName("t");
@@ -84,37 +272,46 @@ export class XlsxDocument {
     const wbXml = await wbFile.async("text");
     const wbDoc = parser.parseFromString(wbXml, "application/xml");
 
-    // Rel map
     const relsFile = zip.file("xl/_rels/workbook.xml.rels");
-    const relMap: Record<string, string> = {};
+    let wbRelsDoc: Document | null = null;
+    const relByPath: Record<string, string> = {};
     if (relsFile) {
       const relsXml = await relsFile.async("text");
-      const relsDoc = parser.parseFromString(relsXml, "application/xml");
-      const relNodes = relsDoc.getElementsByTagName("Relationship");
+      wbRelsDoc = parser.parseFromString(relsXml, "application/xml");
+      const relNodes = wbRelsDoc.getElementsByTagName("Relationship");
       for (let i = 0; i < relNodes.length; i++) {
         const id = relNodes[i].getAttribute("Id");
         const target = relNodes[i].getAttribute("Target");
-        if (id && target) relMap[id] = target.replace(/^xl\//, "").replace(/^\//, "");
+        if (id && target) {
+          relByPath[id] = normalizePartTarget(target);
+        }
       }
+    }
+
+    const workbookPr = wbDoc.getElementsByTagName("workbookPr")[0];
+    const date1904Attr = workbookPr?.getAttribute("date1904");
+    const date1904 = date1904Attr === "1" || date1904Attr === "true";
+
+    let activeSheetIndex = 0;
+    const wbView = wbDoc.getElementsByTagName("workbookView")[0];
+    if (wbView) {
+      const activeTab = parseInt(wbView.getAttribute("activeTab") || "0", 10);
+      if (Number.isFinite(activeTab) && activeTab >= 0) activeSheetIndex = activeTab;
     }
 
     const sheetNodes = wbDoc.getElementsByTagName("sheet");
     const sheets: SheetData[] = [];
+    const sheetMetas: SheetMeta[] = [];
     const originalWsDocs = new Map<string, Document>();
+    const readOnlyReasons: string[] = [];
 
     for (let i = 0; i < sheetNodes.length; i++) {
       const sNode = sheetNodes[i];
       const name = sNode.getAttribute("name") || `Sheet${i + 1}`;
-      const rId = sNode.getAttribute("r:id") || sNode.getAttribute("id") || `rId${i + 1}`;
-      let targetPath = relMap[rId] || `worksheets/sheet${i + 1}.xml`;
+      const rId = sNode.getAttributeNS(REL_NS, "id") || sNode.getAttribute("r:id") || sNode.getAttribute("id") || `rId${i + 1}`;
+      let targetPath = relByPath[rId] || `xl/worksheets/sheet${i + 1}.xml`;
       if (!targetPath.startsWith("xl/")) targetPath = `xl/${targetPath}`;
-
-      const wsFile = zip.file(targetPath);
-      if (!wsFile) continue;
-
-      const wsXml = await wsFile.async("text");
-      const wsDoc = parser.parseFromString(wsXml, "application/xml");
-      originalWsDocs.set(targetPath, wsDoc);
+      const sheetIdAttr = parseInt(sNode.getAttribute("sheetId") || String(i + 1), 10);
 
       const sheetData: SheetData = {
         id: `sheet_${i + 1}`,
@@ -126,6 +323,48 @@ export class XlsxDocument {
         rowHeights: {},
         merges: [],
       };
+
+      const wsFile = zip.file(targetPath);
+      if (!wsFile) {
+        readOnlyReasons.push(`工作表“${name}”的数据文件缺失`);
+        sheetMetas.push({
+          name,
+          rId,
+          sheetId: Number.isFinite(sheetIdAttr) ? sheetIdAttr : i + 1,
+          path: targetPath,
+          kind: "unsupported",
+          root: null,
+        });
+        sheets.push(sheetData);
+        continue;
+      }
+
+      const wsXml = await wsFile.async("text");
+      const wsDoc = parser.parseFromString(wsXml, "application/xml");
+      const root = wsDoc.documentElement;
+      const rootKind = localNameOf(root);
+      const isWorksheet = rootKind === "worksheet";
+      if (!isWorksheet) {
+        // chartsheet / dialogsheet / macrosheet: our editor only understands
+        // cell grids and would destroy the part, so the workbook stays read-only.
+        readOnlyReasons.push(`工作表“${name}”不是普通单元格工作表 (${rootKind})`);
+      } else {
+        originalWsDocs.set(targetPath, wsDoc);
+      }
+
+      sheetMetas.push({
+        name,
+        rId,
+        sheetId: Number.isFinite(sheetIdAttr) ? sheetIdAttr : i + 1,
+        path: targetPath,
+        kind: isWorksheet ? "worksheet" : "unsupported",
+        root: isWorksheet ? root : null,
+      });
+
+      if (!isWorksheet) {
+        sheets.push(sheetData);
+        continue;
+      }
 
       // Col widths
       const colNodes = wsDoc.getElementsByTagName("col");
@@ -165,7 +404,7 @@ export class XlsxDocument {
 
           if (coord.col > maxCol) maxCol = coord.col;
 
-          const cellType = cEl.getAttribute("t"); // "s" (shared string), "b" (boolean), "str" (formula string)
+          const cellType = cEl.getAttribute("t"); // "s", "b", "str", "e", "inlineStr", ...
           const sAttr = cEl.getAttribute("s");
           let style: CellStyle | undefined;
           let rawStyleIndex: number | undefined;
@@ -184,8 +423,14 @@ export class XlsxDocument {
           let formula: string | undefined;
           let value: string | number | boolean | null = null;
 
-          if (fEl && fEl.textContent) {
-            formula = `=${fEl.textContent.trim()}`;
+          if (fEl) {
+            const fType = fEl.getAttribute("t");
+            if (fType === "shared" || fType === "array" || fType === "dataTable") {
+              readOnlyReasons.push(`工作表“${name}”包含共享/数组公式`);
+            }
+            if (fEl.textContent) {
+              formula = `=${fEl.textContent.trim()}`;
+            }
           }
 
           if (vEl && vEl.textContent !== null) {
@@ -194,7 +439,11 @@ export class XlsxDocument {
               const strIdx = parseInt(rawVal, 10);
               value = sharedStrings[strIdx] ?? "";
             } else if (cellType === "b") {
-              value = rawVal === "1";
+              value = rawVal === "1" || rawVal === "true";
+            } else if (cellType === "str" || cellType === "e") {
+              // Cached formula results must stay strings, even when the text
+              // looks numeric (e.g. ="123" or #REF!).
+              value = rawVal;
             } else {
               const num = Number(rawVal);
               value = isNaN(num) ? rawVal : num;
@@ -257,20 +506,47 @@ export class XlsxDocument {
         rowHeights: {},
       });
     }
+    if (activeSheetIndex >= sheets.length) activeSheetIndex = 0;
 
     const workbook: WorkbookData = {
       sheets,
-      activeSheetIndex: 0,
+      activeSheetIndex,
+      ...(date1904 ? { date1904: true } : {}),
     };
     // Evaluate after every sheet is parsed so cross-sheet references resolve.
     evaluateWorkbookFormulas(workbook);
     refreshStaticDateFormats(workbook);
 
-    return new XlsxDocument(zip, workbook, styleService, originalWsDocs);
+    let contentTypesDoc: Document | null = null;
+    const ctFile = zip.file("[Content_Types].xml");
+    if (ctFile) {
+      contentTypesDoc = parser.parseFromString(await ctFile.async("text"), "application/xml");
+    }
+
+    const instance = new XlsxDocument(zip, workbook, styleService, originalWsDocs);
+    instance.sheetsMeta = sheetMetas;
+    instance.wbDoc = wbDoc;
+    instance.wbRelsDoc = wbRelsDoc;
+    instance.sstDoc = sstDoc;
+    instance.sstTexts = sharedStrings;
+    instance.stylesDoc = stylesDoc;
+    instance.contentTypesDoc = contentTypesDoc;
+    instance.readOnlyReasons = readOnlyReasons;
+    for (const s of sheets) instance.baselineById.set(s.id, cloneSheet(s));
+    return instance;
   }
 
   getWorkbookData(): WorkbookData {
     return this.workbookData;
+  }
+
+  /** Non-empty when the file contains structures we cannot rewrite safely. */
+  getReadOnlyReasons(): string[] {
+    return this.readOnlyReasons.slice();
+  }
+
+  isReadOnly(): boolean {
+    return this.readOnlyReasons.length > 0;
   }
 
   static createEmpty(): XlsxDocument {
@@ -296,33 +572,29 @@ export class XlsxDocument {
   }
 
   async save(data: WorkbookData): Promise<ArrayBuffer> {
-    this.workbookData = data;
-    const zip = this.zip;
-
-    const bundle = defaultXlsxService.buildXmlBundle(
-      data,
-      this.styleService,
-      this.originalWsDocs
-    );
-
-    // 1. Worksheets
-    for (const ws of bundle.worksheets) {
-      zip.file(ws.path, ws.xml);
+    if (this.readOnlyReasons.length > 0) {
+      throw new Error(
+        `This workbook was opened read-only (${this.readOnlyReasons[0]}) and cannot be saved safely.`
+      );
     }
+    this.workbookData = data;
+    if (!this.wbDoc || !this.wbRelsDoc) {
+      return this.saveFresh(data);
+    }
+    return this.savePatched(data);
+  }
 
-    // 2. Shared Strings
+  /** Brand-new package (XlsxDocument.createEmpty): full bundle from scratch. */
+  private async saveFresh(data: WorkbookData): Promise<ArrayBuffer> {
+    const zip = this.zip;
+    const bundle = defaultXlsxService.buildXmlBundle(data, this.styleService, this.originalWsDocs);
+
+    for (const ws of bundle.worksheets) zip.file(ws.path, ws.xml);
     zip.file("xl/sharedStrings.xml", bundle.sharedStringsXml);
-
-    // 3. Workbook
     zip.file("xl/workbook.xml", bundle.workbookXml);
-
-    // 4. Relationships
     zip.file("xl/_rels/workbook.xml.rels", bundle.relationshipsXml);
-
-    // 5. Styles
     zip.file("xl/styles.xml", bundle.stylesXml);
 
-    // 6. Base Content_Types and relationships if missing
     if (!zip.file("[Content_Types].xml")) {
       zip.file(
         "[Content_Types].xml",
@@ -336,7 +608,6 @@ export class XlsxDocument {
 </Types>`
       );
     }
-
     if (!zip.file("_rels/.rels")) {
       zip.file(
         "_rels/.rels",
@@ -346,7 +617,628 @@ export class XlsxDocument {
 </Relationships>`
       );
     }
+    return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+  }
+
+  /**
+   * Patch the original package in place: only cell rows/cols/merges inside
+   * existing worksheets, plus explicit parts that actually changed. The
+   * workbook part (date1904, definedNames, bookViews), relationships (theme,
+   * calcChain, external links), untouched style tables and every unsupported
+   * worksheet element (drawings, conditional formats, hyperlinks, ...) are
+   * carried over verbatim.
+   */
+  private async savePatched(data: WorkbookData): Promise<ArrayBuffer> {
+    const zip = this.zip;
+    const wbDoc = this.wbDoc!;
+    const relsDoc = this.wbRelsDoc!;
+    evaluateWorkbookFormulas(data);
+
+    const addedParts: string[] = [];
+    const removedParts: string[] = [];
+    const sharedStrings = new SharedStringsPatcher(this.sstDoc, this.sstTexts);
+    let stringRefs = 0;
+    const styleService = this.styleService;
+
+    // --- worksheets ---------------------------------------------------------
+    const nextPaths = (): string => {
+      let n = this.sheetsMeta.length + 1;
+      for (;;) {
+        const candidate = `xl/worksheets/sheet${n}.xml`;
+        if (!zip.file(candidate) && !this.sheetsMeta.some((m) => m.path === candidate)) return candidate;
+        n++;
+      }
+    };
+
+    const sheetNodes = Array.from(wbDoc.getElementsByTagName("sheet"));
+    const sheetsEl = wbDoc.getElementsByTagName("sheets")[0];
+    const relRoot = relsDoc.documentElement;
+    let maxSheetId = 0;
+    let maxRelNum = 0;
+    for (const meta of this.sheetsMeta) if (meta.sheetId > maxSheetId) maxSheetId = meta.sheetId;
+    for (const node of sheetNodes) {
+      const v = parseInt(node.getAttribute("sheetId") || "0", 10);
+      if (v > maxSheetId) maxSheetId = v;
+    }
+    const relNodesAll = relsDoc.getElementsByTagName("Relationship");
+    for (let i = 0; i < relNodesAll.length; i++) {
+      const id = relNodesAll[i].getAttribute("Id") || "";
+      const m = /^rId(\d+)$/.exec(id);
+      if (m) maxRelNum = Math.max(maxRelNum, parseInt(m[1], 10));
+    }
+
+    for (let i = 0; i < data.sheets.length; i++) {
+      const sheet = data.sheets[i];
+      const meta = this.sheetsMeta[i];
+      if (meta && meta.kind === "worksheet") {
+        const origDoc = this.originalWsDocs.get(meta.path);
+        if (!origDoc) {
+          // Never silently skip a worksheet that is present in workbook.xml:
+          // the previous save would report success while leaving stale content.
+          throw new Error(
+            `Cannot save workbook: worksheet part "${meta.path}" for sheet "${sheet.name}" is missing.`
+          );
+        }
+        if (sheetNodes[i]) sheetNodes[i].setAttribute("name", sheet.name);
+        const before = sharedStrings.getRefs();
+        const xml = this.patchWorksheet(
+          origDoc,
+          sheet,
+          styleService,
+          sharedStrings,
+          this.baselineById.get(sheet.id)
+        );
+        stringRefs += sharedStrings.getRefs() - before;
+        zip.file(meta.path, xml);
+      } else if (!meta) {
+        // New sheet inserted through the sheet tab bar.
+        const path = nextPaths();
+        const rId = `rId${++maxRelNum}`;
+        const sheetId = ++maxSheetId;
+        const before = sharedStrings.getRefs();
+        const wsDoc = this.buildNewWorksheetDoc(sheet, styleService, sharedStrings);
+        stringRefs += sharedStrings.getRefs() - before;
+        zip.file(path, serializeXml(wsDoc));
+        addedParts.push(path);
+        const rel = relsDoc.createElement("Relationship");
+        rel.setAttribute("Id", rId);
+        rel.setAttribute("Type", `${PKG_REL_TYPE}/worksheet`);
+        rel.setAttribute("Target", path.replace(/^xl\//, ""));
+        relRoot.appendChild(rel);
+        const sheetEl = wbDoc.createElementNS(MAIN_NS, "sheet");
+        sheetEl.setAttribute("name", sheet.name);
+        sheetEl.setAttribute("sheetId", String(sheetId));
+        sheetEl.setAttributeNS(REL_NS, "r:id", rId);
+        sheetsEl.appendChild(sheetEl);
+        // Register the new worksheet DOM as the source for the next save;
+        // otherwise a second save in the same session skipped it entirely.
+        this.originalWsDocs.set(path, wsDoc);
+        this.sheetsMeta.push({
+          name: sheet.name,
+          rId,
+          sheetId,
+          path,
+          kind: "worksheet",
+          root: wsDoc.documentElement,
+        });
+      }
+    }
+
+    // Sheets removed (e.g. undo of "add sheet"): drop sheet node + relationship.
+    for (let i = data.sheets.length; i < this.sheetsMeta.length; i++) {
+      const meta = this.sheetsMeta[i];
+      const sheetNode = sheetNodes[i];
+      if (sheetNode && sheetNode.parentNode) {
+        sheetNode.parentNode.removeChild(sheetNode);
+      }
+      for (let r = 0; r < relNodesAll.length; r++) {
+        const rel = relNodesAll[r];
+        if (rel.getAttribute("Id") === meta.rId && rel.parentNode) {
+          rel.parentNode.removeChild(rel);
+        }
+      }
+      if (meta.kind === "worksheet") {
+        zip.remove(meta.path);
+        removedParts.push(meta.path);
+      }
+    }
+    if (this.sheetsMeta.length > data.sheets.length) {
+      this.sheetsMeta.length = data.sheets.length;
+      this.originalWsDocs.forEach((_, p) => {
+        if (!this.sheetsMeta.some((m) => m.path === p)) this.originalWsDocs.delete(p);
+      });
+    }
+
+    // --- shared strings -----------------------------------------------------
+    const sstPath = "xl/sharedStrings.xml";
+    const hadSstFile = !!zip.file(sstPath);
+    if (sharedStrings.needsWrite()) {
+      zip.file(sstPath, sharedStrings.serialize(stringRefs));
+      if (!hadSstFile) {
+        addedParts.push(sstPath);
+        this.ensureWorkbookRel(relsDoc, "sharedStrings", "sharedStrings.xml", ++maxRelNum);
+      }
+    }
+
+    // --- styles -------------------------------------------------------------
+    const hadStylesFile = !!zip.file("xl/styles.xml");
+    if (styleService.hasChanges()) {
+      zip.file("xl/styles.xml", this.fixStylesXml(styleService.toXml()));
+      if (!hadStylesFile) {
+        addedParts.push("xl/styles.xml");
+        this.ensureWorkbookRel(relsDoc, "styles", "styles.xml", ++maxRelNum);
+      }
+    }
+
+    // --- workbook + rels + content types -----------------------------------
+    zip.file("xl/workbook.xml", serializeXml(wbDoc));
+    zip.file("xl/_rels/workbook.xml.rels", serializeXml(relsDoc));
+
+    if (addedParts.length || removedParts.length) {
+      this.patchContentTypes(addedParts, removedParts);
+    }
+
+    // Refresh the edit baseline: subsequent saves in this session compare
+    // against what was actually written to disk.
+    this.baselineById.clear();
+    for (const s of data.sheets) this.baselineById.set(s.id, cloneSheet(s));
 
     return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+  }
+
+  private fixStylesXml(xml: string): string {
+    // The original cellStyleXfs entries are preserved by XlsxStyleService;
+    // only repair the degenerate count=0 output of a synthetic style table.
+    if (/<cellStyleXfs\b[^>]*count="0"/.test(xml) || /<cellStyleXfs\b[^>]*\/>/.test(xml)) {
+      return xml.replace(
+        /<cellStyleXfs\b[^>]*\/>|<cellStyleXfs\b[^>]*>[\s\S]*?<\/cellStyleXfs>/,
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+      );
+    }
+    return xml;
+  }
+
+  private ensureWorkbookRel(relsDoc: Document, typeSuffix: string, target: string, nextId: number): void {
+    const relNodes = relsDoc.getElementsByTagName("Relationship");
+    for (let i = 0; i < relNodes.length; i++) {
+      const type = relNodes[i].getAttribute("Type") || "";
+      if (type.endsWith("/" + typeSuffix)) return;
+    }
+    const rel = relsDoc.createElement("Relationship");
+    rel.setAttribute("Id", `rId${nextId}`);
+    rel.setAttribute("Type", `${PKG_REL_TYPE}/${typeSuffix}`);
+    rel.setAttribute("Target", target);
+    relsDoc.documentElement.appendChild(rel);
+  }
+
+  private ensureContentTypeOverride(partName: string, contentType: string): void {
+    const doc = this.contentTypesDoc;
+    if (!doc) return;
+    const types = doc.documentElement;
+    if (!types) return;
+    const overrides = doc.getElementsByTagName("Override");
+    for (let i = 0; i < overrides.length; i++) {
+      if (overrides[i].getAttribute("PartName") === partName) return;
+    }
+    const el = doc.createElementNS(types.namespaceURI || "http://schemas.openxmlformats.org/package/2006/content-types", "Override");
+    el.setAttribute("PartName", partName);
+    el.setAttribute("ContentType", contentType);
+    types.appendChild(el);
+  }
+
+  private patchContentTypes(addedParts: string[], removedParts: string[]): void {
+    const doc = this.contentTypesDoc;
+    if (!doc) return;
+    const types = doc.documentElement;
+    if (!types) return;
+    for (const part of addedParts) {
+      if (part === "xl/sharedStrings.xml") {
+        this.ensureContentTypeOverride("/" + part, "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml");
+      } else if (part === "xl/styles.xml") {
+        this.ensureContentTypeOverride("/" + part, "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml");
+      } else if (part.startsWith("xl/worksheets/")) {
+        this.ensureContentTypeOverride("/" + part, "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml");
+      }
+    }
+    for (const part of removedParts) {
+      const overrides = doc.getElementsByTagName("Override");
+      for (let i = 0; i < overrides.length; i++) {
+        if (overrides[i].getAttribute("PartName") === "/" + part) {
+          overrides[i].parentNode?.removeChild(overrides[i]);
+          break;
+        }
+      }
+    }
+    this.zip.file("[Content_Types].xml", serializeXml(doc));
+  }
+
+  // -------------------------------------------------------------------------
+  // Worksheet patching
+  // -------------------------------------------------------------------------
+
+  private patchWorksheet(
+    wsDoc: Document,
+    sheet: SheetData,
+    styleService: XlsxStyleService,
+    sharedStrings: SharedStringsPatcher,
+    baseline?: SheetData
+  ): string {
+    const root = wsDoc.documentElement;
+    const oldSheetData = wsDoc.getElementsByTagName("sheetData")[0];
+
+    // Index original rows / cells for attribute preservation.
+    const origRows = new Map<number, Element>();
+    const origCells = new Map<string, Element>();
+    const origRowCellKeys = new Map<number, string[]>();
+    let minRow = Infinity;
+    let minCol = Infinity;
+    if (oldSheetData) {
+      const rowNodes = oldSheetData.getElementsByTagName("row");
+      for (let r = 0; r < rowNodes.length; r++) {
+        const rowEl = rowNodes[r];
+        const rowIdx = parseInt(rowEl.getAttribute("r") || "", 10) - 1;
+        if (!Number.isFinite(rowIdx) || rowIdx < 0) continue;
+        origRows.set(rowIdx, rowEl);
+        const cNodes = rowEl.getElementsByTagName("c");
+        const rowKeys: string[] = [];
+        for (let j = 0; j < cNodes.length; j++) {
+          const ref = cNodes[j].getAttribute("r");
+          const coord = ref ? a1ToCoord(ref) : null;
+          if (!coord) continue;
+          if (coord.row < minRow) minRow = coord.row;
+          if (coord.col < minCol) minCol = coord.col;
+          const key = cellKey(coord.row, coord.col);
+          origCells.set(key, cNodes[j]);
+          rowKeys.push(key);
+        }
+        origRowCellKeys.set(rowIdx, rowKeys);
+      }
+    }
+
+    const baselineCells = baseline?.cells ?? {};
+
+    // Group current cells by row.
+    const rowMap = new Map<
+      number,
+      { col: number; cell: CellData; styleIdx: number; unchanged: boolean }[]
+    >();
+    let maxRow = -1;
+    let maxCol = -1;
+    for (const key in sheet.cells) {
+      const comma = key.indexOf(",");
+      if (comma <= 0) continue;
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      const cell = sheet.cells[key];
+      if (!cell || !Number.isFinite(r) || !Number.isFinite(c)) continue;
+      if (
+        cell.value === undefined &&
+        !cell.formula &&
+        !(cell.style && Object.keys(cell.style).length > 0) &&
+        cell.rawStyleIndex === undefined
+      ) {
+        continue;
+      }
+      // Only allocate a style index for cells that actually changed; an
+      // untouched cell keeps its original XML and style reference verbatim.
+      const unchanged =
+        !!origCells.get(key) && cellUnchanged(cell, baselineCells[key]);
+      const styleIdx = unchanged
+        ? 0
+        : styleService.getOrCreateStyleIndex(cell.style, cell.rawStyleIndex);
+      if (!rowMap.has(r)) rowMap.set(r, []);
+      rowMap.get(r)!.push({ col: c, cell, styleIdx, unchanged });
+      if (r > maxRow) maxRow = r;
+      if (c > maxCol) maxCol = c;
+    }
+
+    // --- sheetData ----------------------------------------------------------
+    const newSheetData = wsDoc.createElementNS(MAIN_NS, "sheetData");
+    const rowSet = new Set<number>();
+    for (const r of rowMap.keys()) rowSet.add(r);
+    for (const r of origRows.keys()) rowSet.add(r);
+    for (const k of Object.keys(sheet.rowHeights)) {
+      const r = parseInt(k, 10);
+      if (Number.isFinite(r)) rowSet.add(r);
+    }
+    const sortedRows = Array.from(rowSet).sort((a, b) => a - b);
+
+    for (const r of sortedRows) {
+      const cols = (rowMap.get(r) ?? []).sort((a, b) => a.col - b.col);
+      const origRow = origRows.get(r) ?? null;
+      const px = sheet.rowHeights[r];
+      const origHt = origRow?.getAttribute("ht") ?? null;
+      const heightUnchanged =
+        px === undefined
+          ? origHt === null
+          : origHt !== null && Math.round(parseFloat(origHt) * 1.33) === px;
+
+      // Keep the original row node verbatim whenever its height and every
+      // cell are unchanged: unknown attributes, rich text runs and inline
+      // strings all survive untouched.
+      if (origRow && heightUnchanged) {
+        const originalKeys = origRowCellKeys.get(r) ?? [];
+        const currentKeys = new Set(cols.map((item) => cellKey(r, item.col)));
+        const sameCells =
+          originalKeys.length === currentKeys.size &&
+          originalKeys.every((k) => currentKeys.has(k)) &&
+          cols.every((item) => item.unchanged);
+        if (sameCells) {
+          newSheetData.appendChild(wsDoc.importNode(origRow, true));
+          continue;
+        }
+      }
+
+      const rowEl = wsDoc.createElementNS(MAIN_NS, "row");
+      rowEl.setAttribute("r", String(r + 1));
+      if (origRow) {
+        copyAttributes(rowEl, origRow, new Set(["r", "ht", "customHeight", "spans"]));
+      }
+      // Re-apply r after copied attrs (r was skipped; explicit for new rows).
+      if (px !== undefined) {
+        if (origRow && origHt !== null && Math.round(parseFloat(origHt) * 1.33) === px) {
+          rowEl.setAttribute("ht", origHt);
+          const ch = origRow.getAttribute("customHeight");
+          if (ch !== null && ch !== undefined) rowEl.setAttribute("customHeight", ch);
+        } else {
+          rowEl.setAttribute("ht", (px / 1.33).toFixed(2));
+          rowEl.setAttribute("customHeight", "1");
+        }
+      }
+      for (const item of cols) {
+        const key = cellKey(r, item.col);
+        const origCell = origCells.get(key) ?? null;
+        if (item.unchanged && origCell) {
+          // Untouched cell: preserve <c> and all children (inlineStr runs,
+          // static error values, formula caches, unknown attributes).
+          rowEl.appendChild(wsDoc.importNode(origCell, true));
+        } else {
+          rowEl.appendChild(
+            this.buildCell(wsDoc, r, item.col, item.cell, item.styleIdx, sharedStrings, origCell)
+          );
+        }
+      }
+      newSheetData.appendChild(rowEl);
+    }
+
+    if (oldSheetData && oldSheetData.parentNode) {
+      oldSheetData.parentNode.replaceChild(newSheetData, oldSheetData);
+    } else if (root) {
+      root.appendChild(newSheetData);
+    }
+
+    // --- dimension ----------------------------------------------------------
+    const dimension = wsDoc.getElementsByTagName("dimension")[0];
+    if (dimension) {
+      if (maxRow >= 0 && maxCol >= 0) {
+        const loR = Number.isFinite(minRow) ? Math.min(minRow, 0) : 0;
+        const loC = Number.isFinite(minCol) ? Math.min(minCol, 0) : 0;
+        dimension.setAttribute(
+          "ref",
+          `${coordToA1(loR, loC)}:${coordToA1(maxRow, maxCol)}`
+        );
+      }
+    }
+
+    // --- cols ---------------------------------------------------------------
+    this.patchCols(wsDoc, sheet);
+
+    // --- mergeCells ---------------------------------------------------------
+    this.patchMerges(wsDoc, sheet);
+
+    return serializeXml(wsDoc);
+  }
+
+  private buildCell(
+    wsDoc: Document,
+    r: number,
+    c: number,
+    cell: CellData,
+    styleIdx: number,
+    sharedStrings: SharedStringsPatcher,
+    origCell: Element | null
+  ): Element {
+    const cEl = wsDoc.createElementNS(MAIN_NS, "c");
+    cEl.setAttribute("r", coordToA1(r, c));
+    if (origCell) copyAttributes(cEl, origCell, new Set(["r", "t", "s"]));
+    if (styleIdx !== undefined && styleIdx !== 0) cEl.setAttribute("s", String(styleIdx));
+
+    const formula = cell.formula && cell.formula.startsWith("=") ? cell.formula.slice(1) : "";
+    if (formula) {
+      const fEl = wsDoc.createElementNS(MAIN_NS, "f");
+      fEl.appendChild(wsDoc.createTextNode(formula));
+      cEl.appendChild(fEl);
+    }
+
+    const value = cell.value;
+    const hasValue = value !== undefined && value !== null;
+    const appendValue = (kind: "s" | "str" | "e" | "b" | "n", text: string): void => {
+      if (kind !== "n") cEl.setAttribute("t", kind);
+      const vEl = wsDoc.createElementNS(MAIN_NS, "v");
+      vEl.appendChild(wsDoc.createTextNode(text));
+      cEl.appendChild(vEl);
+    };
+
+    if (formula) {
+      if (hasValue) {
+        if (typeof value === "string") {
+          if (isErrorLiteral(value)) appendValue("e", value);
+          else appendValue("str", value);
+        } else if (typeof value === "boolean") {
+          appendValue("b", value ? "1" : "0");
+        } else {
+          cEl.setAttribute("t", "n");
+          cEl.removeAttribute("t");
+          const vEl = wsDoc.createElementNS(MAIN_NS, "v");
+          vEl.appendChild(wsDoc.createTextNode(String(value)));
+          cEl.appendChild(vEl);
+        }
+      }
+    } else if (hasValue) {
+      if (typeof value === "string") {
+        const idx = sharedStrings.getIndex(value);
+        cEl.setAttribute("t", "s");
+        const vEl = wsDoc.createElementNS(MAIN_NS, "v");
+        vEl.appendChild(wsDoc.createTextNode(String(idx)));
+        cEl.appendChild(vEl);
+      } else if (typeof value === "boolean") {
+        appendValue("b", value ? "1" : "0");
+      } else {
+        const vEl = wsDoc.createElementNS(MAIN_NS, "v");
+        vEl.appendChild(wsDoc.createTextNode(String(value)));
+        cEl.appendChild(vEl);
+      }
+    }
+    return cEl;
+  }
+
+  private patchCols(wsDoc: Document, sheet: SheetData): void {
+    const origColsEl = wsDoc.getElementsByTagName("cols")[0];
+    const origColEls: Element[] = [];
+    if (origColsEl) {
+      const nodes = origColsEl.getElementsByTagName("col");
+      for (let i = 0; i < nodes.length; i++) origColEls.push(nodes[i]);
+    }
+
+    const desired = sheet.colWidths;
+    const hasDesired = Object.keys(desired).length > 0;
+    if (!origColsEl && !hasDesired) return;
+
+    const outCols: Element[] = [];
+    const covered = new Set<number>();
+
+    const desiredWidthFor = (colOneBased: number, origWidth: string | null, origCustom: string | null): { width: string; custom: string | null } => {
+      const px = desired[colOneBased - 1];
+      if (px === undefined) return { width: origWidth ?? "10", custom: origCustom };
+      if (origWidth !== null && Math.round(parseFloat(origWidth) * 8.5) === px) {
+        return { width: origWidth, custom: origCustom };
+      }
+      return { width: (px / 8.5).toFixed(2), custom: "1" };
+    };
+
+    const makeCol = (min: number, max: number, width: string, custom: string | null, template: Element | null): Element => {
+      const el = wsDoc.createElementNS(MAIN_NS, "col");
+      if (template) copyAttributes(el, template, new Set(["min", "max", "width", "customWidth"]));
+      el.setAttribute("min", String(min));
+      el.setAttribute("max", String(max));
+      el.setAttribute("width", width);
+      if (custom !== null) el.setAttribute("customWidth", custom);
+      return el;
+    };
+
+    for (const orig of origColEls) {
+      const min = parseInt(orig.getAttribute("min") || "1", 10);
+      const max = parseInt(orig.getAttribute("max") || "1", 10);
+      if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) continue;
+      const origWidth = orig.getAttribute("width");
+      const origCustom = orig.getAttribute("customWidth");
+      let runStart = min;
+      let runWidth = desiredWidthFor(min, origWidth, origCustom);
+      for (let col = min; col <= max; col++) {
+        covered.add(col);
+        const cur = desiredWidthFor(col, origWidth, origCustom);
+        const same = cur.width === runWidth.width && cur.custom === runWidth.custom;
+        if (!same) {
+          outCols.push(makeCol(runStart, col - 1, runWidth.width, runWidth.custom, orig));
+          runStart = col;
+          runWidth = cur;
+        }
+        if (col === max) {
+          outCols.push(makeCol(runStart, col, runWidth.width, runWidth.custom, orig));
+        }
+      }
+    }
+
+    // Widths for columns not covered by any original <col>.
+    const extraCols = Object.keys(desired)
+      .map((k) => parseInt(k, 10) + 1)
+      .filter((n) => Number.isFinite(n) && !covered.has(n))
+      .sort((a, b) => a - b);
+    let runStart: number | null = null;
+    let runWidth = "";
+    for (let i = 0; i < extraCols.length; i++) {
+      const col = extraCols[i];
+      const w = (desired[col - 1] / 8.5).toFixed(2);
+      const isLast = i === extraCols.length - 1;
+      if (runStart === null) {
+        runStart = col;
+        runWidth = w;
+      } else if (w !== runWidth || col !== extraCols[i - 1] + 1) {
+        outCols.push(makeCol(runStart, extraCols[i - 1], runWidth, "1", null));
+        runStart = col;
+        runWidth = w;
+      }
+      if (isLast) {
+        outCols.push(makeCol(runStart, col, runWidth, "1", null));
+      }
+    }
+
+    if (outCols.length === 0) {
+      if (origColsEl && origColsEl.parentNode) origColsEl.parentNode.removeChild(origColsEl);
+      return;
+    }
+
+    const newColsEl = wsDoc.createElementNS(MAIN_NS, "cols");
+    for (const col of outCols) newColsEl.appendChild(col);
+
+    if (origColsEl && origColsEl.parentNode) {
+      origColsEl.parentNode.replaceChild(newColsEl, origColsEl);
+    } else {
+      const sheetData = wsDoc.getElementsByTagName("sheetData")[0];
+      if (sheetData && sheetData.parentNode) {
+        sheetData.parentNode.insertBefore(newColsEl, sheetData);
+      } else if (wsDoc.documentElement) {
+        wsDoc.documentElement.appendChild(newColsEl);
+      }
+    }
+  }
+
+  private patchMerges(wsDoc: Document, sheet: SheetData): void {
+    const desiredRefs = (sheet.merges ?? []).map(
+      (m) => `${coordToA1(m.startRow, m.startCol)}:${coordToA1(m.endRow, m.endCol)}`
+    );
+    const oldMergesEl = wsDoc.getElementsByTagName("mergeCells")[0];
+    const oldRefs: string[] = [];
+    if (oldMergesEl) {
+      const nodes = oldMergesEl.getElementsByTagName("mergeCell");
+      for (let i = 0; i < nodes.length; i++) oldRefs.push(nodes[i].getAttribute("ref") || "");
+    }
+    if (oldRefs.length === desiredRefs.length && oldRefs.every((r, i) => r === desiredRefs[i])) {
+      return; // unchanged — keep original element verbatim
+    }
+    if (desiredRefs.length === 0) {
+      if (oldMergesEl && oldMergesEl.parentNode) oldMergesEl.parentNode.removeChild(oldMergesEl);
+      return;
+    }
+    const newMergesEl = wsDoc.createElementNS(MAIN_NS, "mergeCells");
+    newMergesEl.setAttribute("count", String(desiredRefs.length));
+    for (const ref of desiredRefs) {
+      const m = wsDoc.createElementNS(MAIN_NS, "mergeCell");
+      m.setAttribute("ref", ref);
+      newMergesEl.appendChild(m);
+    }
+    if (oldMergesEl && oldMergesEl.parentNode) {
+      oldMergesEl.parentNode.replaceChild(newMergesEl, oldMergesEl);
+    } else {
+      const sheetData = wsDoc.getElementsByTagName("sheetData")[0];
+      if (sheetData && sheetData.parentNode) {
+        const next = sheetData.nextSibling;
+        if (next) sheetData.parentNode.insertBefore(newMergesEl, next);
+        else sheetData.parentNode.appendChild(newMergesEl);
+      } else if (wsDoc.documentElement) {
+        wsDoc.documentElement.appendChild(newMergesEl);
+      }
+    }
+  }
+
+  private buildNewWorksheetDoc(
+    sheet: SheetData,
+    styleService: XlsxStyleService,
+    sharedStrings: SharedStringsPatcher
+  ): Document {
+    const rootXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheetData/></worksheet>`;
+    const doc = getParser().parseFromString(rootXml, "application/xml");
+    this.patchWorksheet(doc, sheet, styleService, sharedStrings);
+    return doc;
   }
 }

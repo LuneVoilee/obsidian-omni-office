@@ -18,9 +18,30 @@ export interface SheetData {
   merges?: MergeRange[];
 }
 
+export interface CsvSourceField {
+  /** Exact source text of the field, including surrounding quotes. */
+  source: string;
+  /** Decoded field value. */
+  decoded: string;
+}
+
+export interface CsvSourceRow {
+  fields: CsvSourceField[];
+  /** Exact line terminator after this row (`""` for an unterminated last row). */
+  end: string;
+}
+
 export interface WorkbookData {
   sheets: SheetData[];
   activeSheetIndex: number;
+  /** Excel 1904 date system (workbookPr@date1904). Defaults to the 1900 system. */
+  date1904?: boolean;
+  /** CSV/TSV plumbing: delimiter, line ending and trailing newline from the source file. */
+  csvDelimiter?: string;
+  csvEol?: string;
+  csvTrailingNewline?: boolean;
+  /** CSV/TSV only: original row/field source text and line endings. */
+  csvSource?: CsvSourceRow[];
 }
 
 export function createDefaultSheet(id = "sheet1", name = "Sheet1", rowCount = 40, colCount = 26): SheetData {

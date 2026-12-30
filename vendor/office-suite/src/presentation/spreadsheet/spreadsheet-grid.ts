@@ -31,6 +31,8 @@ export class SpreadsheetGrid {
   public selectionRange: CellRange = { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
   public isSelecting = false;
   public isEditing = false;
+  /** Read-only grids allow selection/copy but never mutate the workbook. */
+  public readOnly = false;
 
   /** Managed global mouseup listener (bound once, removed in destroy()). */
   private readonly onWindowMouseUp = (): void => {
@@ -71,8 +73,10 @@ export class SpreadsheetGrid {
       th.style.width = `${width}px`;
 
       // Col resize handle
-      const resizer = th.createDiv({ cls: "sheet-col-resizer" });
-      this.bindColResizer(resizer, c, sheet, delegate);
+      if (!this.readOnly) {
+        const resizer = th.createDiv({ cls: "sheet-col-resizer" });
+        this.bindColResizer(resizer, c, sheet, delegate);
+      }
     }
 
     // Body Rows
@@ -85,8 +89,10 @@ export class SpreadsheetGrid {
       // Row Number Header (1, 2, 3...)
       const rowTh = tr.createEl("th", { cls: "sheet-row-header" });
       rowTh.setText(String(r + 1));
-      const rowResizer = rowTh.createDiv({ cls: "sheet-row-resizer" });
-      this.bindRowResizer(rowResizer, r, sheet, delegate);
+      if (!this.readOnly) {
+        const rowResizer = rowTh.createDiv({ cls: "sheet-row-resizer" });
+        this.bindRowResizer(rowResizer, r, sheet, delegate);
+      }
 
       for (let c = 0; c < sheet.colCount; c++) {
         const td = tr.createEl("td", { cls: "sheet-cell" });
@@ -115,6 +121,7 @@ export class SpreadsheetGrid {
         };
 
         td.ondblclick = () => {
+          if (this.readOnly) return;
           this.startInCellEdit(r, c, td, sheet, delegate);
         };
       }
@@ -172,16 +179,33 @@ export class SpreadsheetGrid {
     if (s.align) styles.textAlign = s.align;
     if (s.fontSize) styles.fontSize = `${s.fontSize}pt`;
     if (s.fontFamily) styles.fontFamily = s.fontFamily;
-    if (s.borderTop) styles.borderTop = s.borderTop;
-    if (s.borderBottom) styles.borderBottom = s.borderBottom;
-    if (s.borderLeft) styles.borderLeft = s.borderLeft;
-    if (s.borderRight) styles.borderRight = s.borderRight;
     if (s.wrap) {
       styles.whiteSpace = "pre-wrap";
       styles.overflowWrap = "break-word";
     }
     if (s.verticalAlign) styles.verticalAlign = s.verticalAlign;
     td.setCssStyles(styles);
+
+    // Source borders are exposed as CSS custom properties instead of inline
+    // border declarations so table skins (horizontal / minimal) can hide them
+    // without needing !important.
+    let hasBorder = false;
+    for (const [side, value] of [
+      ["top", s.borderTop],
+      ["bottom", s.borderBottom],
+      ["left", s.borderLeft],
+      ["right", s.borderRight],
+    ] as const) {
+      const prop = `--omni-cell-border-${side}`;
+      if (value) {
+        td.style.setProperty(prop, value);
+        hasBorder = true;
+      } else {
+        td.style.removeProperty(prop);
+      }
+    }
+    if (hasBorder) td.dataset.hasBorder = "1";
+    else delete td.dataset.hasBorder;
 
     // Source fill / font color are exposed as CSS custom properties instead of
     // inline declarations, so the skin + table-style layer can override them
@@ -271,6 +295,7 @@ export class SpreadsheetGrid {
     delegate: SpreadsheetGridDelegate,
     initialChar?: string
   ): void {
+    if (this.readOnly) return;
     this.isEditing = true;
     const key = cellKey(row, col);
     const cell = sheet.cells[key];
@@ -351,7 +376,7 @@ export class SpreadsheetGrid {
         );
         delegate.onSelectionChange(this.activeCell, this.selectionRange);
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        delegate.onClear();
+        if (!this.readOnly) delegate.onClear();
       } else if (e.ctrlKey || e.metaKey) {
         if (e.key === "z" || e.key === "Z") {
           e.preventDefault();
@@ -363,7 +388,7 @@ export class SpreadsheetGrid {
         } else if (e.key === "c" || e.key === "C") {
           delegate.onCopy();
         } else if (e.key === "v" || e.key === "V") {
-          void delegate.onPaste();
+          if (!this.readOnly) void delegate.onPaste();
         } else if (e.key === "b" || e.key === "B") {
           e.preventDefault();
           delegate.onToggleStyle("bold");
@@ -374,7 +399,7 @@ export class SpreadsheetGrid {
           e.preventDefault();
           delegate.onToggleStyle("underline");
         }
-      } else if (e.key === "F2") {
+      } else if (e.key === "F2" && !this.readOnly) {
         e.preventDefault();
         const td = this.tableEl?.querySelector(
           `td[data-row="${this.activeCell.row}"][data-col="${this.activeCell.col}"]`
@@ -382,7 +407,7 @@ export class SpreadsheetGrid {
         if (td) {
           this.startInCellEdit(this.activeCell.row, this.activeCell.col, td, sheet, delegate);
         }
-      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !this.readOnly) {
         // Alphanumeric typing -> start edit with initial char
         e.preventDefault();
         const td = this.tableEl?.querySelector(

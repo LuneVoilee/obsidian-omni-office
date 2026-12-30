@@ -48,6 +48,7 @@ interface EvalState {
   nextSheetId: number;
   caches: Map<SheetData, Map<string, Value>>;
   visiting: Set<string>;
+  usedBounds: WeakMap<SheetData, { maxRow: number; maxCol: number } | null>;
 }
 
 interface EvalContext {
@@ -92,6 +93,7 @@ function createState(workbook: WorkbookData | undefined, currentSheet: SheetData
     nextSheetId: 1,
     caches: new Map(),
     visiting: new Set(),
+    usedBounds: new WeakMap(),
   };
   const sheets = workbook ? workbook.sheets : [currentSheet];
   for (const sheet of sheets) {
@@ -160,21 +162,21 @@ function getCellValue(sheet: SheetData, row: number, col: number, state: EvalSta
   }
 
   cache.set(key, result);
-  persistCellResult(cell, result);
+  persistCellResult(cell, result, state.workbook?.date1904 === true);
   return result;
 }
 
-function persistCellResult(cell: CellData, result: Value): void {
+function persistCellResult(cell: CellData, result: Value, date1904 = false): void {
   if (result instanceof FormulaError) {
     cell.value = result.code;
     cell.formatted = result.code;
     return;
   }
   cell.value = result;
-  cell.formatted = formatDisplayValue(result, cell.style?.numberFormat);
+  cell.formatted = formatDisplayValue(result, cell.style?.numberFormat, date1904);
 }
 
-export function formatDisplayValue(value: Value, numberFormat?: string): string {
+export function formatDisplayValue(value: Value, numberFormat?: string, date1904 = false): string {
   if (value instanceof FormulaError) return value.code;
   if (value === null || value === undefined) return "";
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
@@ -187,7 +189,7 @@ export function formatDisplayValue(value: Value, numberFormat?: string): string 
       return `${(value * 100).toFixed(2)}%`;
     }
     if (numberFormat === "date") {
-      return serialToDateString(value);
+      return serialToDateString(value, date1904);
     }
     return value.toLocaleString();
   }
@@ -225,6 +227,8 @@ function evaluateNode(node: FormulaNode, ctx: EvalContext): EvalResult {
     case "range": {
       const target = resolveSheet(node.sheet, ctx);
       if (target instanceof FormulaError) return target;
+      // Preserve the exact range dimensions: clipping to populated bounds
+      // changes blank-counting (COUNTIF) and INDEX/whole-column semantics.
       return {
         isRange: true,
         sheet: target,
@@ -374,8 +378,109 @@ function valuesEqual(left: Value, right: Value): boolean {
   return !isFormulaError(cmp) && cmp === 0;
 }
 
+const DENSE_RANGE_LIMIT = 20000;
+
+function getUsedBounds(
+  sheet: SheetData,
+  state: EvalState
+): { maxRow: number; maxCol: number } | null {
+  if (state.usedBounds.has(sheet)) return state.usedBounds.get(sheet) ?? null;
+  let maxRow = -1;
+  let maxCol = -1;
+  for (const key in sheet.cells) {
+    const comma = key.indexOf(",");
+    if (comma <= 0) continue;
+    const r = Number(key.slice(0, comma));
+    const c = Number(key.slice(comma + 1));
+    if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
+    if (r > maxRow) maxRow = r;
+    if (c > maxCol) maxCol = c;
+  }
+  const bounds = maxRow >= 0 && maxCol >= 0 ? { maxRow, maxCol } : null;
+  state.usedBounds.set(sheet, bounds);
+  return bounds;
+}
+
+interface RangePos {
+  r: number;
+  c: number;
+  dr?: number;
+  dc?: number;
+}
+
+/** Populated cell coordinates inside `range` (no blank materialization). */
+function populatedRangePositions(range: RangeValue): RangePos[] {
+  const out: RangePos[] = [];
+  const cells = range.sheet.cells;
+  for (const key in cells) {
+    const comma = key.indexOf(",");
+    if (comma <= 0) continue;
+    const r = Number(key.slice(0, comma));
+    const c = Number(key.slice(comma + 1));
+    if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
+    if (r < range.startRow || r > range.endRow) continue;
+    if (c < range.startCol || c > range.endCol) continue;
+    if (!cells[key]) continue;
+    out.push({ r, c });
+  }
+  return out;
+}
+
+function rangeCellCount(range: RangeValue): number {
+  return (
+    Math.max(0, range.endRow - range.startRow + 1) *
+    Math.max(0, range.endCol - range.startCol + 1)
+  );
+}
+
+/** Collect unique (dr,dc) offsets populated in any of the given ranges. */
+function collectPopulatedOffsets(ranges: RangeValue[]): Map<string, RangePos> {
+  const offsets = new Map<string, RangePos>();
+  for (const range of ranges) {
+    const rows = range.endRow - range.startRow + 1;
+    const cols = range.endCol - range.startCol + 1;
+    for (const pos of populatedRangePositions(range)) {
+      const dr = pos.r - range.startRow;
+      const dc = pos.c - range.startCol;
+      if (dr < 0 || dr >= rows || dc < 0 || dc >= cols) continue;
+      const key = `${dr},${dc}`;
+      if (!offsets.has(key)) offsets.set(key, { r: 0, c: 0, dr, dc });
+    }
+  }
+  return offsets;
+}
+
 function collectRangeValues(range: RangeValue, state: EvalState, skipErrors: boolean): Value[] | FormulaError {
   const values: Value[] = [];
+  const rows = range.endRow - range.startRow + 1;
+  const cols = range.endCol - range.startCol + 1;
+  if (rows * cols > DENSE_RANGE_LIMIT) {
+    // Whole-column / whole-row references (A:A, 1:1) cover a million cells.
+    // Iterate only populated cells inside the bounds instead of allocating a
+    // dense array for every blank cell.
+    const keys: Array<{ r: number; c: number }> = [];
+    const cells = range.sheet.cells;
+    for (const key in cells) {
+      const comma = key.indexOf(",");
+      if (comma <= 0) continue;
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
+      if (r < range.startRow || r > range.endRow) continue;
+      if (c < range.startCol || c > range.endCol) continue;
+      const cell = cells[key];
+      if (!cell) continue;
+      if (cell.value === undefined && cell.value === null && !cell.formula) continue;
+      keys.push({ r, c });
+    }
+    keys.sort((a, b) => (a.r - b.r) || (a.c - b.c));
+    for (const pos of keys) {
+      const value = getCellValue(range.sheet, pos.r, pos.c, state);
+      if (isFormulaError(value) && !skipErrors) return value;
+      if (!isBlankValue(value)) values.push(value);
+    }
+    return values;
+  }
   for (let r = range.startRow; r <= range.endRow; r++) {
     for (let c = range.startCol; c <= range.endCol; c++) {
       const value = getCellValue(range.sheet, r, c, state);
@@ -561,6 +666,18 @@ function countIf(args: FormulaNode[], ctx: EvalContext): Value {
   if (isFormulaError(range)) return range;
   const criterion = parseCriterion(evalScalar(argAt(args, 1), ctx));
   if (isFormulaError(criterion)) return criterion;
+  const total = rangeCellCount(range);
+  if (total > DENSE_RANGE_LIMIT) {
+    let count = 0;
+    let populated = 0;
+    for (const pos of populatedRangePositions(range)) {
+      populated++;
+      const value = getCellValue(range.sheet, pos.r, pos.c, ctx.state);
+      if (matchesCriterion(value, criterion)) count++;
+    }
+    if (matchesCriterion(undefined, criterion)) count += total - populated;
+    return count;
+  }
   let count = 0;
   for (let r = range.startRow; r <= range.endRow; r++) {
     for (let c = range.startCol; c <= range.endCol; c++) {
@@ -603,7 +720,28 @@ function countIfs(args: FormulaNode[], ctx: EvalContext): Value {
   const first = pairs[0].range;
   const rows = first.endRow - first.startRow + 1;
   const cols = first.endCol - first.startCol + 1;
+  const total = rows * cols;
   let count = 0;
+  if (total > DENSE_RANGE_LIMIT) {
+    const offsets = collectPopulatedOffsets(pairs.map((p) => p.range));
+    for (const offset of offsets.values()) {
+      const dr = offset.dr ?? 0;
+      const dc = offset.dc ?? 0;
+      let allMatch = true;
+      for (const pair of pairs) {
+        const value = getCellValue(pair.range.sheet, pair.range.startRow + dr, pair.range.startCol + dc, ctx.state);
+        if (!matchesCriterion(value, pair.criterion)) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) count++;
+    }
+    if (pairs.every((pair) => matchesCriterion(undefined, pair.criterion))) {
+      count += total - offsets.size;
+    }
+    return count;
+  }
   for (let dr = 0; dr < rows; dr++) {
     for (let dc = 0; dc < cols; dc++) {
       let allMatch = true;
@@ -634,6 +772,19 @@ function sumIf(args: FormulaNode[], ctx: EvalContext): Value {
   let total = 0;
   const rows = range.endRow - range.startRow + 1;
   const cols = range.endCol - range.startCol + 1;
+  if (rows * cols > DENSE_RANGE_LIMIT) {
+    const offsets = collectPopulatedOffsets([range, sumRange]);
+    for (const offset of offsets.values()) {
+      const dr = offset.dr ?? 0;
+      const dc = offset.dc ?? 0;
+      const value = getCellValue(range.sheet, range.startRow + dr, range.startCol + dc, ctx.state);
+      if (!matchesCriterion(value, criterion)) continue;
+      const target = getCellValue(sumRange.sheet, sumRange.startRow + dr, sumRange.startCol + dc, ctx.state);
+      if (isFormulaError(target)) return target;
+      if (typeof target === "number") total += target;
+    }
+    return total;
+  }
   for (let dr = 0; dr < rows; dr++) {
     for (let dc = 0; dc < cols; dc++) {
       const value = getCellValue(range.sheet, range.startRow + dr, range.startCol + dc, ctx.state);
@@ -655,6 +806,26 @@ function sumIfs(args: FormulaNode[], ctx: EvalContext): Value {
   const rows = pairs[0].range.endRow - pairs[0].range.startRow + 1;
   const cols = pairs[0].range.endCol - pairs[0].range.startCol + 1;
   let total = 0;
+  if (rows * cols > DENSE_RANGE_LIMIT) {
+    const offsets = collectPopulatedOffsets([sumRange, ...pairs.map((p) => p.range)]);
+    for (const offset of offsets.values()) {
+      const dr = offset.dr ?? 0;
+      const dc = offset.dc ?? 0;
+      let allMatch = true;
+      for (const pair of pairs) {
+        const value = getCellValue(pair.range.sheet, pair.range.startRow + dr, pair.range.startCol + dc, ctx.state);
+        if (!matchesCriterion(value, pair.criterion)) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (!allMatch) continue;
+      const target = getCellValue(sumRange.sheet, sumRange.startRow + dr, sumRange.startCol + dc, ctx.state);
+      if (isFormulaError(target)) return target;
+      if (typeof target === "number") total += target;
+    }
+    return total;
+  }
   for (let dr = 0; dr < rows; dr++) {
     for (let dc = 0; dc < cols; dc++) {
       let allMatch = true;
@@ -689,6 +860,22 @@ function averageIf(args: FormulaNode[], ctx: EvalContext): Value {
   let count = 0;
   const rows = range.endRow - range.startRow + 1;
   const cols = range.endCol - range.startCol + 1;
+  if (rows * cols > DENSE_RANGE_LIMIT) {
+    const offsets = collectPopulatedOffsets([range, averageRange]);
+    for (const offset of offsets.values()) {
+      const dr = offset.dr ?? 0;
+      const dc = offset.dc ?? 0;
+      const value = getCellValue(range.sheet, range.startRow + dr, range.startCol + dc, ctx.state);
+      if (!matchesCriterion(value, criterion)) continue;
+      const target = getCellValue(averageRange.sheet, averageRange.startRow + dr, averageRange.startCol + dc, ctx.state);
+      if (isFormulaError(target)) return target;
+      if (typeof target === "number") {
+        total += target;
+        count++;
+      }
+    }
+    return count === 0 ? err("#DIV/0!") : total / count;
+  }
   for (let dr = 0; dr < rows; dr++) {
     for (let dc = 0; dc < cols; dc++) {
       const value = getCellValue(range.sheet, range.startRow + dr, range.startCol + dc, ctx.state);
@@ -714,6 +901,29 @@ function averageIfs(args: FormulaNode[], ctx: EvalContext): Value {
   const cols = pairs[0].range.endCol - pairs[0].range.startCol + 1;
   let total = 0;
   let count = 0;
+  if (rows * cols > DENSE_RANGE_LIMIT) {
+    const offsets = collectPopulatedOffsets([averageRange, ...pairs.map((p) => p.range)]);
+    for (const offset of offsets.values()) {
+      const dr = offset.dr ?? 0;
+      const dc = offset.dc ?? 0;
+      let allMatch = true;
+      for (const pair of pairs) {
+        const value = getCellValue(pair.range.sheet, pair.range.startRow + dr, pair.range.startCol + dc, ctx.state);
+        if (!matchesCriterion(value, pair.criterion)) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (!allMatch) continue;
+      const target = getCellValue(averageRange.sheet, averageRange.startRow + dr, averageRange.startCol + dc, ctx.state);
+      if (isFormulaError(target)) return target;
+      if (typeof target === "number") {
+        total += target;
+        count++;
+      }
+    }
+    return count === 0 ? err("#DIV/0!") : total / count;
+  }
   for (let dr = 0; dr < rows; dr++) {
     for (let dc = 0; dc < cols; dc++) {
       let allMatch = true;
@@ -749,13 +959,18 @@ interface DateParts {
   second: number;
 }
 
-function serialToParts(serial: number): DateParts {
-  const whole = Math.floor(serial);
+function serialToParts(serial: number, date1904 = false): DateParts {
+  let whole = Math.floor(serial + 1e-9);
   let fraction = serial - whole;
   if (fraction < 0) fraction += 1;
-  const epoch = Date.UTC(1899, 11, whole >= 60 ? 30 : 31);
-  const date = new Date(epoch + whole * MS_PER_DAY);
-  const totalSeconds = Math.round(fraction * 86400);
+  let totalSeconds = Math.round(fraction * 86400);
+  if (totalSeconds >= 86400) {
+    totalSeconds -= 86400;
+    whole += 1;
+  }
+  const date = date1904
+    ? new Date(Date.UTC(1904, 0, 1) + whole * MS_PER_DAY)
+    : new Date(Date.UTC(1899, 11, whole >= 60 ? 30 : 31) + whole * MS_PER_DAY);
   return {
     year: date.getUTCFullYear(),
     month: date.getUTCMonth() + 1,
@@ -799,13 +1014,13 @@ function parseDateText(text: string): DateParts | null {
   };
 }
 
-function valueToDateParts(value: Value): DateParts | FormulaError {
+function valueToDateParts(value: Value, date1904 = false): DateParts | FormulaError {
   if (isFormulaError(value)) return value;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return err("#NUM!");
-    return serialToParts(value);
+    return serialToParts(value, date1904);
   }
-  if (typeof value === "boolean") return serialToParts(value ? 1 : 0);
+  if (typeof value === "boolean") return serialToParts(value ? 1 : 0, date1904);
   if (typeof value === "string") {
     const parsed = parseDateText(value);
     return parsed ?? err("#VALUE!");
@@ -813,28 +1028,41 @@ function valueToDateParts(value: Value): DateParts | FormulaError {
   return err("#VALUE!");
 }
 
-function dateToSerial(year: number, month: number, day: number): number {
+function dateToSerial(
+  year: number,
+  month: number,
+  day: number,
+  timeFraction = 0,
+  date1904 = false
+): number {
   const utc = Date.UTC(year, month - 1, day);
+  if (date1904) {
+    return Math.round((utc - Date.UTC(1904, 0, 1)) / MS_PER_DAY) + timeFraction;
+  }
   let serial = Math.round((utc - Date.UTC(1899, 11, 30)) / MS_PER_DAY);
   if (utc < Date.UTC(1900, 2, 1)) serial -= 1;
-  return serial;
+  return serial + timeFraction;
 }
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-export function serialToDateString(serial: number): string {
+export function serialToDateString(serial: number, date1904 = false): string {
   if (!Number.isFinite(serial)) return String(serial);
-  const parts = serialToParts(serial);
+  const parts = serialToParts(serial, date1904);
   return `${String(parts.year).padStart(4, "0")}-${pad2(parts.month)}-${pad2(parts.day)}`;
+}
+
+function isDate1904(ctx: EvalContext): boolean {
+  return ctx.state.workbook?.date1904 === true;
 }
 
 // ---------------------------------------------------------------------------
 // TEXT() formatting helpers
 // ---------------------------------------------------------------------------
 
-function formatExcelText(value: Value, format: string): string | FormulaError {
+function formatExcelText(value: Value, format: string, date1904 = false): string | FormulaError {
   if (isFormulaError(value)) return value;
   if (format === "" || format === "@") {
     return toText(value);
@@ -848,17 +1076,17 @@ function formatExcelText(value: Value, format: string): string | FormulaError {
   if (format.includes(";")) {
     const sections = format.split(";");
     const section = num < 0 && sections[1] !== undefined ? sections[1] : num > 0 ? sections[0] : sections[2] ?? sections[0];
-    return formatNumberSection(num, section);
+    return formatNumberSection(num, section, date1904);
   }
-  return formatNumberSection(num, format);
+  return formatNumberSection(num, format, date1904);
 }
 
-function formatNumberSection(value: number, section: string): string {
+function formatNumberSection(value: number, section: string, date1904 = false): string {
   let cleaned = section.replace(/\[[^\]]*\]/g, "");
   cleaned = cleaned.replace(/"([^"]*)"/g, "$1").replace(/\\(.)/g, "$1");
 
   if (/[yYdD]/.test(cleaned) && !/[#0]/.test(cleaned.replace(/[yYmMdDhHsS:/\-. ]/g, ""))) {
-    const parts = serialToParts(value);
+    const parts = serialToParts(value, date1904);
     return cleaned
       .replace(/yyyy/gi, String(parts.year).padStart(4, "0"))
       .replace(/yy/gi, pad2(parts.year % 100))
@@ -1323,7 +1551,7 @@ function textFunc(args: FormulaNode[], ctx: EvalContext): Value {
   if (isFormulaError(value)) return value;
   const format = textArg(args, 1, ctx);
   if (isFormulaError(format)) return format;
-  return formatExcelText(value, format);
+  return formatExcelText(value, format, isDate1904(ctx));
 }
 
 function concatFunc(args: FormulaNode[], ctx: EvalContext): Value {
@@ -1551,32 +1779,32 @@ function indexFunc(args: FormulaNode[], ctx: EvalContext): Value {
 // ---------------------------------------------------------------------------
 
 function yearFunc(args: FormulaNode[], ctx: EvalContext): Value {
-  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx));
+  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx), isDate1904(ctx));
   return isFormulaError(parts) ? parts : parts.year;
 }
 
 function monthFunc(args: FormulaNode[], ctx: EvalContext): Value {
-  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx));
+  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx), isDate1904(ctx));
   return isFormulaError(parts) ? parts : parts.month;
 }
 
 function dayFunc(args: FormulaNode[], ctx: EvalContext): Value {
-  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx));
+  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx), isDate1904(ctx));
   return isFormulaError(parts) ? parts : parts.day;
 }
 
 function hourFunc(args: FormulaNode[], ctx: EvalContext): Value {
-  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx));
+  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx), isDate1904(ctx));
   return isFormulaError(parts) ? parts : parts.hour;
 }
 
 function minuteFunc(args: FormulaNode[], ctx: EvalContext): Value {
-  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx));
+  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx), isDate1904(ctx));
   return isFormulaError(parts) ? parts : parts.minute;
 }
 
 function secondFunc(args: FormulaNode[], ctx: EvalContext): Value {
-  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx));
+  const parts = valueToDateParts(evalScalar(argAt(args, 0), ctx), isDate1904(ctx));
   return isFormulaError(parts) ? parts : parts.second;
 }
 
@@ -1589,14 +1817,14 @@ function dateFunc(args: FormulaNode[], ctx: EvalContext): Value {
   if (isFormulaError(day)) return day;
   let y = Math.trunc(year);
   if (y >= 0 && y < 1900) y += 1900;
-  return dateToSerial(y, Math.trunc(month), Math.trunc(day));
+  return dateToSerial(y, Math.trunc(month), Math.trunc(day), 0, isDate1904(ctx));
 }
 
 function dateValueFunc(args: FormulaNode[], ctx: EvalContext): Value {
   const raw = evalScalar(argAt(args, 0), ctx);
-  const parts = valueToDateParts(raw);
+  const parts = valueToDateParts(raw, isDate1904(ctx));
   if (isFormulaError(parts)) return parts;
-  return dateToSerial(parts.year, parts.month, parts.day);
+  return dateToSerial(parts.year, parts.month, parts.day, 0, isDate1904(ctx));
 }
 
 function daysFunc(args: FormulaNode[], ctx: EvalContext): Value {
@@ -1607,13 +1835,16 @@ function daysFunc(args: FormulaNode[], ctx: EvalContext): Value {
   return Math.trunc(end) - Math.trunc(start);
 }
 
-function todayFunc(): Value {
+function todayFunc(_args: FormulaNode[], ctx: EvalContext): Value {
   const now = new Date();
-  return serialToDateString(dateToSerial(now.getFullYear(), now.getMonth() + 1, now.getDate()));
+  return dateToSerial(now.getFullYear(), now.getMonth() + 1, now.getDate(), 0, isDate1904(ctx));
 }
 
-function nowFunc(): Value {
-  return new Date().toLocaleString();
+function nowFunc(_args: FormulaNode[], ctx: EvalContext): Value {
+  const now = new Date();
+  const fraction =
+    (now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()) / 86400;
+  return dateToSerial(now.getFullYear(), now.getMonth() + 1, now.getDate(), fraction, isDate1904(ctx));
 }
 
 // ---------------------------------------------------------------------------

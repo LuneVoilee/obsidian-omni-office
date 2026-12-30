@@ -9,6 +9,7 @@ import {
   cellKey,
   evaluateSheetFormulas,
   parseCSV,
+  parseNumericCell,
   serializeCSV,
 } from "../../domain/spreadsheet";
 import { XlsxDocument } from "../../infrastructure/spreadsheet/xlsx-document";
@@ -22,6 +23,29 @@ import type { ViewFragment } from "../view-fragment";
 
 export const VIEW_TYPE_SHEET = "spreadsheet-editor-view";
 
+/**
+ * Apply user input to a cell without losing identifier text or numeric
+ * precision: only numbers that survive an IEEE-754 round-trip become numeric.
+ */
+function applyEditedValue(sheet: SheetData, key: string, rawValue: string): void {
+  if (!sheet.cells[key]) sheet.cells[key] = {};
+  const cell = sheet.cells[key];
+  cell.raw = undefined;
+  cell.rawSource = undefined;
+  if (rawValue.startsWith("=")) {
+    cell.formula = rawValue;
+    cell.value = undefined;
+    cell.formatted = undefined;
+  } else {
+    cell.formula = undefined;
+    const num = parseNumericCell(rawValue);
+    cell.value = num !== null ? num : rawValue;
+    cell.formatted = rawValue;
+    // Keep the exact user input for CSV/TSV round-trips (e.g. "1.50", "00123").
+    cell.raw = rawValue;
+  }
+}
+
 export class SpreadsheetView
   extends FileView
   implements FormulaBarDelegate, SpreadsheetTabsDelegate, SpreadsheetGridDelegate, SpreadsheetToolbarDelegate
@@ -31,6 +55,7 @@ export class SpreadsheetView
   xlsxDoc: XlsxDocument | null = null;
   isCsv = false;
   dirty = false;
+  readOnly = false;
   paperTheme: "light" | "dark" = "light";
 
   private history = new SpreadsheetHistory();
@@ -45,6 +70,9 @@ export class SpreadsheetView
   private bottomTabBarEl: HTMLElement | null = null;
   private saveTimer: number | null = null;
   private pendingFragment: ViewFragment | null = null;
+  private saveChain: Promise<void> = Promise.resolve();
+  private editRevision = 0;
+  private disposed = false;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -72,6 +100,11 @@ export class SpreadsheetView
 
     const status = this.contentEl.createDiv({ cls: "docx-editor-status", text: "Loading spreadsheet..." });
 
+    // Recompute read-only state from the newly loaded file; it must never
+    // inherit the previous file's restricted status.
+    this.readOnly = false;
+    this.workbook = null;
+    this.xlsxDoc = null;
     this.isCsv = file.extension === "csv" || file.extension === "tsv";
 
     try {
@@ -82,6 +115,13 @@ export class SpreadsheetView
         const bytes = await this.app.vault.readBinary(file);
         this.xlsxDoc = await XlsxDocument.load(bytes);
         this.workbook = this.xlsxDoc.getWorkbookData();
+        const reasons = this.xlsxDoc.getReadOnlyReasons();
+        if (reasons.length > 0) {
+          this.readOnly = true;
+          new Notice(
+            `${file.name} opened read-only: ${reasons[0]}. Saving would lose data this editor cannot represent.`
+          );
+        }
       }
     } catch (err) {
       status.setText(`Could not open this spreadsheet: ${(err as Error).message}`);
@@ -89,6 +129,10 @@ export class SpreadsheetView
       return;
     }
 
+    this.dirty = false;
+    this.editRevision = 0;
+    this.disposed = false;
+    this.grid.readOnly = this.readOnly;
     status.remove();
     this.buildUI();
     this.setTheme(this.paperTheme);
@@ -100,6 +144,80 @@ export class SpreadsheetView
       this.pendingFragment = null;
       this.applyFragment(pending);
     }
+  }
+
+  /** Obsidian hands wikilink subpaths (including eState subpaths) to the view here. */
+  setEphemeralState(state: { subpath?: string; [key: string]: unknown } | null | undefined): void {
+    const subpath = typeof state?.subpath === "string" ? state.subpath : "";
+    if (!subpath) return;
+    this.handleSubpath(subpath);
+  }
+
+  private handleSubpath(subpath: string): void {
+    let decoded = subpath;
+    try {
+      decoded = decodeURIComponent(subpath);
+    } catch {
+      /* keep raw */
+    }
+    const raw = decoded.replace(/^#+/, "").trim();
+    if (!raw) return;
+    const bang = raw.lastIndexOf("!");
+    let sheet: string | undefined;
+    let ref = raw;
+    if (bang > 0) {
+      sheet = raw.slice(0, bang).trim();
+      ref = raw.slice(bang + 1).trim();
+    }
+    const sheetByName =
+      !sheet &&
+      !!this.workbook &&
+      this.workbook.sheets.some((s) => s.name.trim().toLowerCase() === raw.toLowerCase());
+    if (sheetByName) {
+      this.applyFragment({ type: "sheet", name: raw });
+      return;
+    }
+    // Excel columns are at most three letters (XFD), so names such as
+    // "Sheet2" are not mistaken for cell addresses.
+    const cellRange = /^([A-Za-z]{1,3})(\d+)(?::([A-Za-z]{1,3})(\d+))?$/.exec(ref);
+    if (cellRange) {
+      const sc = this.columnIndex(cellRange[1]);
+      const sr = parseInt(cellRange[2], 10);
+      const ec = cellRange[3] ? this.columnIndex(cellRange[3]) : sc;
+      const er = cellRange[4] ? parseInt(cellRange[4], 10) : sr;
+      if (sc >= 1 && sc <= 16384 && sr >= 1 && ec >= 1 && ec <= 16384 && er >= 1) {
+        this.applyFragment({
+          type: "sheetRange",
+          sheet,
+          range: { sc, sr, ec, er },
+          isRowForm: false,
+        });
+        return;
+      }
+    }
+    const rowRange = /^(\d+)(?::(\d+))?$/.exec(ref);
+    if (rowRange) {
+      const sr = parseInt(rowRange[1], 10);
+      const er = rowRange[2] ? parseInt(rowRange[2], 10) : sr;
+      if (sr >= 1 && er >= 1) {
+        this.applyFragment({
+          type: "sheetRange",
+          sheet,
+          range: { sc: 1, sr, ec: 0, er },
+          isRowForm: true,
+        });
+        return;
+      }
+    }
+    this.applyFragment({ type: "sheet", name: raw });
+  }
+
+  private columnIndex(letters: string): number {
+    let n = 0;
+    for (const ch of letters.toUpperCase()) {
+      n = n * 26 + (ch.charCodeAt(0) - 64);
+    }
+    return n;
   }
 
   /** Jump to a sheet / cell range requested by an embed deep link. */
@@ -147,8 +265,13 @@ export class SpreadsheetView
 
   async onUnloadFile(file: TFile): Promise<void> {
     window.removeEventListener("blur", this.onWindowBlur);
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     if (this.dirty) await this.saveNow();
+    await this.saveChain;
+    this.disposed = true;
     this.grid.destroy();
     this.history.clear();
     this.workbook = null;
@@ -156,9 +279,15 @@ export class SpreadsheetView
   }
 
   async onClose(): Promise<void> {
-    this.grid.destroy();
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     window.removeEventListener("blur", this.onWindowBlur);
+    if (this.dirty) await this.saveNow();
+    await this.saveChain;
+    this.disposed = true;
+    this.grid.destroy();
   }
 
   get currentSheet(): SheetData {
@@ -198,6 +327,7 @@ export class SpreadsheetView
 
   private renderGrid(): void {
     if (!this.gridContainerEl) return;
+    this.grid.readOnly = this.readOnly;
     this.grid.render(this.gridContainerEl, this.currentSheet, this, this.workbook ?? undefined);
     this.updateFormulaBar();
   }
@@ -220,21 +350,10 @@ export class SpreadsheetView
   }
 
   onFormulaInput(val: string): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const key = cellKey(this.grid.activeCell.row, this.grid.activeCell.col);
-    if (!sheet.cells[key]) sheet.cells[key] = {};
-
-    if (val.startsWith("=")) {
-      sheet.cells[key].formula = val;
-      sheet.cells[key].value = undefined;
-      sheet.cells[key].formatted = undefined;
-    } else {
-      sheet.cells[key].formula = undefined;
-      const num = Number(val);
-      const isNum = !isNaN(num) && val.trim() !== "";
-      sheet.cells[key].value = isNum ? num : val;
-      sheet.cells[key].formatted = val;
-    }
+    applyEditedValue(sheet, key, val);
     evaluateSheetFormulas(sheet, this.workbook ?? undefined);
     this.grid.updateCellDOM(this.grid.activeCell.row, this.grid.activeCell.col, sheet);
     this.scheduleSave();
@@ -256,6 +375,7 @@ export class SpreadsheetView
   }
 
   onRenameSheet(index: number, currentName: string): void {
+    if (this.readOnly) return;
     if (!this.workbook || !this.workbook.sheets[index]) return;
     new TextPromptModal(this.app, "Rename Sheet", currentName, (newName) => {
       if (newName && newName.trim() && this.workbook && this.workbook.sheets[index]) {
@@ -267,6 +387,7 @@ export class SpreadsheetView
   }
 
   onAddSheet(): void {
+    if (this.readOnly) return;
     if (!this.workbook) return;
     const newIdx = this.workbook.sheets.length + 1;
     this.workbook.sheets.push({
@@ -292,21 +413,10 @@ export class SpreadsheetView
   }
 
   onCellEditFinished(row: number, col: number, rawValue: string): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const key = cellKey(row, col);
-    if (!sheet.cells[key]) sheet.cells[key] = {};
-
-    if (rawValue.startsWith("=")) {
-      sheet.cells[key].formula = rawValue;
-      sheet.cells[key].value = undefined;
-      sheet.cells[key].formatted = undefined;
-    } else {
-      sheet.cells[key].formula = undefined;
-      const num = Number(rawValue);
-      const isNum = !isNaN(num) && rawValue.trim() !== "";
-      sheet.cells[key].value = isNum ? num : rawValue;
-      sheet.cells[key].formatted = rawValue;
-    }
+    applyEditedValue(sheet, key, rawValue);
 
     if (this.workbook) this.history.push(this.workbook);
     evaluateSheetFormulas(sheet, this.workbook ?? undefined);
@@ -315,11 +425,13 @@ export class SpreadsheetView
   }
 
   onColumnResized(colIdx: number, newWidth: number): void {
+    if (this.readOnly) return;
     if (this.workbook) this.history.push(this.workbook);
     this.scheduleSave();
   }
 
   onRowResized(rowIdx: number, newHeight: number): void {
+    if (this.readOnly) return;
     if (this.workbook) this.history.push(this.workbook);
     this.scheduleSave();
   }
@@ -327,6 +439,7 @@ export class SpreadsheetView
   // --- ACTIONS & TOOLBAR DELEGATE ---
 
   onUndo(): void {
+    if (this.readOnly) return;
     if (!this.workbook) return;
     if (this.history.undo(this.workbook)) {
       this.renderGrid();
@@ -336,6 +449,7 @@ export class SpreadsheetView
   }
 
   onRedo(): void {
+    if (this.readOnly) return;
     if (!this.workbook) return;
     if (this.history.redo(this.workbook)) {
       this.renderGrid();
@@ -350,10 +464,11 @@ export class SpreadsheetView
 
   onAdjustDecimals(delta: number): void {
     this.renderGrid();
-    this.scheduleSave();
+    if (!this.readOnly) this.scheduleSave();
   }
 
   onApplyStyle(style: Partial<CellStyle>): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const minR = Math.min(this.grid.selectionRange.startRow, this.grid.selectionRange.endRow);
     const maxR = Math.max(this.grid.selectionRange.startRow, this.grid.selectionRange.endRow);
@@ -394,6 +509,7 @@ export class SpreadsheetView
   }
 
   onClear(): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const minR = Math.min(this.grid.selectionRange.startRow, this.grid.selectionRange.endRow);
     const maxR = Math.max(this.grid.selectionRange.startRow, this.grid.selectionRange.endRow);
@@ -435,6 +551,7 @@ export class SpreadsheetView
   }
 
   async onPaste(): Promise<void> {
+    if (this.readOnly) return;
     try {
       const text = await navigator.clipboard.readText();
       if (!text) return;
@@ -450,15 +567,7 @@ export class SpreadsheetView
           const targetR = startR + r;
           const targetC = startC + c;
           const key = cellKey(targetR, targetC);
-
-          if (!sheet.cells[key]) sheet.cells[key] = {};
-          if (val.startsWith("=")) {
-            sheet.cells[key].formula = val;
-          } else {
-            sheet.cells[key].formula = undefined;
-            const num = Number(val);
-            sheet.cells[key].value = !isNaN(num) && val.trim() !== "" ? num : val;
-          }
+          applyEditedValue(sheet, key, val);
         }
       }
 
@@ -472,6 +581,7 @@ export class SpreadsheetView
   }
 
   onInsertRow(): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const targetR = this.grid.activeCell.row + 1;
     const newCells: Record<string, CellData> = {};
@@ -493,6 +603,7 @@ export class SpreadsheetView
   }
 
   onInsertColumn(): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const targetC = this.grid.activeCell.col + 1;
     const newCells: Record<string, CellData> = {};
@@ -514,6 +625,7 @@ export class SpreadsheetView
   }
 
   onDeleteRow(): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const targetR = this.grid.activeCell.row;
     const newCells: Record<string, CellData> = {};
@@ -536,6 +648,7 @@ export class SpreadsheetView
   }
 
   onDeleteColumn(): void {
+    if (this.readOnly) return;
     const sheet = this.currentSheet;
     const targetC = this.grid.activeCell.col;
     const newCells: Record<string, CellData> = {};
@@ -584,36 +697,64 @@ export class SpreadsheetView
   // --- PERSISTENCE ---
 
   private scheduleSave(): void {
+    if (this.readOnly || this.disposed) return;
+    this.editRevision++;
     this.dirty = true;
     this.toolbar.updateSaveStatus(this.dirty);
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
       void this.saveNow();
     }, 600);
   }
 
-  private async saveNow(): Promise<void> {
-    if (!this.workbook || !this.file) return;
+  /**
+   * Serialize saves per document: each request waits for the previous write.
+   * The target file and edit revision are captured when the write starts, and
+   * `dirty` is only cleared once the bytes hit disk — a failed write (or an
+   * edit made while writing) keeps the document dirty for the next attempt.
+   */
+  private saveNow(): Promise<void> {
+    const run = this.saveChain.then(() => this.performSave());
+    this.saveChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async performSave(): Promise<void> {
+    if (this.readOnly || this.disposed) return;
+    if (!this.dirty || !this.workbook || !this.file) return;
+    const file = this.file;
+    const workbook = this.workbook;
+    const revision = this.editRevision;
     try {
       if (this.isCsv) {
-        const csvText = serializeCSV(this.workbook, this.file.extension === "tsv" ? "\t" : ",");
-        await this.app.vault.modify(this.file, csvText);
+        const delimiter = workbook.csvDelimiter ?? (file.extension === "tsv" ? "\t" : ",");
+        const csvText = serializeCSV(workbook, delimiter);
+        await this.app.vault.modify(file, csvText);
       } else {
         if (!this.xlsxDoc) this.xlsxDoc = XlsxDocument.createEmpty();
-        const bytes = await this.xlsxDoc.save(this.workbook);
-        await this.app.vault.modifyBinary(this.file, bytes);
+        const bytes = await this.xlsxDoc.save(workbook);
+        await this.app.vault.modifyBinary(file, bytes);
       }
-      this.dirty = false;
+      if (revision === this.editRevision) {
+        this.dirty = false;
+      } else if (!this.disposed) {
+        this.scheduleSave();
+      }
     } catch (err) {
       console.error("Failed to save spreadsheet:", err);
-      new Notice(`Failed to save ${this.file.name}: ${(err as Error).message}`);
+      new Notice(`Failed to save ${file.name}: ${(err as Error).message}`);
     } finally {
       this.toolbar.updateSaveStatus(this.dirty);
     }
   }
 
   async requestSave(): Promise<void> {
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
-    if (this.dirty) await this.saveNow();
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    await this.saveNow();
+    await this.saveChain;
   }
 }

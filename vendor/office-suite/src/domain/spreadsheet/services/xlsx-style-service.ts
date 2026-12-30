@@ -124,6 +124,12 @@ export class XlsxStyleService {
   private cellXfs: ParsedXf[] = [];
   private numFmts: Map<number, string> = new Map();
   private otherSections: string[] = [];
+  private dirty = false;
+
+  /** True once a new font/fill/border/xf has been appended to the table. */
+  public hasChanges(): boolean {
+    return this.dirty;
+  }
 
   constructor(stylesXml?: string) {
     if (stylesXml) {
@@ -298,6 +304,28 @@ export class XlsxStyleService {
       this.borders.push(border);
     }
 
+    // 4b. cellStyleXfs — keep the base styles verbatim so `cellStyles@xfId`
+    // references stay valid (parse used to drop them, and toXml emitted an
+    // empty block with 0 entries).
+    const cellStyleXfsEl = doc.getElementsByTagName("cellStyleXfs")[0];
+    if (cellStyleXfsEl) {
+      const baseXfNodes = cellStyleXfsEl.getElementsByTagName("xf");
+      for (let i = 0; i < baseXfNodes.length; i++) {
+        const xfEl = baseXfNodes[i];
+        const serializer =
+          typeof XMLSerializer !== "undefined"
+            ? new XMLSerializer()
+            : new (globalThis as any).XMLSerializer();
+        this.cellStyleXfs.push({
+          numFmtId: parseInt(xfEl.getAttribute("numFmtId") || "0", 10),
+          fontId: parseInt(xfEl.getAttribute("fontId") || "0", 10),
+          fillId: parseInt(xfEl.getAttribute("fillId") || "0", 10),
+          borderId: parseInt(xfEl.getAttribute("borderId") || "0", 10),
+          xmlSnippet: serializer.serializeToString(xfEl),
+        });
+      }
+    }
+
     // 5. cellXfs
     const cellXfsEl = doc.getElementsByTagName("cellXfs")[0];
     if (cellXfsEl) {
@@ -342,7 +370,7 @@ export class XlsxStyleService {
     }
 
     // Preserve any remaining nodes like cellStyles, dxfs, tableStyles
-    for (const tag of ["cellStyles", "dxfs", "tableStyles", "colors"]) {
+    for (const tag of ["cellStyles", "dxfs", "tableStyles", "colors", "extLst"]) {
       const found = doc.getElementsByTagName(tag)[0];
       if (found) {
         const serializer =
@@ -484,6 +512,7 @@ export class XlsxStyleService {
 
     const newIdx = this.cellXfs.length;
     this.cellXfs.push(newXf);
+    this.dirty = true;
     return newIdx;
   }
 
@@ -720,11 +749,12 @@ export class XlsxStyleService {
           const wAttr = x.wrap ? ` wrapText="1"` : "";
           alignXml = `<alignment${hAttr}${vAttr}${wAttr}/>`;
         }
+        const appNF = x.numFmtId !== 0 ? ' applyNumberFormat="1"' : "";
         const appF = x.applyFont ? ' applyFont="1"' : "";
         const appFl = x.applyFill ? ' applyFill="1"' : "";
         const appB = x.applyBorder ? ' applyBorder="1"' : "";
         const appA = x.applyAlignment ? ' applyAlignment="1"' : "";
-        xml += `    <xf numFmtId="${x.numFmtId}" fontId="${x.fontId}" fillId="${x.fillId}" borderId="${x.borderId}" xfId="0"${appF}${appFl}${appB}${appA}>${alignXml}</xf>\n`;
+        xml += `    <xf numFmtId="${x.numFmtId}" fontId="${x.fontId}" fillId="${x.fillId}" borderId="${x.borderId}" xfId="0"${appNF}${appF}${appFl}${appB}${appA}>${alignXml}</xf>\n`;
       }
     }
     xml += "  </cellXfs>\n";

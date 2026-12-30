@@ -201,8 +201,9 @@ export function tokenize(source: string): Token[] {
         const end = cellMatch[0].length;
         const next = source[pos + end] ?? "";
         // `LOG10(` also matches the cell pattern; only treat as a reference when
-        // it is not the prefix of a longer identifier or a function call.
-        if (!isIdentContinuation(next)) {
+        // it is not the prefix of a longer identifier, a function call, or a
+        // sheet qualifier (`Q1!A1` — digits are valid in sheet names).
+        if (!isIdentContinuation(next) && next !== "!") {
           tokens.push({ type: "cell", value: cellMatch[0], pos });
           pos += end;
           continue;
@@ -276,6 +277,23 @@ function parseCellCoordinate(ref: string): { row: number; col: number } {
   col -= 1;
   if (row < 0 || col < 0) throw new FormulaParseError(`Invalid cell reference '${ref}'`);
   return { row, col };
+}
+
+/** Excel sheet limits (0-based inclusive). Whole-column/row refs use them. */
+const MAX_ROW_INDEX = 1048575;
+const MAX_COLUMN_INDEX = 16383;
+
+function columnIndex(ref: string): number {
+  const letters = ref.replace(/\$/g, "").toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return col - 1;
+}
+
+function firstPos(token: { pos: number }): number {
+  return token.pos;
 }
 
 class Parser {
@@ -377,6 +395,27 @@ class Parser {
 
     if (token.type === "number") {
       this.next();
+      // Whole-row reference (`1:1`, `2:5`) — rows span every column.
+      if (
+        /^\d+$/.test(token.value) &&
+        this.peek().type === "colon" &&
+        this.tokens[this.index + 1]?.type === "number" &&
+        /^\d+$/.test(this.tokens[this.index + 1].value)
+      ) {
+        this.next();
+        const second = this.next();
+        const r1 = parseInt(token.value, 10) - 1;
+        const r2 = parseInt(second.value, 10) - 1;
+        if (r1 < 0 || r2 < 0) throw new FormulaParseError(`Invalid row reference at ${firstPos(token)}`);
+        return {
+          kind: "range",
+          sheet: undefined,
+          startRow: Math.min(r1, r2),
+          startCol: 0,
+          endRow: Math.max(r1, r2),
+          endCol: MAX_COLUMN_INDEX,
+        };
+      }
       return { kind: "number", value: parseFloat(token.value) };
     }
     if (token.type === "string") {
@@ -405,6 +444,11 @@ class Parser {
     }
     if (token.type === "ident") {
       if (token.value === "") throw new FormulaParseError(`Unexpected end of formula at ${token.pos}`);
+      // Whole-column reference (`A:A`, `$A:$B`) — a column letter followed by
+      // a colon is never a defined name or function in Excel.
+      if (/^\$?[A-Za-z]{1,3}$/.test(token.value) && this.tokens[this.index + 1]?.type === "colon") {
+        return this.parseReference(undefined);
+      }
       const upper = token.value.toUpperCase();
       const nextToken = this.tokens[this.index + 1];
       if (!nextToken || nextToken.type !== "lparen") {
@@ -448,6 +492,23 @@ class Parser {
 
   private parseReference(sheetName: string | undefined): FormulaNode {
     const first = this.next();
+    if (first.type === "ident" && /^\$?[A-Za-z]{1,3}$/.test(first.value) && this.peek().type === "colon") {
+      this.next();
+      const second = this.next();
+      if (second.type !== "ident" || !/^\$?[A-Za-z]{1,3}$/.test(second.value)) {
+        throw new FormulaParseError(`Expected column reference after ':' at ${second.pos}`);
+      }
+      const c1 = columnIndex(first.value);
+      const c2 = columnIndex(second.value);
+      return {
+        kind: "range",
+        sheet: sheetName,
+        startRow: 0,
+        startCol: Math.min(c1, c2),
+        endRow: MAX_ROW_INDEX,
+        endCol: Math.max(c1, c2),
+      };
+    }
     if (first.type !== "cell") throw new FormulaParseError(`Expected cell reference at ${first.pos}`);
     const start = parseCellCoordinate(first.value);
     if (this.peek().type === "colon") {

@@ -25,6 +25,10 @@ export interface CellData {
   formatted?: string;
   style?: CellStyle;
   rawStyleIndex?: number;
+  /** Original text of an unedited CSV/TSV field, written back verbatim. */
+  raw?: string;
+  /** Original CSV/TSV source text (including quotes) of an unedited field. */
+  rawSource?: string;
 }
 
 export function formatCellValue(val: CellValue, numFormat?: string): string {
