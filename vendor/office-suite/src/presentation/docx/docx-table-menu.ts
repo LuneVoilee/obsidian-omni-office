@@ -3,6 +3,8 @@ import { DocxCommands } from "./docx-commands";
 
 export class DocxTableMenu {
   private activeModal: HTMLElement | null = null;
+  private docClickHandler: ((evt: MouseEvent) => void) | null = null;
+  private docClickTimer: number | null = null;
 
   toggle(anchorBtn: HTMLElement, view: EditorView): void {
     if (this.activeModal) {
@@ -49,13 +51,26 @@ export class DocxTableMenu {
     const onDocClick = (evt: MouseEvent) => {
       if (this.activeModal && !this.activeModal.contains(evt.target as Node)) {
         this.close();
-        document.removeEventListener("click", onDocClick);
       }
     };
-    window.setTimeout(() => document.addEventListener("click", onDocClick), 10);
+    this.docClickHandler = onDocClick;
+    this.docClickTimer = window.setTimeout(() => {
+      this.docClickTimer = null;
+      if (this.activeModal && this.docClickHandler === onDocClick) {
+        document.addEventListener("click", onDocClick);
+      }
+    }, 10);
   }
 
   close(): void {
+    if (this.docClickTimer !== null) {
+      window.clearTimeout(this.docClickTimer);
+      this.docClickTimer = null;
+    }
+    if (this.docClickHandler) {
+      document.removeEventListener("click", this.docClickHandler);
+      this.docClickHandler = null;
+    }
     if (this.activeModal) {
       this.activeModal.remove();
       this.activeModal = null;

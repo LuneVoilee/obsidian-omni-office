@@ -8,6 +8,8 @@ export interface IDocxParseContext {
   getMediaDataUrl(rId: string): Promise<string | null>;
   getStyle(styleId: string): DocxStyleInfo | null;
   getListFormat?(numId: string): "bullet" | "ordered";
+  /** Optional provenance hook used to preserve untouched block XML on save. */
+  registerBlockSource?(node: PMNode, element: Element): void;
 }
 
 function parseRunProps(rPr: Element | null): Mark[] {
@@ -322,7 +324,9 @@ async function parseParagraph(p: Element, context: IDocxParseContext): Promise<P
 
   // Check if paragraph is just a horizontal divider
   if (pBdr && childNS(pBdr, NS.w, "bottom") && !childNS(pBdr, NS.w, "left")) {
-    return [schema.nodes.horizontal_rule.create()];
+    const rule = schema.nodes.horizontal_rule.create();
+    context.registerBlockSource?.(rule, p);
+    return [rule];
   }
 
   const pageBreakBefore = hasPageBreakBefore(pPr);
@@ -387,6 +391,17 @@ async function parseParagraph(p: Element, context: IDocxParseContext): Promise<P
     out.push(createBlock([]));
   }
 
+  // Only map a one-to-one paragraph -> element correspondence; paragraphs
+  // split by page breaks or section breaks are rebuilt from their pieces.
+  if (out.length === 1) {
+    const only = out[0];
+    if (only.type === schema.nodes.blockquote && only.childCount === 1) {
+      context.registerBlockSource?.(only.child(0), p);
+    } else {
+      context.registerBlockSource?.(only, p);
+    }
+  }
+
   return out;
 }
 
@@ -410,6 +425,7 @@ async function parseTable(tbl: Element, context: IDocxParseContext): Promise<PMN
 
   const outBlocks: PMNode[] = [];
   let currentTableRows: PMNode[] = [];
+  let tableSplit = false;
 
   const flushTable = () => {
     if (currentTableRows.length > 0) {
@@ -423,6 +439,7 @@ async function parseTable(tbl: Element, context: IDocxParseContext): Promise<PMN
     const tr = trElements[rIdx];
 
     if (hasRowPageBreakBefore(tr)) {
+      tableSplit = true;
       flushTable();
       outBlocks.push(schema.nodes.page_break.create());
     }
@@ -498,6 +515,7 @@ async function parseTable(tbl: Element, context: IDocxParseContext): Promise<PMN
     }
 
     if (rowHasPageBreakBefore && currentTableRows.length > 0) {
+      tableSplit = true;
       flushTable();
       outBlocks.push(schema.nodes.page_break.create());
     }
@@ -505,13 +523,20 @@ async function parseTable(tbl: Element, context: IDocxParseContext): Promise<PMN
     currentTableRows.push(schema.nodes.table_row.create(null, cells));
 
     if (rowHasPageBreakAfter) {
+      tableSplit = true;
       flushTable();
       outBlocks.push(schema.nodes.page_break.create());
     }
   }
 
   flushTable();
-  return outBlocks.length > 0 ? outBlocks : [schema.nodes.table.create({ align: tblAlign }, [])];
+  if (outBlocks.length > 0) {
+    if (outBlocks.length === 1 && !tableSplit) context.registerBlockSource?.(outBlocks[0], tbl);
+    return outBlocks;
+  }
+  const emptyTable = schema.nodes.table.create({ align: tblAlign }, []);
+  context.registerBlockSource?.(emptyTable, tbl);
+  return [emptyTable];
 }
 
 function groupLists(blocks: PMNode[], numFmtOf: (numId: string) => "bullet" | "ordered"): PMNode[] {

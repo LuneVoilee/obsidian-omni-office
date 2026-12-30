@@ -44,11 +44,18 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
   toolbarEl: HTMLElement | null = null;
   editorHostEl: HTMLElement | null = null;
   dirty = false;
+  readOnly = false;
   paperTheme: "light" | "dark" = "light";
 
   private toolbar = new DocxToolbar();
   private saveTimer: number | null = null;
   private pendingFragment: ViewFragment | null = null;
+  private deepLinkSubpath = "";
+  private saveChain: Promise<void> = Promise.resolve();
+  private editRevision = 0;
+  private sessionCleaned = true;
+  private fragmentRetryTimer: number | null = null;
+  private fragmentRetryCount = 0;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -71,6 +78,14 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    // A leaf reused for another file must flush and release the previous session.
+    if (this.editorView || this.docxDoc) await this.cleanupSession(true);
+    this.sessionCleaned = false;
+    this.deepLinkSubpath = "";
+    this.resetFragmentRetry();
+    this.dirty = false;
+    this.editRevision = 0;
+    this.readOnly = false;
     this.contentEl.empty();
     this.contentEl.addClass("docx-editor-root");
 
@@ -87,6 +102,13 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
     }
 
     const pmDoc = await docxToProseMirrorDoc(this.docxDoc);
+    const readOnlyReasons = this.docxDoc.getReadOnlyReasons();
+    this.readOnly = readOnlyReasons.length > 0;
+    if (this.readOnly) {
+      new Notice(
+        `${file.name} opened read-only: ${readOnlyReasons[0]}. Saving would drop content this editor cannot represent.`
+      );
+    }
 
     status.remove();
     this.toolbarEl = this.contentEl.createDiv({ cls: "docx-editor-toolbar" });
@@ -124,11 +146,13 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
 
     this.editorView = new EditorView(this.editorHostEl, {
       state,
+      editable: () => !this.readOnly,
       nodeViews: {
         image: (node, view, getPos) => new DocxImageView(node, view, getPos, this.docxDoc, this.app),
       },
       dispatchTransaction: (tr: Transaction) => {
         if (!this.editorView) return;
+        if (this.readOnly && tr.docChanged) return;
         const newState = this.editorView.state.apply(tr);
         this.editorView.updateState(newState);
         if (tr.docChanged) this.scheduleSave();
@@ -140,6 +164,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
           return false;
         },
         paste: (view, event) => {
+          if (this.readOnly) return false;
           const files = event.clipboardData?.files;
           if (files && files.length > 0) {
             for (let i = 0; i < files.length; i++) {
@@ -154,6 +179,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
           return false;
         },
         drop: (view, event) => {
+          if (this.readOnly) return false;
           const files = event.dataTransfer?.files;
           if (files && files.length > 0) {
             for (let i = 0; i < files.length; i++) {
@@ -189,11 +215,54 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
       }
     }, 100);
 
+    // Deep links may arrive through the persisted view state or eState.
+    this.handleDeepLinkNavigation();
+
     if (this.pendingFragment) {
       const pending = this.pendingFragment;
       this.pendingFragment = null;
-      window.setTimeout(() => this.applyFragment(pending), 60);
+      this.applyFragment(pending);
     }
+  }
+
+  /** Obsidian hands wikilink subpaths (including eState subpaths) to the view here. */
+  setEphemeralState(state: { subpath?: string; [key: string]: unknown } | null | undefined): void {
+    const subpath = typeof state?.subpath === "string" ? state.subpath : "";
+    if (!subpath) return;
+    this.handleSubpath(subpath);
+  }
+
+  private handleDeepLinkNavigation(): void {
+    const state = this.leaf.getViewState();
+    let subpath = (state.state as any)?.subpath || this.deepLinkSubpath || "";
+    const eState = (typeof (this as any).getEphemeralState === "function"
+      ? (this as any).getEphemeralState()
+      : undefined) as { subpath?: string } | undefined;
+    if (!subpath && eState?.subpath) subpath = String(eState.subpath);
+    if (subpath) this.handleSubpath(subpath);
+  }
+
+  private handleSubpath(subpath: string): void {
+    this.deepLinkSubpath = subpath;
+    this.fragmentRetryCount = 0;
+    let decoded = subpath;
+    try {
+      decoded = decodeURIComponent(subpath);
+    } catch {
+      /* keep raw */
+    }
+    const pageMatch = decoded.match(/page=(\d+)/i);
+    if (pageMatch) {
+      const page = parseInt(pageMatch[1], 10);
+      if (Number.isFinite(page) && page > 0) {
+        this.applyFragment({ type: "pages", start: page, end: page });
+        return;
+      }
+    }
+    // Wikilink subpaths normally arrive with a leading "#" (e.g. "#page=2"
+    // or "#Heading"); strip it before treating the remainder as a heading.
+    const heading = decoded.replace(/^#+/, "").trim();
+    if (heading) this.applyFragment({ type: "heading", text: heading });
   }
 
   /** Scroll to a deep-link target (heading text or 1-based page). */
@@ -230,27 +299,88 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
     }
     if (fragment.type === "pages") {
       const index = Math.max(0, Math.floor(fragment.start) - 1);
-      const breaks = dom.querySelectorAll<HTMLElement>(".docx-page-break");
-      if (index > 0 && breaks[index - 1]) {
-        breaks[index - 1].scrollIntoView({ block: "start" });
+      if (index === 0) {
+        this.fragmentRetryCount = 0;
+        dom.scrollIntoView({ block: "start" });
         return;
       }
+      const breaks = dom.querySelectorAll<HTMLElement>(".docx-page-break");
+      const target = breaks[index - 1];
+      if (target) {
+        this.fragmentRetryCount = 0;
+        target.scrollIntoView({ block: "start" });
+        return;
+      }
+      // Pagination decorations are computed asynchronously after first paint;
+      // retry briefly rather than dropping the jump to the top.
+      this.scheduleFragmentRetry(fragment);
       dom.scrollIntoView({ block: "start" });
     }
+  }
+
+  private resetFragmentRetry(): void {
+    if (this.fragmentRetryTimer !== null) {
+      window.clearTimeout(this.fragmentRetryTimer);
+      this.fragmentRetryTimer = null;
+    }
+    this.fragmentRetryCount = 0;
+  }
+
+  private scheduleFragmentRetry(fragment: ViewFragment): void {
+    if (this.sessionCleaned || this.fragmentRetryCount >= 20) return;
+    this.fragmentRetryCount++;
+    if (this.fragmentRetryTimer !== null) window.clearTimeout(this.fragmentRetryTimer);
+    this.fragmentRetryTimer = window.setTimeout(() => {
+      this.fragmentRetryTimer = null;
+      if (this.sessionCleaned || !this.editorView) return;
+      this.applyFragment(fragment);
+    }, 50);
   }
 
   private onWindowBlur = () => {
     if (this.dirty) void this.saveNow();
   };
 
-  async onUnloadFile(file: TFile): Promise<void> {
+  /**
+   * Idempotent teardown: flush pending edits, drop listeners, destroy the
+   * ProseMirror view/toolbar and release the document.
+   */
+  private async cleanupSession(flush: boolean): Promise<void> {
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.resetFragmentRetry();
     window.removeEventListener("blur", this.onWindowBlur);
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
-    if (this.dirty) await this.saveNow();
-    this.toolbar.dispose();
-    this.editorView?.destroy();
+    if (flush) {
+      if (this.dirty) await this.saveNow();
+      await this.saveChain;
+    }
+    this.sessionCleaned = true;
+    try {
+      this.toolbar.dispose();
+    } catch {
+      /* already disposed */
+    }
+    try {
+      this.editorView?.destroy();
+    } catch {
+      /* already destroyed */
+    }
     this.editorView = null;
     this.docxDoc = null;
+    this.dirty = false;
+    this.pendingFragment = null;
+  }
+
+  async onUnloadFile(file: TFile): Promise<void> {
+    await this.cleanupSession(true);
+  }
+
+  async onClose(): Promise<void> {
+    await this.cleanupSession(true);
+    const base = Object.getPrototypeOf(DocxView.prototype) as { onClose?: () => Promise<void> | void };
+    if (typeof base.onClose === "function") await base.onClose.call(this);
   }
 
   setPaperTheme(theme: "light" | "dark"): void {
@@ -269,23 +399,42 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
   }
 
   private scheduleSave(): void {
+    if (this.readOnly || this.sessionCleaned) return;
+    this.editRevision++;
     this.dirty = true;
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
       void this.saveNow();
     }, 800);
   }
 
-  private async saveNow(): Promise<void> {
-    if (!this.editorView || !this.docxDoc || !this.file) return;
+  /** Serialize saves; capture target file + revision at write start. */
+  private saveNow(): Promise<void> {
+    const run = this.saveChain.then(() => this.performSave());
+    this.saveChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async performSave(): Promise<void> {
+    if (this.readOnly || this.sessionCleaned) return;
+    if (!this.dirty || !this.editorView || !this.docxDoc || !this.file) return;
+    const file = this.file;
+    const doc = this.docxDoc;
+    const view = this.editorView;
+    const revision = this.editRevision;
     try {
-      const bodyChildren = proseMirrorDocToDocxBody(this.docxDoc, this.editorView.state.doc);
-      const bytes = await this.docxDoc.save(bodyChildren);
-      await this.app.vault.modifyBinary(this.file, bytes);
-      this.dirty = false;
+      const bodyChildren = proseMirrorDocToDocxBody(doc, view.state.doc);
+      const bytes = await doc.save(bodyChildren);
+      await this.app.vault.modifyBinary(file, bytes);
+      if (revision === this.editRevision) {
+        this.dirty = false;
+      } else if (!this.sessionCleaned) {
+        this.scheduleSave();
+      }
     } catch (err) {
       console.error("Failed to save .docx:", err);
-      new Notice(`Failed to save ${this.file.name}: ${(err as Error).message}`);
+      new Notice(`Failed to save ${file.name}: ${(err as Error).message}`);
     } finally {
       this.updateToolbarStatus();
     }
@@ -293,8 +442,12 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
 
   /** Force an immediate save, e.g. before the leaf/file closes. */
   async requestSave(): Promise<void> {
-    if (this.saveTimer) window.clearTimeout(this.saveTimer);
-    if (this.dirty) await this.saveNow();
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    await this.saveNow();
+    await this.saveChain;
   }
 
   private updateToolbarStatus(): void {

@@ -1,6 +1,6 @@
 import { Node as PMNode, Mark } from "prosemirror-model";
 import { docxSchema as schema } from "../models/schema";
-import { LEVEL_TO_HEADING_STYLE } from "../models/style";
+import { HIGHLIGHT_COLOR_NAMES, LEVEL_TO_HEADING_STYLE, WORD_HIGHLIGHT_COLORS } from "../models/style";
 import { NS, childNS } from "../../../core/utils/xml";
 
 export interface IDocxSerializeContext {
@@ -11,6 +11,8 @@ export interface IDocxSerializeContext {
   getSectPr(): Element | null;
   getOrCreateNumId?(kind: "bullet" | "ordered"): string;
   getListFormat?(numId: string): "bullet" | "ordered";
+  /** Original XML for an untouched parsed block, if available. */
+  getOriginalBlockElement?(node: PMNode): Element | null;
 }
 
 /**
@@ -105,7 +107,12 @@ function buildRunProps(context: IDocxSerializeContext, marks: readonly Mark[]): 
 
   if (highlight) {
     const h = context.createEl("highlight");
-    context.setAttr(h, "val", String(highlight.attrs.color));
+    const raw = String(highlight.attrs.color);
+    const lower = raw.toLowerCase();
+    // OOXML w:highlight takes a named ST_HighlightColor; the parser stores a
+    // normalized hex color, so map it back to the schema enum value.
+    const named = WORD_HIGHLIGHT_COLORS[lower] ? lower : HIGHLIGHT_COLOR_NAMES[lower];
+    context.setAttr(h, "val", named || "yellow");
     rPr.appendChild(h);
   }
 
@@ -213,11 +220,19 @@ function inlineContentToRuns(context: IDocxSerializeContext, node: PMNode): Elem
   return runs;
 }
 
+function reuseOriginalBlock(context: IDocxSerializeContext, node: PMNode): Element | null {
+  const original = context.getOriginalBlockElement?.(node);
+  if (!original) return null;
+  return context.documentXmlDoc.importNode(original, true);
+}
+
 function buildParagraph(
   context: IDocxSerializeContext,
   node: PMNode,
   listOverride?: { numId: string; ilvl: string }
 ): Element {
+  const preserved = reuseOriginalBlock(context, node);
+  if (preserved) return preserved;
   const p = context.createEl("p");
   const align = (node.attrs.align as string) || null;
   const styleId = (node.attrs.styleId as string) || null;
@@ -311,6 +326,8 @@ function buildParagraph(
 }
 
 function buildTable(context: IDocxSerializeContext, node: PMNode): Element {
+  const preserved = reuseOriginalBlock(context, node);
+  if (preserved) return preserved;
   const tbl = context.createEl("tbl");
   const tblPr = context.createEl("tblPr");
   const tblStyle = context.createEl("tblStyle");
@@ -405,9 +422,9 @@ function flattenBlock(context: IDocxSerializeContext, node: PMNode, out: Element
   if (node.type === schema.nodes.paragraph || node.type === schema.nodes.heading) {
     out.push(buildParagraph(context, node));
   } else if (node.type === schema.nodes.page_break) {
-    out.push(buildPageBreak(context));
+    out.push(reuseOriginalBlock(context, node) ?? buildPageBreak(context));
   } else if (node.type === schema.nodes.horizontal_rule) {
-    out.push(buildHorizontalRule(context));
+    out.push(reuseOriginalBlock(context, node) ?? buildHorizontalRule(context));
   } else if (node.type === schema.nodes.blockquote) {
     node.forEach((child) => {
       if (child.type === schema.nodes.paragraph) {

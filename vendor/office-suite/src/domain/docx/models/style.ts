@@ -48,6 +48,10 @@ export const WORD_HIGHLIGHT_COLORS: Record<string, string> = {
   white: "#ffffff",
 };
 
+export const HIGHLIGHT_COLOR_NAMES: Record<string, string> = Object.fromEntries(
+  Object.entries(WORD_HIGHLIGHT_COLORS).map(([name, hex]) => [hex.toLowerCase(), name])
+);
+
 export const WORD_THEME_COLORS: Record<string, string> = {
   accent1: "#4472C4",
   accent2: "#ED7D31",

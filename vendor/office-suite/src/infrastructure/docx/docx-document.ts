@@ -1,8 +1,377 @@
 import JSZip from "jszip";
-import { NS } from "../../core/utils/xml";
-import { DocxStyleInfo, DocxPageSetup, parseDocxPageSetup } from "../../domain/docx";
+import { NS, childNS, childrenNS } from "../../core/utils/xml";
+import {
+  DocxStyleInfo,
+  DocxPageSetup,
+  HIGHLIGHT_COLOR_NAMES,
+  WORD_HIGHLIGHT_COLORS,
+  parseDocxPageSetup,
+} from "../../domain/docx";
 import { IDocxParseContext } from "../../domain/docx/services/ooxml-parser";
 import { IDocxSerializeContext } from "../../domain/docx/services/ooxml-serializer";
+
+/**
+ * Structures the editor cannot round-trip: the body is regenerated from the
+ * ProseMirror schema on save, so anything outside that subset (content
+ * controls, bookmarks, comments, fields, tracked changes, footnotes,
+ * hyperlinks, nested tables, text boxes, ...) would be silently dropped.
+ * Files containing them open read-only instead of being damaged.
+ */
+function detectUnsupportedStructures(doc: Document): string[] {
+  const reasons = new Set<string>();
+  let body: Element | null = null;
+  try {
+    body = doc.getElementsByTagNameNS(NS.w, "body")[0] || null;
+  } catch {
+    return [];
+  }
+  if (!body) return [];
+
+  const isW = (el: Element): boolean => el.namespaceURI === NS.w || !el.namespaceURI;
+  const add = (reason: string): void => {
+    if (reasons.size < 6) reasons.add(reason);
+  };
+  const supportedPPr = new Set([
+    "pStyle",
+    "jc",
+    "numPr",
+    "spacing",
+    "ind",
+    "sectPr",
+    "shd",
+    "pBdr",
+    "pageBreakBefore",
+  ]);
+  const supportedRPr = new Set([
+    "b",
+    "i",
+    "u",
+    "strike",
+    "vertAlign",
+    "rFonts",
+    "rStyle",
+    "color",
+    "highlight",
+    "sz",
+  ]);
+  const attrNames = (el: Element): string[] => {
+    const out: string[] = [];
+    for (let i = 0; i < el.attributes.length; i++) {
+      const name = el.attributes.item(i)?.name || "";
+      const local = name.includes(":") ? name.split(":").pop()! : name;
+      if (local !== "xmlns") out.push(local);
+    }
+    return out;
+  };
+  const attrValue = (el: Element, local: string): string | null =>
+    el.getAttributeNS(NS.w, local) ?? el.getAttribute(`w:${local}`) ?? el.getAttribute(local);
+  const attrsAllowed = (el: Element, allowed: string[]): string | null => {
+    for (const name of attrNames(el)) {
+      if (!allowed.includes(name)) return name;
+    }
+    return null;
+  };
+  const isHexColor = (value: string | null): boolean => !!value && /^[0-9A-Fa-f]{6}$/.test(value);
+  // The editor models only a subset of each property; accept a property only
+  // when parsing and re-serializing it reproduces the same value.
+  const lineSpacingRoundTrips = (value: string): boolean => {
+    if (!/^\d+$/.test(value)) return false;
+    const n = parseInt(value, 10);
+    let mult: string;
+    if (Math.abs(n - 240) < 10) mult = "1";
+    else if (Math.abs(n - 276) < 10) mult = "1.15";
+    else if (Math.abs(n - 360) < 10) mult = "1.5";
+    else if (Math.abs(n - 480) < 10) mult = "2";
+    else mult = (n / 240).toFixed(2);
+    return Math.round(parseFloat(mult) * 240) === n;
+  };
+  const indentRoundTrips = (value: string): boolean => {
+    if (!/^\d+$/.test(value)) return false;
+    const n = parseInt(value, 10);
+    if (n === 0) return true;
+    return n > 0 && 720 * Math.round(n / 720) === n;
+  };
+  const checkParagraphProps = (pPr: Element): void => {
+    for (let i = 0; i < pPr.children.length; i++) {
+      const child = pPr.children[i];
+      const local = child.localName || "";
+      if (local === "rPr") {
+        add("paragraph mark formatting (w:pPr/w:rPr)");
+        continue;
+      }
+      if (!supportedPPr.has(local)) {
+        add(`unsupported paragraph property (w:${local})`);
+        continue;
+      }
+      if (local === "spacing") {
+        const extra = attrsAllowed(child, ["line", "lineRule"]);
+        if (extra) {
+          add(`paragraph spacing (w:spacing/@w:${extra})`);
+          continue;
+        }
+        const rule = attrValue(child, "lineRule");
+        if (rule && rule !== "auto") {
+          add("paragraph spacing (w:spacing/@w:lineRule)");
+          continue;
+        }
+        const line = attrValue(child, "line");
+        if (line && !lineSpacingRoundTrips(line)) add("paragraph spacing (w:spacing/@w:line)");
+      } else if (local === "ind") {
+        const extra = attrsAllowed(child, ["left"]);
+        if (extra) {
+          add(`paragraph indent (w:ind/@w:${extra})`);
+          continue;
+        }
+        const left = attrValue(child, "left");
+        if (left && !indentRoundTrips(left)) add("paragraph indent (w:ind/@w:left)");
+      } else if (local === "jc") {
+        const val = attrValue(child, "val") || "";
+        if (val && !["both", "left", "center", "right", "justify"].includes(val)) {
+          add(`paragraph alignment (w:jc w:val="${val}")`);
+        }
+      } else if (local === "numPr") {
+        for (let j = 0; j < child.children.length; j++) {
+          const n = child.children[j].localName || "";
+          if (n !== "ilvl" && n !== "numId") add(`list property (w:${n})`);
+        }
+      } else if (local === "shd") {
+        const extra = attrsAllowed(child, ["val", "color", "fill"]);
+        if (extra) {
+          add(`paragraph shading (w:shd/@w:${extra})`);
+          continue;
+        }
+        const val = attrValue(child, "val");
+        if (val && val !== "clear") {
+          add(`paragraph shading (w:shd w:val="${val}")`);
+          continue;
+        }
+        const color = attrValue(child, "color");
+        if (color && color !== "auto") add("paragraph shading (w:shd/@w:color)");
+      } else if (local === "pBdr") {
+        const sides = Array.from(child.children);
+        if (sides.length !== 1) {
+          add("paragraph borders (w:pBdr)");
+          continue;
+        }
+        const b = sides[0];
+        const side = b.localName || "";
+        if (side !== "left" && side !== "bottom") {
+          add(`paragraph border (w:pBdr/w:${side})`);
+          continue;
+        }
+        const extra = attrsAllowed(b, ["val", "sz", "space", "color"]);
+        if (extra) {
+          add(`paragraph border (w:pBdr/w:${side}/@w:${extra})`);
+          continue;
+        }
+        const bVal = attrValue(b, "val");
+        const bSz = attrValue(b, "sz");
+        const bSpace = attrValue(b, "space");
+        const bColor = attrValue(b, "color");
+        const ok =
+          side === "left"
+            ? bVal === "single" && bSz === "24" && bSpace === "15" && isHexColor(bColor)
+            : bVal === "single" && bSz === "6" && bSpace === "1" && (bColor === null || bColor === "auto");
+        if (!ok) add(`paragraph border (w:pBdr/w:${side})`);
+      }
+    }
+  };
+  const checkRunProps = (rPr: Element): void => {
+    for (let i = 0; i < rPr.children.length; i++) {
+      const child = rPr.children[i];
+      const local = child.localName || "";
+      if (!supportedRPr.has(local)) {
+        add(`unsupported run property (w:${local})`);
+        continue;
+      }
+      if (local === "b" || local === "i" || local === "strike") {
+        const extra = attrsAllowed(child, ["val"]);
+        if (extra) {
+          add(`run property (w:${local}/@w:${extra})`);
+          continue;
+        }
+        const val = attrValue(child, "val");
+        if (val !== null && !["1", "true", "on", "0", "false", "off"].includes(val)) {
+          add(`run property (w:${local} w:val="${val}")`);
+        }
+      } else if (local === "u") {
+        const extra = attrsAllowed(child, ["val"]);
+        if (extra) {
+          add(`run property (w:u/@w:${extra})`);
+          continue;
+        }
+        const val = attrValue(child, "val");
+        if (val !== null && val !== "single" && val !== "none") {
+          add(`run property (w:u w:val="${val}")`);
+        }
+      } else if (local === "vertAlign") {
+        const val = attrValue(child, "val");
+        if (val !== "subscript" && val !== "superscript") {
+          add(`run property (w:vertAlign w:val="${val ?? ""}")`);
+        }
+      } else if (local === "rFonts") {
+        const extra = attrsAllowed(child, ["ascii", "hAnsi"]);
+        if (extra) {
+          add(`run font (w:rFonts/@w:${extra})`);
+          continue;
+        }
+        const ascii = attrValue(child, "ascii");
+        const hansi = attrValue(child, "hAnsi");
+        if (!ascii && !hansi) add("run font (w:rFonts)");
+        else if (ascii && hansi && ascii !== hansi) add("run font (w:rFonts)");
+      } else if (local === "rStyle") {
+        const val = attrValue(child, "val");
+        if (val !== "CodeChar") add(`run style (w:rStyle w:val="${val ?? ""}")`);
+      } else if (local === "color") {
+        const extra = attrsAllowed(child, ["val"]);
+        if (extra) {
+          add(`run color (w:color/@w:${extra})`);
+          continue;
+        }
+        const val = attrValue(child, "val");
+        if (!isHexColor(val)) add(`run color (w:color w:val="${val ?? ""}")`);
+      } else if (local === "highlight") {
+        const extra = attrsAllowed(child, ["val"]);
+        if (extra) {
+          add(`run highlight (w:highlight/@w:${extra})`);
+          continue;
+        }
+        const val = attrValue(child, "val") || "";
+        const lower = val.toLowerCase();
+        if (!WORD_HIGHLIGHT_COLORS[val] && !WORD_HIGHLIGHT_COLORS[lower] && !HIGHLIGHT_COLOR_NAMES[lower]) {
+          add(`run highlight (w:highlight w:val="${val}")`);
+        }
+      } else if (local === "sz") {
+        const extra = attrsAllowed(child, ["val"]);
+        if (extra) {
+          add(`run size (w:sz/@w:${extra})`);
+          continue;
+        }
+        const val = attrValue(child, "val") || "";
+        if (!/^\d+$/.test(val) || parseInt(val, 10) <= 0) add(`run size (w:sz w:val="${val}")`);
+      }
+    }
+  };
+  // Tables are rebuilt from the schema when a cell is edited, so only table
+  // properties the serializer reproduces exactly stay editable.
+  const checkTableProps = (tbl: Element): void => {
+    const tblPr = childNS(tbl, NS.w, "tblPr");
+    if (tblPr) {
+      for (let i = 0; i < tblPr.children.length; i++) {
+        const c = tblPr.children[i];
+        const local = c.localName || "";
+        if (local === "tblStyle") {
+          const val = attrValue(c, "val");
+          if (val !== "TableGrid") add(`table style (w:tblStyle w:val="${val ?? ""}")`);
+        } else if (local === "jc") {
+          const val = attrValue(c, "val");
+          if (val !== "left" && val !== "center" && val !== "right") add("table alignment (w:tblPr/w:jc)");
+        } else if (local === "tblW") {
+          if (attrValue(c, "w") !== "0" || attrValue(c, "type") !== "auto") add("table width (w:tblPr/w:tblW)");
+        } else {
+          add(`table property (w:tblPr/w:${local})`);
+        }
+      }
+    }
+    const tblGrid = childNS(tbl, NS.w, "tblGrid");
+    if (tblGrid) {
+      for (let i = 0; i < tblGrid.children.length; i++) {
+        const gc = tblGrid.children[i];
+        if ((gc.localName || "") !== "gridCol" || attrValue(gc, "w") !== "2000") {
+          add("table grid (w:tblGrid)");
+          break;
+        }
+      }
+    }
+    for (const tr of childrenNS(tbl, NS.w, "tr")) {
+      const trPr = childNS(tr, NS.w, "trPr");
+      if (trPr && trPr.children.length > 0) {
+        add("table row properties (w:trPr)");
+        break;
+      }
+      for (const tc of childrenNS(tr, NS.w, "tc")) {
+        const tcPr = childNS(tc, NS.w, "tcPr");
+        if (!tcPr) continue;
+        for (let i = 0; i < tcPr.children.length; i++) {
+          const c = tcPr.children[i];
+          const local = c.localName || "";
+          if (local === "gridSpan") continue;
+          if (local === "shd") {
+            const extra = attrsAllowed(c, ["val", "color", "fill"]);
+            if (extra) {
+              add(`table cell shading (w:shd/@w:${extra})`);
+              continue;
+            }
+            const val = attrValue(c, "val");
+            const color = attrValue(c, "color");
+            if ((val && val !== "clear") || (color && color !== "auto")) add("table cell shading (w:shd)");
+          } else {
+            add(`table cell property (w:tcPr/w:${local})`);
+          }
+        }
+      }
+    }
+  };
+  const forbidden: Record<string, string> = {
+    sdt: "content controls (w:sdt)",
+    bookmarkStart: "bookmarks",
+    bookmarkEnd: "bookmarks",
+    commentRangeStart: "comments",
+    commentRangeEnd: "comments",
+    commentReference: "comments",
+    footnoteReference: "footnotes / endnotes",
+    endnoteReference: "footnotes / endnotes",
+    instrText: "field codes",
+    fldChar: "field codes",
+    fldSimple: "fields",
+    ins: "tracked changes",
+    del: "tracked changes",
+    moveFrom: "tracked changes",
+    moveTo: "tracked changes",
+    sym: "symbol runs",
+    object: "embedded objects",
+    pict: "legacy pictures",
+    txbxContent: "text boxes",
+    smartTag: "smart tags",
+    hyperlink: "hyperlinks",
+  };
+  const walk = (el: Element, inTable: boolean, inDrawing: boolean): void => {
+    for (let i = 0; i < el.children.length; i++) {
+      const child = el.children[i];
+      const local = child.localName || "";
+      if (local === "drawing" || local === "AlternateContent") {
+        if (local === "AlternateContent") add("AlternateContent (text boxes / shapes)");
+        continue; // opaque XML kept verbatim as the image node's drawingXml
+      }
+      if (isW(child)) {
+        if (local === "pPr") {
+          checkParagraphProps(child);
+          continue;
+        }
+        if (local === "rPr") {
+          checkRunProps(child);
+          continue;
+        }
+        const label = forbidden[local];
+        if (label) add(label);
+        if (local === "tbl" && inTable) add("nested tables");
+        if (local === "tbl") checkTableProps(child);
+      }
+      walk(child, inTable || (isW(child) && local === "tbl"), inDrawing);
+    }
+  };
+  walk(body, false, false);
+
+  for (let i = 0; i < body.children.length; i++) {
+    const child = body.children[i];
+    const local = child.localName || "";
+    if (!isW(child)) continue;
+    if (local !== "p" && local !== "tbl" && local !== "sectPr") {
+      add(`unsupported block element (w:${local})`);
+    }
+  }
+  return Array.from(reasons);
+}
 
 /**
  * Wraps a .docx file's zip contents. Keeps the *entire* document.xml DOM tree
@@ -19,6 +388,14 @@ export class DocxDocument implements IDocxParseContext, IDocxSerializeContext {
   mediaCache = new Map<string, string>(); // rId -> data URL, populated lazily
   private originalSectPr: Element | null = null;
   private styleMap = new Map<string, DocxStyleInfo>();
+  private readOnlyReasons: string[] = [];
+  /**
+   * Parsed ProseMirror block node -> original OOXML element. ProseMirror keeps
+   * node identity for untouched blocks across transactions, so unmodified
+   * paragraphs/tables can be written back verbatim instead of being rebuilt
+   * from the editor subset (which would drop unmodelled properties).
+   */
+  private blockSources = new WeakMap<object, Element>();
 
   private constructor(
     zip: JSZip,
@@ -34,6 +411,16 @@ export class DocxDocument implements IDocxParseContext, IDocxSerializeContext {
     this.numberingXmlDoc = numberingXmlDoc;
     this.originalSectPr = this.findSectPr();
     this.parseStyles();
+    this.readOnlyReasons = detectUnsupportedStructures(this.documentXmlDoc);
+  }
+
+  /** Non-empty when saving would drop structures outside the editor's subset. */
+  getReadOnlyReasons(): string[] {
+    return this.readOnlyReasons.slice();
+  }
+
+  isReadOnly(): boolean {
+    return this.readOnlyReasons.length > 0;
   }
 
   static async load(data: ArrayBuffer): Promise<DocxDocument> {
@@ -128,6 +515,22 @@ export class DocxDocument implements IDocxParseContext, IDocxSerializeContext {
 
   getStyle(styleId: string): DocxStyleInfo | null {
     return this.styleMap.get(styleId) ?? null;
+  }
+
+  /** Parser hook: remember the source element for a parsed ProseMirror node. */
+  registerBlockSource(node: unknown, element: Element): void {
+    if (!node || typeof node !== "object") return;
+    try {
+      this.blockSources.set(node as object, element.cloneNode(true) as Element);
+    } catch {
+      /* ignore un-cloneable nodes */
+    }
+  }
+
+  /** Serializer hook: original XML for an untouched block, if known. */
+  getOriginalBlockElement(node: unknown): Element | null {
+    if (!node || typeof node !== "object") return null;
+    return this.blockSources.get(node as object) ?? null;
   }
 
   get body(): Element {
