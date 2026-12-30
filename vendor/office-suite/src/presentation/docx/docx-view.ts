@@ -1,3 +1,4 @@
+import { FileSession } from "../common/file-session";
 import { FileView, TFile, WorkspaceLeaf, Notice } from "obsidian";
 import { EditorState, Transaction, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
@@ -51,6 +52,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
   private saveTimer: number | null = null;
   private pendingFragment: ViewFragment | null = null;
   private deepLinkSubpath = "";
+  private readonly session = new FileSession();
   private saveChain: Promise<void> = Promise.resolve();
   private editRevision = 0;
   private sessionCleaned = true;
@@ -78,8 +80,10 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    const token = this.session.invalidate();
     // A leaf reused for another file must flush and release the previous session.
     if (this.editorView || this.docxDoc) await this.cleanupSession(true);
+    if (!this.session.current(token)) return;
     this.sessionCleaned = false;
     this.deepLinkSubpath = "";
     this.resetFragmentRetry();
@@ -94,7 +98,10 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
     let bytes: ArrayBuffer;
     try {
       bytes = await this.app.vault.readBinary(file);
-      this.docxDoc = await DocxDocument.load(bytes);
+      const doc = await DocxDocument.load(bytes);
+      if (!this.session.current(token)) return;
+      this.docxDoc = doc;
+      this.session.opened(file, bytes);
     } catch (err) {
       status.setText(`Could not open this .docx file: ${(err as Error).message}`);
       console.error(err);
@@ -102,6 +109,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
     }
 
     const pmDoc = await docxToProseMirrorDoc(this.docxDoc);
+    if (!this.session.current(token)) return;
     const readOnlyReasons = this.docxDoc.getReadOnlyReasons();
     this.readOnly = readOnlyReasons.length > 0;
     if (this.readOnly) {
@@ -210,7 +218,7 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
 
     // Trigger initial render of pagination decorations after DOM paints
     window.setTimeout(() => {
-      if (this.editorView) {
+      if (this.session.current(token) && this.editorView) {
         this.editorView.dispatch(this.editorView.state.tr);
       }
     }, 100);
@@ -351,11 +359,14 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
       this.saveTimer = null;
     }
     this.resetFragmentRetry();
+    await this.session.close(this.app.vault, this.file, () => flush && this.dirty,
+      () => this.editRevision, () => this.saveNow(), () => this.releaseSession());
+  }
+
+  private releaseSession(): void {
     window.removeEventListener("blur", this.onWindowBlur);
-    if (flush) {
-      if (this.dirty) await this.saveNow();
-      await this.saveChain;
-    }
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     this.sessionCleaned = true;
     try {
       this.toolbar.dispose();
@@ -374,10 +385,12 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
+    this.session.invalidate();
     await this.cleanupSession(true);
   }
 
   async onClose(): Promise<void> {
+    this.session.invalidate();
     await this.cleanupSession(true);
     const base = Object.getPrototypeOf(DocxView.prototype) as { onClose?: () => Promise<void> | void };
     if (typeof base.onClose === "function") await base.onClose.call(this);
@@ -418,15 +431,16 @@ export class DocxView extends FileView implements DocxToolbarDelegate {
 
   private async performSave(): Promise<void> {
     if (this.readOnly || this.sessionCleaned) return;
-    if (!this.dirty || !this.editorView || !this.docxDoc || !this.file) return;
-    const file = this.file;
+    if (!this.dirty || !this.editorView || !this.docxDoc) return;
+    const file = this.session.file ?? this.file;
+    if (!file) return;
     const doc = this.docxDoc;
     const view = this.editorView;
     const revision = this.editRevision;
     try {
       const bodyChildren = proseMirrorDocToDocxBody(doc, view.state.doc);
       const bytes = await doc.save(bodyChildren);
-      await this.app.vault.modifyBinary(file, bytes);
+      await this.session.write(this.app.vault, file, bytes, revision);
       if (revision === this.editRevision) {
         this.dirty = false;
       } else if (!this.sessionCleaned) {

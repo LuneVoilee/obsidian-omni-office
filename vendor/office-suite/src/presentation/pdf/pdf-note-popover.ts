@@ -29,6 +29,8 @@ export class PdfNotePopover {
   private delegate: PdfNotePopoverDelegate | null = null;
   private colorScheme?: PdfColorSchemeProfile;
   private app: App;
+  private focusTimer: number | null = null;
+  private listenerTimer: number | null = null;
 
   constructor(app: App) {
     this.app = app;
@@ -245,13 +247,17 @@ export class PdfNotePopover {
     this.updatePosition();
 
     // Auto-focus textarea with cursor at end
-    window.setTimeout(() => {
+    this.focusTimer = window.setTimeout(() => {
+      if (this.el !== popover) return;
+      this.focusTimer = null;
       textarea.focus();
       textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }, 60);
 
     // Event listeners
-    window.setTimeout(() => {
+    this.listenerTimer = window.setTimeout(() => {
+      if (this.el !== popover) return;
+      this.listenerTimer = null;
       window.addEventListener("pointerdown", this.onOutsidePointerDown);
       window.addEventListener("keydown", this.onKeyDown);
       if (this.scrollContainerEl) {
@@ -372,6 +378,9 @@ export class PdfNotePopover {
   }
 
   hide(): void {
+    if (this.focusTimer !== null) window.clearTimeout(this.focusTimer);
+    if (this.listenerTimer !== null) window.clearTimeout(this.listenerTimer);
+    this.focusTimer = this.listenerTimer = null;
     window.removeEventListener("pointerdown", this.onOutsidePointerDown);
     window.removeEventListener("keydown", this.onKeyDown);
     if (this.scrollContainerEl) {

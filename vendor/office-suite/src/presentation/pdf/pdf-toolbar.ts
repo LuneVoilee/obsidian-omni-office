@@ -466,6 +466,9 @@ export class PdfToolbar {
     }
   }
 
+  private dropdownTimer: number | null = null;
+  private dropdownHandler?: (event: MouseEvent) => void;
+
   private toggleColorSchemeDropdown(anchorEl: HTMLElement): void {
     if (this.activeDropdownEl) {
       this.hideColorSchemeDropdown();
@@ -549,13 +552,21 @@ export class PdfToolbar {
     const closeHandler = (e: MouseEvent) => {
       if (popup && !popup.contains(e.target as Node) && !anchorEl.contains(e.target as Node)) {
         this.hideColorSchemeDropdown();
-        window.removeEventListener("mousedown", closeHandler);
       }
     };
-    window.setTimeout(() => window.addEventListener("mousedown", closeHandler), 10);
+    this.dropdownHandler = closeHandler;
+    this.dropdownTimer = window.setTimeout(() => {
+      if (this.activeDropdownEl !== popup) return;
+      this.dropdownTimer = null;
+      window.addEventListener("mousedown", closeHandler);
+    }, 10);
   }
 
   private hideColorSchemeDropdown(): void {
+    if (this.dropdownTimer !== null) window.clearTimeout(this.dropdownTimer);
+    this.dropdownTimer = null;
+    if (this.dropdownHandler) window.removeEventListener("mousedown", this.dropdownHandler);
+    this.dropdownHandler = undefined;
     if (this.activeDropdownEl) {
       this.activeDropdownEl.remove();
       this.activeDropdownEl = null;

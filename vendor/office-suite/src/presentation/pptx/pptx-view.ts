@@ -1,3 +1,4 @@
+import { FileSession } from "../common/file-session";
 import { FileView, TFile, WorkspaceLeaf, Notice } from "obsidian";
 import { PptxDocument } from "../../infrastructure/pptx/pptx-document";
 import { TransitionType, PptxPresentation } from "../../domain/pptx";
@@ -43,6 +44,7 @@ export class PptxView
 
   private dirty = false;
   private saveTimer: number | null = null;
+  private readonly session = new FileSession();
   private saveChain: Promise<void> = Promise.resolve();
   private editRevision = 0;
   private cleaned = true;
@@ -140,8 +142,10 @@ export class PptxView
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    const token = this.session.invalidate();
+    if (this.pptxDoc) await this.cleanupSession(true);
     try {
-      if (this.pptxDoc) await this.cleanupSession(true);
+      if (!this.session.current(token)) return;
       this.cleaned = false;
       this.deepLinkSubpath = "";
       this.editRevision = 0;
@@ -149,7 +153,10 @@ export class PptxView
       this.readHostDefaults();
 
       const data = await this.app.vault.readBinary(file);
-      this.pptxDoc = await PptxDocument.load(data);
+      const doc = await PptxDocument.load(data);
+      if (!this.session.current(token)) return;
+      this.pptxDoc = doc;
+      this.session.opened(file, data);
       const pres = this.pptxDoc.getPresentation();
 
       this.activeSlideIndex = 0;
@@ -186,6 +193,7 @@ export class PptxView
 
       this.updateNotesPanel();
     } catch (err: any) {
+      if (!this.session.current(token)) return;
       console.error("Failed to load PowerPoint file:", err);
       new Notice(`Failed to load PPTX presentation: ${err?.message || err}`);
       if (this.stageEl) {
@@ -198,11 +206,13 @@ export class PptxView
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
+    this.session.invalidate();
     await this.cleanupSession(true);
     return super.onUnloadFile(file);
   }
 
   async onClose(): Promise<void> {
+    this.session.invalidate();
     await this.cleanupSession(true);
     const base = Object.getPrototypeOf(PptxView.prototype) as { onClose?: () => Promise<void> | void };
     if (typeof base.onClose === "function") await base.onClose.call(this);
@@ -278,10 +288,13 @@ export class PptxView
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    if (flush) {
-      if (this.dirty) await this.saveNow();
-      await this.saveChain;
-    }
+    await this.session.close(this.app.vault, this.file, () => flush && this.dirty,
+      () => this.editRevision, () => this.saveNow(), () => this.releaseSession());
+  }
+
+  private releaseSession(): void {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     this.cleaned = true;
     try {
       this.stage.destroy();
@@ -336,15 +349,16 @@ export class PptxView
 
   private async performSave(): Promise<void> {
     if (this.cleaned) return;
-    if (!this.dirty || !this.pptxDoc || !this.file) return;
-    const file = this.file;
+    if (!this.dirty || !this.pptxDoc) return;
+    const file = this.session.file ?? this.file;
+    if (!file) return;
     const doc = this.pptxDoc;
     const revision = this.editRevision;
     try {
       this.toolbar.setSaveStatus("saving");
       const bytes = await doc.save();
       const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      await this.app.vault.modifyBinary(file, arrayBuffer);
+      await this.session.write(this.app.vault, file, arrayBuffer, revision);
       if (revision === this.editRevision) {
         this.dirty = false;
         this.toolbar.setSaveStatus("saved");

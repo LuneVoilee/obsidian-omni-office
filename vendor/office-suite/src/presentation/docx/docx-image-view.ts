@@ -11,6 +11,8 @@ export class DocxImageView implements NodeView {
   private toolbar: HTMLElement | null = null;
   private tooltip: HTMLElement | null = null;
   private handles: HTMLElement[] = [];
+  private cancelResize?: () => void;
+  private destroyed = false;
   private isResizing = false;
   private isSelected = false;
   /** Document-level deselect listener, removed in destroy() to avoid leaks. */
@@ -235,7 +237,10 @@ export class DocxImageView implements NodeView {
   private onHandleMouseDown(e: MouseEvent, corner: "nw" | "ne" | "se" | "sw"): void {
     e.preventDefault();
     e.stopPropagation();
+    this.cancelResize?.();
     this.isResizing = true;
+    const win = this.img.ownerDocument?.defaultView ?? window;
+    const original = { width: this.img.style.width, height: this.img.style.height };
 
     const startX = e.clientX;
     const startWidth = this.img.offsetWidth;
@@ -275,12 +280,23 @@ export class DocxImageView implements NodeView {
       this.showTooltip(`${newWidth} × ${newHeight}px (${pct}%)`);
     };
 
-    const onMouseUp = () => {
+    const release = () => {
       this.isResizing = false;
       this.hideTooltip();
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
+      win.removeEventListener("mousemove", onMouseMove);
+      win.removeEventListener("mouseup", onMouseUp);
 
+      win.removeEventListener("blur", cancel);
+      this.cancelResize = undefined;
+    };
+    const cancel = () => {
+      release();
+      this.img.setCssStyles(original);
+    };
+    this.cancelResize = cancel;
+    win.addEventListener("blur", cancel);
+    const onMouseUp = () => {
+      release();
       const finalWidth = parseInt(this.img.style.width, 10) || startWidth;
       const finalHeight = parseInt(this.img.style.height, 10) || startHeight;
 
@@ -295,8 +311,8 @@ export class DocxImageView implements NodeView {
       }
     };
 
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
+    win.addEventListener("mousemove", onMouseMove);
+    win.addEventListener("mouseup", onMouseUp);
   }
 
   private showTooltip(text: string): void {
@@ -393,11 +409,13 @@ export class DocxImageView implements NodeView {
       void (async () => {
         try {
           const buffer = await file.arrayBuffer();
+          if (this.destroyed) return;
           const ext = file.name.split(".").pop() || "png";
           const { rId, dataUrl } = await this.docxDoc!.addMediaFile(buffer, ext);
 
           const tempImg = new Image();
           tempImg.onload = () => {
+            if (this.destroyed) return;
             const nw = tempImg.naturalWidth;
             const nh = tempImg.naturalHeight;
             const targetWidth = Math.min(nw, 680);
@@ -424,6 +442,7 @@ export class DocxImageView implements NodeView {
         }
       })();
     };
+    input.oncancel = () => input.remove();
     document.body.appendChild(input);
     input.click();
   }
@@ -463,6 +482,8 @@ export class DocxImageView implements NodeView {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.cancelResize?.();
     if (this.documentClickHandler) {
       document.removeEventListener("click", this.documentClickHandler);
       this.documentClickHandler = null;

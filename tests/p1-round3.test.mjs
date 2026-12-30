@@ -516,3 +516,63 @@ test('PPTX only exits fullscreen owned by the current slideshow', () => {
     document.exitFullscreen = exit;
   }
 });
+
+test("DOCX and PPTX teardown retains unsaved models until binary recovery succeeds", async () => {
+  installFakeDom();
+  const { DocxView } = await loadSource("vendor/office-suite/src/presentation/docx/docx-view.ts");
+  for (const ext of ["docx", "pptx"]) {
+    const file = new TFile(`notes/work.${ext}`);
+    const local = Uint8Array.of(1, 2, 3);
+    const vault = {
+      readBinary: async () => Uint8Array.of(7).buffer,
+      createBinary: async () => { throw Error("disk full"); },
+    };
+    const leaf = { app: { vault } };
+    const view = ext === "docx" ? new DocxView(leaf) : new PptxView(leaf);
+    view.file = file;
+    view.session.opened(file, Uint8Array.of(6).buffer);
+    view.dirty = true;
+    view.toolbar = { setSaveStatus() {}, updateSaveStatus() {}, closeMenus() {}, dispose() {} };
+    if (ext === "docx") {
+      view.sessionCleaned = false;
+      view.docxDoc = { getSectPr: () => null, save: async () => local.buffer };
+      view.editorView = { state: { doc: { forEach() {} } }, destroy() {} };
+    } else {
+      view.cleaned = false;
+      view.pptxDoc = { save: async () => local };
+    }
+    await assert.rejects(view.cleanupSession(true), /disk full/);
+    assert.ok(view[`${ext}Doc`]);
+    assert.equal(view.dirty, true);
+    const copies = [];
+    vault.createBinary = async (path, bytes) => copies.push([path, new Uint8Array(bytes)]);
+    await view.cleanupSession(true);
+    assert.equal(copies.length, 1);
+    assert.ok(copies[0][0].startsWith("notes/work.recovery-"));
+    assert.deepEqual(copies[0][1], local);
+    assert.equal(view[`${ext}Doc`], null);
+  }
+});
+
+test("DOCX image resize releases popout listeners on blur and destruction", async () => {
+  installFakeDom();
+  const { DocxImageView } = await loadSource("vendor/office-suite/src/presentation/docx/docx-image-view.ts");
+  const listeners = new Map();
+  const win = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); },
+  };
+  const image = Object.create(DocxImageView.prototype);
+  image.img = document.createElement("img");
+  image.img.ownerDocument.defaultView = win;
+  image.node = { attrs: { naturalWidth: 200, naturalHeight: 100 } };
+  image.showTooltip = () => {};
+  const start = () => image.onHandleMouseDown({ preventDefault() {}, stopPropagation() {}, clientX: 42 }, "se");
+  start();
+  assert.equal(listeners.size, 3);
+  listeners.get("blur")();
+  assert.equal(listeners.size, 0);
+  start();
+  image.destroy();
+  assert.equal(listeners.size, 0);
+});

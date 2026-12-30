@@ -553,6 +553,7 @@ export class PdfView
     this.selectedTextInfo = null;
 
     this.notePopover.hide();
+    this.notePopover.setScrollContainer(null);
     this.toolbar.dispose();
     for (const pv of this.pageViews.values()) {
       try {

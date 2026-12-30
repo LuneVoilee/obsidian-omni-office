@@ -326,11 +326,13 @@ export class DocxCommands {
   static async insertImageFile(view: EditorView, docxDoc: DocxDocument | null, file: File): Promise<void> {
     if (!docxDoc) return;
     const buffer = await file.arrayBuffer();
+    if (view.isDestroyed) return;
     const ext = file.name.split(".").pop() || "png";
     const { rId, dataUrl } = await docxDoc.addMediaFile(buffer, ext);
 
     const tempImg = new Image();
     tempImg.onload = () => {
+      if (view.isDestroyed) return;
       const nw = tempImg.naturalWidth || 400;
       const nh = tempImg.naturalHeight || 300;
       const targetWidth = Math.min(nw, 640);
@@ -369,6 +371,7 @@ export class DocxCommands {
       }
       input.remove();
     };
+    input.oncancel = () => input.remove();
     document.body.appendChild(input);
     input.click();
   }
