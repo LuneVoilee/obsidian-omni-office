@@ -380,6 +380,7 @@ test("spreadsheet edits made while a write is in flight keep the document dirty"
   let first = true;
   const app = {
     vault: {
+      read: async () => writes.at(-1),
       modify: (_file, text) => {
         writes.push(text);
         if (first) {
@@ -912,4 +913,37 @@ test("pdf cleanupSession unsubscribes through vault.offref (real API, no __dispo
   assert.equal(view.vaultModifyRef, null);
   assert.equal(view.sessionCleaned, true);
   assert.equal(view.pdfDoc, null);
+});
+
+test("XLSX unsupported names and functions retain Excel caches only until edited", async () => {
+  installFakeDom();
+  const zip = await JSZip.loadAsync(await makeXlsxFixture());
+  const path = "xl/worksheets/sheet1.xml";
+  const original = '<c r="B1"><f>SUM(Rates)</f><v>44197</v></c>';
+  zip.file(path, (await zip.file(path).async("text"))
+    .replace('<c r="B1" t="str"><f>CONCAT("a","b")</f><v>ab</v></c>', original)
+    .replace('<v>#DIV/0!</v>', '<v>123</v>')
+    .replace('</row>', '<c r="D1"><f>FUTUREFUNC(1)</f><v>42</v></c></row>'));
+  let bytes = await zip.generateAsync({ type: "arraybuffer" });
+  const view = new SpreadsheetView({ app: { vault: {
+    readBinary: async () => bytes,
+    modifyBinary: async (_, next) => { bytes = next; },
+  } } });
+  await view.onLoadFile(new TFile("names.xlsx"));
+  const cells = view.currentSheet.cells;
+  assert.equal(view.readOnly, false);
+  assert.equal(cells["0,1"].value, 44197);
+  assert.equal(cells["0,1"].formatted, "44197");
+  assert.equal(cells["0,2"].value, "#DIV/0!");
+  assert.equal(cells["0,3"].value, 42);
+  view.onCellEditFinished(3, 0, "unrelated");
+  await view.requestSave();
+  assert.ok((await (await JSZip.loadAsync(bytes)).file(path).async("text")).includes(original));
+  view.onCellEditFinished(0, 1, "=SUM(MissingName)");
+  assert.equal(cells["0,1"].value, "#NAME?");
+  view.onCellEditFinished(0, 1, "=SUM(Rates)");
+  assert.equal(cells["0,1"].value, "#NAME?");
+  view.onCellEditFinished(1, 1, "=UNKNOWNFUNC(1)");
+  assert.equal(cells["1,1"].value, "#NAME?");
+  await view.onClose();
 });
