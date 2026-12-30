@@ -1,3 +1,4 @@
+import { getCurrentLanguage } from "../i18n";
 import type { SelectionGrid } from "./sheet-selection";
 import type { SheetData } from "../../vendor/office-suite/src/domain/spreadsheet";
 import type { SpreadsheetGridDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-grid";
@@ -13,6 +14,24 @@ for (const [key, en, zh] of [["ArrowUp", "up", "上"], ["ArrowDown", "down", "�
   );
 }
 bindings.push(
+  { chord: "Ctrl+F", en: "Find in sheet", zh: "在工作表中查找" },
+  { chord: "Ctrl+S", en: "Save workbook", zh: "保存工作簿" },
+  { chord: "Ctrl+G", en: "Go to cell", zh: "定位单元格" },
+  { chord: "F5", en: "Go to cell (alternate)", zh: "定位单元格（备用）" },
+  { chord: "Shift+Space", en: "Select rows", zh: "选中整行" },
+  { chord: "Ctrl+Space", en: "Select columns", zh: "选中整列" },
+  { chord: "Home", en: "First column", zh: "移到行首" },
+  { chord: "Shift+Home", en: "Extend to first column", zh: "扩选到行首" },
+  { chord: "Ctrl+Home", en: "Go to A1", zh: "移到 A1" },
+  { chord: "Ctrl+Shift+Home", en: "Extend to A1", zh: "扩选到 A1" },
+  { chord: "Ctrl+End", en: "Last used corner", zh: "移到已用区域右下角" },
+  { chord: "Ctrl+Shift+End", en: "Extend to last used corner", zh: "扩选到已用区域右下角" },
+  { chord: "PageUp", en: "Page up", zh: "向上翻页" },
+  { chord: "PageDown", en: "Page down", zh: "向下翻页" },
+  { chord: "Shift+PageUp", en: "Extend up a page", zh: "向上扩选一页" },
+  { chord: "Shift+PageDown", en: "Extend down a page", zh: "向下扩选一页" },
+  { chord: "Ctrl+PageUp", en: "Previous sheet", zh: "上一个工作表" },
+  { chord: "Ctrl+PageDown", en: "Next sheet", zh: "下一个工作表" },
   { chord: "Ctrl+A", en: "Select entire sheet", zh: "全选工作表" },
   { chord: "Ctrl+C", en: "Copy", zh: "复制" },
   { chord: "Ctrl+V", en: "Paste", zh: "粘贴" },
@@ -50,9 +69,53 @@ export function lookup(keys: Overrides, value: string) {
   return bindings.find(b => (keys[b.chord] ?? b.chord) === value);
 }
 
+function findInSheet(root: HTMLElement, target: HTMLElement, sheet: SheetData, select: (row: number, col: number) => void) {
+  const existing = root.querySelector<HTMLInputElement>(".omni-sheet-find input");
+  if (existing) { existing.select(); return; }
+  const zh = getCurrentLanguage() === "zh";
+  const bar = root.createDiv({ cls: "omni-sheet-find" });
+  const input = bar.createEl("input", { type: "search", placeholder: zh ? "在工作表中查找" : "Find in sheet" });
+  const count = bar.createSpan();
+  let matches: number[][] = [], index = -1;
+  const close = () => { target.focus({ preventScroll: true }); };
+  const move = (step: number) => {
+    if (!matches.length) return;
+    index = (index + step + matches.length) % matches.length;
+    const [row, col] = matches[index];
+    select(row, col);
+    count.setText(String(index + 1) + " / " + String(matches.length));
+  };
+  input.oninput = () => {
+    const query = input.value.toLowerCase();
+    matches = [];
+    index = -1;
+    count.setText(query ? "0 / 0" : "");
+    if (!query) return;
+    for (const id in sheet.cells) {
+      const cell = sheet.cells[id];
+      if ([cell.formatted, cell.value, cell.formula].some(v => v != null && String(v).toLowerCase().includes(query))) {
+        matches.push(id.split(",").map(Number));
+      }
+    }
+    matches.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    move(1);
+  };
+  input.onkeydown = e => {
+    if (e.isComposing) return;
+    if (e.key === "Escape") close();
+    else if (e.key === "Enter") move(e.shiftKey ? -1 : 1);
+    else if (chordOf(e) === "Ctrl+F") input.select();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  input.onblur = () => bar.remove();
+  input.focus();
+}
+
 /** Translate a rebound key once, so the existing edit, formula and history handlers stay authoritative. */
-export function bindSheetKeys(root: HTMLElement, grid: SelectionGrid, delegate: SpreadsheetGridDelegate,
-  sheet: () => SheetData, overrides: () => Overrides) {
+export function bindSheetKeys(root: HTMLElement, grid: SelectionGrid, delegate: SpreadsheetGridDelegate & { requestSave(): Promise<void> },
+  sheet: () => SheetData, overrides: () => Overrides, switchSheet: (step: number) => void) {
   const forwarded = new WeakSet<KeyboardEvent>();
   root.addEventListener("keydown", e => {
     if ((!e.bubbles && !e.isTrusted) || forwarded.has(e) || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
@@ -73,10 +136,50 @@ export function bindSheetKeys(root: HTMLElement, grid: SelectionGrid, delegate: 
     const chord = action.chord;
     const key = chord.split("+").pop()!;
     const shiftKey = chord.includes("Shift+"), ctrlKey = chord.includes("Ctrl+");
-    if (!editing && (key.startsWith("Arrow") || chord === "Ctrl+A")) {
+    if (!editing && chord === "Ctrl+F") {
+      stop();
+      const current = sheet();
+      findInSheet(root, target, current, (row, col) => {
+        if (sheet() !== current) return;
+        grid.selectCell(row, col, current);
+        delegate.onSelectionChange(grid.activeCell, grid.selectionRange);
+      });
+      return;
+    }
+    if (!editing && chord === "Ctrl+S") {
+      stop();
+      void delegate.requestSave();
+      return;
+    }
+    if (!editing && (chord === "Ctrl+G" || chord === "F5")) {
+      stop();
+      const address = root.querySelector<HTMLInputElement>(".sheet-address-input");
+      address?.focus();
+      address?.select();
+      if (address) address.onkeyup = event => {
+        if ((event.key === "Enter" || event.key === "Escape") && !event.isComposing) {
+          delegate.onSelectionChange(grid.activeCell, grid.selectionRange);
+          target.focus({ preventScroll: true });
+          address.onkeyup = null;
+        }
+      };
+      return;
+    }
+    if (!editing && ctrlKey && key.startsWith("Page")) {
+      stop();
+      switchSheet(key === "PageUp" ? -1 : 1);
+      return;
+    }
+    if (!editing && (key.startsWith("Arrow") || chord === "Ctrl+A" || ["Space", "Home", "End", "PageUp", "PageDown"].includes(key))) {
       stop();
       if (chord === "Ctrl+A") grid.selectAll(sheet());
-      else grid.move(sheet(), key, ctrlKey, shiftKey);
+      else if (key === "Space") {
+        const { startRow, startCol, endRow, endCol } = grid.selectionRange;
+        grid.selectHeader(sheet(), ctrlKey ? "col" : "row", ctrlKey ? endCol : endRow, true);
+        grid.activeCell = { row: startRow, col: startCol };
+        grid.updateSelectionHighlights();
+      } else if (key.startsWith("Arrow")) grid.move(sheet(), key, ctrlKey, shiftKey);
+      else grid.navigate(sheet(), key, ctrlKey, shiftKey, target.clientHeight);
       delegate.onSelectionChange(grid.activeCell, grid.selectionRange);
       return;
     }

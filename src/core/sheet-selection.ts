@@ -1,3 +1,5 @@
+import { GridAxis } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-axis";
+import { SheetZoom } from "./sheet-zoom";
 import { SpreadsheetGrid, type SpreadsheetGridDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-grid";
 import type { SheetData } from "../../vendor/office-suite/src/domain/spreadsheet";
 
@@ -27,7 +29,51 @@ export function dataEdge(sheet: SheetData, row: number, col: number, axis: Axis,
 }
 
 export class SelectionGrid extends SpreadsheetGrid {
+  readonly zoom = new SheetZoom();
+
+  override render(...args: Parameters<SpreadsheetGrid["render"]>) {
+    this.zoom.attach(args[0], args[1]);
+    super.render(...args);
+  }
+
+  override destroy() {
+    this.zoom.dispose();
+    super.destroy();
+  }
+
   private dragAxis?: Axis;
+
+  navigate(sheet: SheetData, key: string, ctrl: boolean, extend: boolean, height: number) {
+    let { row, col } = this.activeCell;
+    if (key === "Home") {
+      col = 0;
+      if (ctrl) row = 0;
+    } else if (key === "End") {
+      row = col = 0;
+      for (const id in sheet.cells) {
+        const [r, c] = id.split(",").map(Number);
+        row = Math.max(row, r);
+        col = Math.max(col, c);
+      }
+      for (const merge of sheet.merges ?? []) {
+        row = Math.max(row, merge.endRow);
+        col = Math.max(col, merge.endCol);
+      }
+    } else {
+      const rows = new GridAxis(sheet.rowCount, 24, sheet.rowHeights);
+      const step = key === "PageDown" ? 1 : -1;
+      const next = rows.at(rows.offset(row) + step * Math.max(1, height - 24));
+      row = next === row ? row + step : next;
+    }
+    this.selectCell(row, col, sheet, extend);
+  }
+
+  override selectCell(row: number, col: number, sheet: SheetData, extend = false) {
+    super.selectCell(row, col, sheet, extend);
+    if (sheet.rowCount * sheet.colCount <= 5000) {
+      this.tableEl?.querySelector("td.sheet-cell-active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }
 
   move(sheet: SheetData, key: string, jump: boolean, extend: boolean) {
     const axis = key === "ArrowUp" || key === "ArrowDown" ? "row" : "col";
@@ -36,10 +82,6 @@ export class SelectionGrid extends SpreadsheetGrid {
     const point = extend ? { row: endRow, col: endCol } : { ...this.activeCell };
     point[axis] = jump ? dataEdge(sheet, point.row, point.col, axis, step) : point[axis] + step;
     this.selectCell(point.row, point.col, sheet, extend);
-    // Large sheets already reveal the endpoint through the virtual grid.
-    if (sheet.rowCount * sheet.colCount <= 5000) {
-      this.tableEl?.querySelector("td.sheet-cell-active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    }
   }
 
   selectHeader(sheet: SheetData, axis: Axis, index: number, extend = false) {

@@ -1343,3 +1343,8 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
 [data-omni-editor-kind="sheet"].sheet-editor-root .sheet-tab.is-active { color: var(--interactive-accent); background: var(--background-primary); box-shadow: none; }
 .omni-sheet-results { display: grid; gap: 3px; margin-top: 8px; max-height: 50vh; overflow: auto; }
 .omni-sheet-results button { width: 100%; justify-content: flex-start; padding-inline: 8px; }
+
+.omni-sheet-zoom { display: flex; align-items: center; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.omni-sheet-zoom button:nth-child(2) { width: 44px; }
+.omni-sheet-find { display: flex; align-items: center; gap: 8px; order: -1; padding: 4px 8px; background: var(--background-secondary); font-size: var(--font-ui-small); }
+.omni-sheet-find input { flex: 1; min-width: 0; }

@@ -63,10 +63,19 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
   constructor(leaf: WorkspaceLeaf, private readonly host: OmniOfficePlugin) {
     super(leaf);
     this["grid"] = this.selection;
-    bindSheetKeys(this.contentEl, this.selection, this, () => this.currentSheet, () => host.settings.sheetKeys);
+    bindSheetKeys(this.contentEl, this.selection, this, () => this.currentSheet, () => host.settings.sheetKeys, step => {
+      const book = this.workbook;
+      if (!book) return;
+      for (let i = (book.activeSheetIndex ?? 0) + step; book.sheets[i]; i += step) {
+        const doc = this.xlsxDoc;
+        if (doc && "visible" in doc && typeof doc.visible === "function" && !doc.visible(book.sheets[i].id)) continue;
+        this.onSelectSheet(i);
+        break;
+      }
+    });
     // Use the engine's existing delegates, including on conflict recovery rebuilds.
     this.controls = new SheetToolbar(this.contentEl, host);
-    this.sheetTabs = new SheetTabs(this.app);
+    this.sheetTabs = new SheetTabs(this.app, this.selection.zoom);
     mountGridChrome({ mode: "editor", install: () => {
       this["toolbar"] = this.controls;
       this["tabs"] = this.sheetTabs;

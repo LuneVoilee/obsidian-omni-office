@@ -185,6 +185,18 @@ Rules:
    badge display.
 6. **Spreadsheet shortcuts** — click a binding and press the new keys. Use × to disable it or the reset arrow to restore the default. Ctrl also accepts Cmd on macOS.
 
+In an XLSX, CSV or TSV tab, hold Ctrl over the grid and scroll up to zoom in or down to zoom out. Zoom changes by 10 percentage points from 10% to 400%. Click the percentage at the bottom to reset to 100%. Each sheet remembers its zoom while the file is open. Zoom never changes the file.
+
+| Grid shortcut | Action |
+| --- | --- |
+| Ctrl+F | Find values or formulas in this sheet. Use Enter / Shift+Enter to cycle through matches and Esc to return to the grid. |
+| Ctrl+G or F5 | Type a cell address and press Enter to go there. |
+| Shift+Space / Ctrl+Space | Select entire rows / columns. |
+| Home / Ctrl+Home / Ctrl+End | Go to the first column / A1 / bottom right of the used range. Add Shift to extend the selection. |
+| PageUp / PageDown | Move up / down a page. Add Shift to extend the selection. |
+| Ctrl+PageUp / Ctrl+PageDown | Switch to the previous / next sheet. |
+| Ctrl+S | Save the workbook. |
+
 Drag across cells to follow the selection outline and highlighted headers. Click or drag row numbers or column letters to select entire rows or columns. Ctrl+Arrow moves to the edge of contiguous data. Across a gap it finds the next populated cell, or the sheet boundary if none remains. Ctrl+Shift+Arrow extends from the same anchor using those stops.
 
 Active editors and live embeds update immediately when settings change — skin

@@ -1,3 +1,4 @@
+import type { SheetZoom } from "./sheet-zoom";
 import { headerIndex } from "./sheet-selection";
 import { Menu, Modal, type App } from "obsidian";
 import { SpreadsheetToolbar, type SpreadsheetToolbarDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-toolbar";
@@ -170,7 +171,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
 
 export class SheetTabs extends SpreadsheetTabs {
   private observer?: ResizeObserver;
-  constructor(private readonly app: App) { super(); }
+  constructor(private readonly app: App, private readonly zoom: SheetZoom) { super(); }
   dispose() { this.observer?.disconnect(); }
 
   override render(bar: HTMLElement, book: WorkbookData, d: SpreadsheetTabsDelegate & { onDeleteSheet?(index: number): void }, options?: { allowAddSheet?: boolean }) {
@@ -216,6 +217,7 @@ export class SheetTabs extends SpreadsheetTabs {
     const scroll = (dir: number) => list.scrollBy({ left: dir * Math.max(80, list.clientWidth * .8), behavior: "smooth" });
     const next = sheetButton(bar, "chevron-right", t("sheetNext"), () => scroll(1));
     if (multi) sheetButton(bar, "plus", t("sheetAdd"), () => d.onAddSheet()).classList.add("sheet-add-tab-btn");
+    this.zoom.controls(bar);
     const fit = () => {
       prev.hidden = next.hidden = true;
       const overflow = list.scrollWidth > list.clientWidth;
