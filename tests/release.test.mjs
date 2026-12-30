@@ -84,6 +84,9 @@ test("manifest, package.json and versions.json stay consistent for release", () 
   const pkg = JSON.parse(read("package.json"));
   assert.equal(manifest.id, "omni-office");
   assert.equal(manifest.version, pkg.version);
+  const lock = JSON.parse(read("package-lock.json"));
+  assert.equal(lock.version, manifest.version);
+  assert.equal(lock.packages[""].version, manifest.version);
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(versions[manifest.version], manifest.minAppVersion);
   assert.match(manifest.minAppVersion, /^\d+\.\d+\.\d+$/);
