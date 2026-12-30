@@ -1,3 +1,5 @@
+import { saveFailure } from "../../../../../src/core/save-failure";
+import { t } from "../../../../../src/i18n";
 import { Notice, type TFile, type Vault } from "obsidian";
 
 type Content = string | ArrayBuffer;
@@ -43,7 +45,7 @@ export class FileSession {
         const disk = typeof data === "string" ? await vault.read(file) : await vault.readBinary(file);
         if (!equal(this.baseline, disk)) {
           this.conflict = true;
-          throw new Error("File changed on disk. The original will be preserved and a recovery copy created on close.");
+          throw Object.assign(new Error("File changed on disk. The original will be preserved and a recovery copy created on close."), { code: "DISK_CHANGED" });
         }
       }
       if (typeof data === "string") await vault.modify(file, data);
@@ -65,7 +67,7 @@ export class FileSession {
         if (!dirty()) break;
         if (rev !== revision()) continue;
         const target = this.file ?? file;
-        if (!target || this.failed?.revision !== rev) throw new Error("Cannot serialize the latest edits");
+        if (!target || this.failed?.revision !== rev) throw Object.assign(new Error("Cannot serialize the latest edits"), { code: "SERIALIZE_FAILED" });
         const data = this.failed.data;
         await exclusive(target, async () => {
           const base = target.path.slice(0, -target.extension.length - 1);
@@ -74,14 +76,14 @@ export class FileSession {
           for (let n = 1; vault.getAbstractFileByPath?.(path); n++) path = `${stem}-${n}.${target.extension}`;
           if (typeof data === "string") await vault.create(path, data);
           else await vault.createBinary(path, data);
-          new Notice(`${this.conflict ? "External changes detected" : "Save failed"}. Recovered edits in ${path}`, 0);
+          new Notice(t(this.conflict ? "saveConflictRecovered" : "saveRecovered", path), 0);
         });
         if (rev === revision()) break;
       }
       destroy();
       this.file = this.baseline = this.failed = undefined;
     })().catch((error) => {
-      new Notice(`Recovery failed. Unsaved edits are still in memory. ${String(error)}`, 0);
+      new Notice(t("saveRecoveryFailed", (this.file ?? file)?.name ?? "", saveFailure(error)), 0);
       throw error;
     }).finally(() => { this.closing = undefined; });
     return this.closing;

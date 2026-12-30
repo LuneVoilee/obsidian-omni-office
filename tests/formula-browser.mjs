@@ -216,10 +216,20 @@ try {
     await cell(6 + i, 0).click();
     await fill(String(i + 1));
   }
+  await page.evaluate(() => {
+    const vault = view.app.vault;
+    window.restoreWrite = vault.modifyBinary;
+    vault.modifyBinary = async () => { throw Error("EBUSY: resource busy or locked, open 'test.xlsx'"); };
+  });
   await cell(6, 1).click();
   await fill("=sum(A7:A9)");
   await page.evaluate(() => view.requestSave());
   assert.equal(await cell(6, 1).textContent(), "6");
+  assert.match(await page.evaluate(() => messages.at(-1)), /test.xlsx.*unsaved.*WPS.*EBUSY/s);
+  await page.evaluate(() => { view.app.vault.modifyBinary = window.restoreWrite; });
+  await page.getByRole("button", { name: "Unsaved · Retry" }).last().click();
+  await page.waitForFunction(() => !view.dirty);
+  assert.equal(await page.locator(".docx-save-indicator").last().textContent(), "Saved");
   await page.evaluate(() => openBook());
   assert.equal(await cell(6, 1).textContent(), "6");
   await page.evaluate(() => view.onClose());

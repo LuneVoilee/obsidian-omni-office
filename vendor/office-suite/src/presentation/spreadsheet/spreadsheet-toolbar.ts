@@ -1,3 +1,4 @@
+import { t } from "../../../../../src/i18n";
 import { CellStyle } from "../../domain/spreadsheet";
 import { ToolbarBuilder, FONT_FAMILIES, FONT_SIZES } from "../common/toolbar-builder";
 
@@ -151,12 +152,20 @@ export class SpreadsheetToolbar {
     this.lightThemeBtn = themeToggle.lightBtn;
     this.darkThemeBtn = themeToggle.darkBtn;
 
-    this.saveIndicatorEl = rightWrap.createSpan({ cls: "docx-save-indicator", text: "Saved" });
+    this.saveIndicatorEl = rightWrap.createSpan({ cls: "docx-save-indicator", text: t("saveDone") });
+  }
+
+  showSaveFailure(message: string, retry: () => void): void {
+    const indicator = this.saveIndicatorEl;
+    if (!indicator) return;
+    indicator.empty();
+    const button = indicator.createEl("button", { text: t("saveRetry"), title: message });
+    button.onclick = retry;
   }
 
   updateSaveStatus(dirty: boolean): void {
     if (this.saveIndicatorEl) {
-      this.saveIndicatorEl.setText(dirty ? "Saving…" : "Saved");
+      this.saveIndicatorEl.setText(t(dirty ? "savePending" : "saveDone"));
     }
   }
 }

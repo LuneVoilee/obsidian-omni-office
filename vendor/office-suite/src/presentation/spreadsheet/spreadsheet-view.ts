@@ -1,3 +1,4 @@
+import { saveFailure } from "../../../../../src/core/save-failure";
 import { restructure, type Shift } from "../../../../../src/formula/structure";
 import { FormulaTools, Feedback, confirmDelete, incomplete } from "../../../../../src/formula/editor";
 import { locked } from "../../../../../src/formula/ooxml";
@@ -829,19 +830,23 @@ export class SpreadsheetView
     if (!file) return;
     const workbook = this.workbook;
     const revision = this.editRevision;
+    let preparing = true;
+    this.toolbar.updateSaveStatus(true);
     try {
       if (this.isCsv) {
         if (workbook.sheets.length !== 1) {
-          throw new Error(
+          throw Object.assign(new Error(
             `Cannot save CSV/TSV: expected exactly 1 sheet but found ${workbook.sheets.length}.`
-          );
+          ), { code: "CSV_SHEETS" });
         }
         const delimiter = workbook.csvDelimiter ?? (file.extension === "tsv" ? "\t" : ",");
         const csvText = serializeCSV(workbook, delimiter);
+        preparing = false;
         await this.session.write(this.app.vault, file, csvText, revision);
       } else {
         if (!this.xlsxDoc) this.xlsxDoc = XlsxDocument.createEmpty();
         const bytes = await this.xlsxDoc.save(workbook);
+        preparing = false;
         await this.session.write(this.app.vault, file, bytes, revision);
         this.xlsxDoc.commitSave();
       }
@@ -850,11 +855,14 @@ export class SpreadsheetView
       } else if (!this.disposed) {
         this.scheduleSave();
       }
+      this.toolbar.updateSaveStatus(this.dirty);
     } catch (err) {
       console.error("Failed to save spreadsheet:", err);
-      new Notice(`Failed to save ${file.name}: ${(err as Error).message}`);
-    } finally {
-      this.toolbar.updateSaveStatus(this.dirty);
+      const message = t("saveFailed", file.name, saveFailure(err, preparing));
+      this.feedback.warn(message);
+      this.toolbar.showSaveFailure(message, () => {
+        if (this.workbook === workbook && !this.disposed) void this.requestSave();
+      });
     }
   }
 

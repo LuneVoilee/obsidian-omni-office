@@ -308,3 +308,37 @@ test("paste and undo use one session, update dependencies and preserve unrelated
   assert.equal(v.xlsxDoc.formulas.hf, h);
   await v.onClose();
 });
+
+test("spreadsheet save errors identify the cause and protect changes during retries", async () => {
+  configureI18n("zh");
+  const { view, state } = await open(await fixture());
+  const vault = view.app.vault;
+  const write = vault.modifyBinary;
+  view.onCellEditFinished(0, 0, "10");
+  for (const [code, reason] of Object.entries({
+    EBUSY: /占用.*WPS/, EPERM: /系统阻止/, EACCES: /权限/, EROFS: /只读/,
+    ENOSPC: /空间不足/, EDQUOT: /配额/, ENOENT: /找不到文件/, EIO: /读写异常/,
+    ETIMEDOUT: /超时/, ENAMETOOLONG: /路径过长/, EOTHER: /unexpected/,
+  })) {
+    vault.modifyBinary = async () => { throw Object.assign(Error("unexpected"), { code }); };
+    await view.requestSave();
+    const message = __notices.at(-1).message;
+    assert.match(message, /test.xlsx.*尚未保存/);
+    assert.match(message, reason);
+    assert.ok(message.includes(code));
+    assert.equal(view.dirty, true);
+    assert.equal(view.toolbar.saveIndicatorEl.textContent, "未保存 · 点击重试");
+  }
+  vault.modifyBinary = write;
+  const external = state.data = await fixture(plain + extra);
+  view.toolbar.saveIndicatorEl.children[0].onclick();
+  await view.saveChain;
+  assert.match(__notices.at(-1).message, /阻止覆盖/);
+  assert.equal(state.data, external);
+  let copy;
+  vault.createBinary = async (_, bytes) => { copy = bytes; };
+  await view.onClose();
+  assert.match(__notices.at(-1).message, /保留外部修改.*recovery-/);
+  assert.match(await xml({ data: copy }), /<f>SUM\(Rates\)<\/f><v>15<\/v>/);
+  configureI18n("auto");
+});

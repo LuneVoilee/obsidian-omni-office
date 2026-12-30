@@ -616,7 +616,8 @@ export class XlsxDocument {
           return formula?.includes(`${name}!`) || formula?.includes(`'${name}'!`);
         }));
         if (this.loadedSheetIds.has(sheet.id) || referenced) {
-          throw new Error("Unsafe worksheet rename: references cannot be migrated");
+          throw Object.assign(new Error("Unsafe worksheet rename: references cannot be migrated"),
+            { code: "UNSAFE_RENAME", sheet: original.name });
         }
       }
     }
@@ -754,9 +755,9 @@ export class XlsxDocument {
         if (!origDoc) {
           // Never silently skip a worksheet that is present in workbook.xml:
           // the previous save would report success while leaving stale content.
-          throw new Error(
+          throw Object.assign(new Error(
             `Cannot save workbook: worksheet part "${meta.path}" for sheet "${sheet.name}" is missing.`
-          );
+          ), { code: "MISSING_SHEET", sheet: sheet.name });
         }
         if (sheetNodes[i]) sheetNodes[i].setAttribute("name", sheet.name);
         // Failed vault writes leave a prepared DOM. Compare against that DOM,
