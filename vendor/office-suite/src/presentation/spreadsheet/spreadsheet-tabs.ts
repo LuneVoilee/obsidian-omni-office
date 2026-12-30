@@ -7,7 +7,12 @@ export interface SpreadsheetTabsDelegate {
 }
 
 export class SpreadsheetTabs {
-  render(container: HTMLElement, workbook: WorkbookData, delegate: SpreadsheetTabsDelegate): void {
+  render(
+    container: HTMLElement,
+    workbook: WorkbookData,
+    delegate: SpreadsheetTabsDelegate,
+    options?: { allowAddSheet?: boolean }
+  ): void {
     container.empty();
 
     const tabsWrap = container.createDiv({ cls: "sheet-tabs-list" });
@@ -30,7 +35,8 @@ export class SpreadsheetTabs {
       };
     }
 
-    // Add Sheet Button (+)
+    // Add Sheet Button (+): hidden for CSV/TSV which are single-sheet formats.
+    if (options?.allowAddSheet === false || workbook.csvSource !== undefined) return;
     const addSheetBtn = container.createEl("button", {
       text: "+",
       cls: "sheet-add-tab-btn",

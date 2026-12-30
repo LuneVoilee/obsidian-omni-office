@@ -1,4 +1,5 @@
 import { WorkbookData, SheetData, CsvSourceRow } from "../models/workbook";
+import { CellData } from "../models/cell";
 import { cellKey } from "../models/coordinates";
 
 /**
@@ -175,37 +176,140 @@ export class CsvService {
     };
   }
 
+  /** CSV/TSV can only ever hold a single sheet; structural row/column edits stay in sync with csvSource. */
+  insertRow(workbook: WorkbookData, rowIndex: number): void {
+    const sheet = workbook.sheets[0];
+    if (!sheet || rowIndex < 0) return;
+    const next: Record<string, CellData> = {};
+    for (const key in sheet.cells) {
+      const comma = key.indexOf(",");
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      next[cellKey(r >= rowIndex ? r + 1 : r, c)] = sheet.cells[key];
+    }
+    sheet.cells = next;
+    sheet.rowCount = Math.max(sheet.rowCount, rowIndex + 1) + 1;
+    if (workbook.csvSource) {
+      const templateCols =
+        workbook.csvSource[rowIndex]?.fields.length ??
+        workbook.csvSource[rowIndex - 1]?.fields.length ??
+        0;
+      const fields = Array.from({ length: templateCols }, () => ({ source: "", decoded: "" }));
+      workbook.csvSource.splice(rowIndex, 0, { fields, end: "" });
+    }
+  }
+
+  deleteRow(workbook: WorkbookData, rowIndex: number): void {
+    const sheet = workbook.sheets[0];
+    if (!sheet || rowIndex < 0) return;
+    const next: Record<string, CellData> = {};
+    for (const key in sheet.cells) {
+      const comma = key.indexOf(",");
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      if (r === rowIndex) continue;
+      next[cellKey(r > rowIndex ? r - 1 : r, c)] = sheet.cells[key];
+    }
+    sheet.cells = next;
+    sheet.rowCount = Math.max(10, sheet.rowCount - 1);
+    if (workbook.csvSource && rowIndex < workbook.csvSource.length) {
+      workbook.csvSource.splice(rowIndex, 1);
+      if (workbook.csvSource.length === 0) {
+        workbook.csvTrailingNewline = false;
+      } else if (rowIndex >= workbook.csvSource.length) {
+        workbook.csvTrailingNewline =
+          workbook.csvSource[workbook.csvSource.length - 1].end !== "";
+      }
+    }
+  }
+
+  insertColumn(workbook: WorkbookData, colIndex: number): void {
+    const sheet = workbook.sheets[0];
+    if (!sheet || colIndex < 0) return;
+    const next: Record<string, CellData> = {};
+    for (const key in sheet.cells) {
+      const comma = key.indexOf(",");
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      next[cellKey(r, c >= colIndex ? c + 1 : c)] = sheet.cells[key];
+    }
+    sheet.cells = next;
+    sheet.colCount = Math.max(sheet.colCount, colIndex + 1) + 1;
+    if (workbook.csvSource) {
+      for (const row of workbook.csvSource) {
+        while (row.fields.length < colIndex) row.fields.push({ source: "", decoded: "" });
+        row.fields.splice(colIndex, 0, { source: "", decoded: "" });
+      }
+    }
+  }
+
+  deleteColumn(workbook: WorkbookData, colIndex: number): void {
+    const sheet = workbook.sheets[0];
+    if (!sheet || colIndex < 0) return;
+    const next: Record<string, CellData> = {};
+    for (const key in sheet.cells) {
+      const comma = key.indexOf(",");
+      const r = Number(key.slice(0, comma));
+      const c = Number(key.slice(comma + 1));
+      if (c === colIndex) continue;
+      next[cellKey(r, c > colIndex ? c - 1 : c)] = sheet.cells[key];
+    }
+    sheet.cells = next;
+    sheet.colCount = Math.max(5, sheet.colCount - 1);
+    if (workbook.csvSource) {
+      for (const row of workbook.csvSource) {
+        if (colIndex < row.fields.length) row.fields.splice(colIndex, 1);
+      }
+    }
+  }
+
   serialize(workbook: WorkbookData, delimiter = ","): string {
-    const sheet = workbook.sheets[workbook.activeSheetIndex || 0] || workbook.sheets[0];
-    if (!sheet) return "";
+    if (!workbook.sheets || workbook.sheets.length !== 1) {
+      throw new Error("CSV/TSV serialization requires exactly one sheet.");
+    }
+    const sheet = workbook.sheets[0];
 
     const sourceRows = workbook.csvSource;
 
-    // Find max row and col with data
-    let maxR = -1;
+    // Build a per-row cell index in a single pass (avoid O(rows * cells) rescans).
+    const rowsByIndex = new Map<number, Map<number, CellData>>();
+    let maxCellRow = -1;
     for (const k in sheet.cells) {
-      const r = parseInt(k.split(",")[0], 10);
-      if (r > maxR) maxR = r;
+      const comma = k.indexOf(",");
+      if (comma <= 0) continue;
+      const r = Number(k.slice(0, comma));
+      const c = Number(k.slice(comma + 1));
+      if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
+      let rowMap = rowsByIndex.get(r);
+      if (!rowMap) {
+        rowMap = new Map();
+        rowsByIndex.set(r, rowMap);
+      }
+      rowMap.set(c, sheet.cells[k]);
+      if (r > maxCellRow) maxCellRow = r;
     }
-    if (sourceRows) maxR = Math.max(maxR, sourceRows.length - 1);
+
+    const maxR = Math.max(maxCellRow, sourceRows ? sourceRows.length - 1 : -1);
     if (maxR < 0) return "";
 
     const eol = workbook.csvEol || "\r\n";
+    const trailing = workbook.csvTrailingNewline ? eol : "";
     const lines: string[] = [];
-    let outRows = 0;
 
     for (let r = 0; r <= maxR; r++) {
       const sourceRow = sourceRows?.[r];
+      const rowMap = rowsByIndex.get(r);
       let rowMaxC = (sourceRow?.fields.length ?? 1) - 1;
-      for (const k in sheet.cells) {
-        const [rr, cc] = k.split(",").map((n) => parseInt(n, 10));
-        if (rr === r && cc > rowMaxC) rowMaxC = cc;
+      if (rowMap) {
+        for (const cc of rowMap.keys()) {
+          if (cc > rowMaxC) rowMaxC = cc;
+        }
       }
       if (rowMaxC < 0) rowMaxC = 0;
 
       const rowCells: string[] = [];
       for (let c = 0; c <= rowMaxC; c++) {
-        const cell = sheet.cells[cellKey(r, c)];
+        const cell = rowMap?.get(c) ?? sheet.cells[cellKey(r, c)];
         const sourceField = sourceRow?.fields[c];
         let val = "";
         if (cell) {
@@ -234,14 +338,12 @@ export class CsvService {
         rowCells.push(val);
       }
       const line = rowCells.join(delimiter);
-      let end: string;
-      if (sourceRow) {
-        end = sourceRow.end;
-      } else {
-        end = r < maxR ? eol : workbook.csvTrailingNewline ? eol : "";
-      }
+      // Every non-final record must carry a row separator, even if it used to
+      // be the unterminated last line of the source. A source row's own
+      // terminator is preserved when it is non-empty.
+      const end =
+        sourceRow && sourceRow.end ? sourceRow.end : r < maxR ? eol : trailing;
       lines.push(line + end);
-      outRows++;
     }
 
     return lines.join("");
@@ -256,4 +358,20 @@ export function parseCSV(text: string, delimiter?: string): WorkbookData {
 
 export function serializeCSV(workbook: WorkbookData, delimiter = ","): string {
   return defaultCsvService.serialize(workbook, delimiter);
+}
+
+export function insertCsvRow(workbook: WorkbookData, rowIndex: number): void {
+  defaultCsvService.insertRow(workbook, rowIndex);
+}
+
+export function deleteCsvRow(workbook: WorkbookData, rowIndex: number): void {
+  defaultCsvService.deleteRow(workbook, rowIndex);
+}
+
+export function insertCsvColumn(workbook: WorkbookData, colIndex: number): void {
+  defaultCsvService.insertColumn(workbook, colIndex);
+}
+
+export function deleteCsvColumn(workbook: WorkbookData, colIndex: number): void {
+  defaultCsvService.deleteColumn(workbook, colIndex);
 }

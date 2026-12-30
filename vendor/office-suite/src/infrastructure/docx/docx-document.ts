@@ -352,6 +352,16 @@ function detectUnsupportedStructures(doc: Document): string[] {
           checkRunProps(child);
           continue;
         }
+        if (local === "br") {
+          const brType = attrValue(child, "type");
+          if (brType && brType.toLowerCase() === "column") {
+            // Column breaks are projected to page_break nodes and would be
+            // written back as <w:br w:type="page"/>; open read-only instead.
+            add('column breaks (w:br w:type="column")');
+          } else if (attrValue(child, "clear")) {
+            add("line breaks with clear attribute (w:br/@w:clear)");
+          }
+        }
         const label = forbidden[local];
         if (label) add(label);
         if (local === "tbl" && inTable) add("nested tables");
@@ -754,6 +764,11 @@ export class DocxDocument implements IDocxParseContext, IDocxSerializeContext {
 
   /** Replace <w:body>'s children with newly-built ones and serialize the whole docx back to bytes. */
   async save(newBodyChildren: Element[]): Promise<ArrayBuffer> {
+    if (this.readOnlyReasons.length > 0) {
+      throw new Error(
+        `This document was opened read-only (${this.readOnlyReasons[0]}) and cannot be saved safely.`
+      );
+    }
     const body = this.body;
     while (body.firstChild) body.removeChild(body.firstChild);
     for (const child of newBodyChildren) body.appendChild(child);

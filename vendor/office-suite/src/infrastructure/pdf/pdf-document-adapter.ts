@@ -319,6 +319,11 @@ export class PdfDocumentAdapter {
     return this.pdfDoc.save();
   }
 
+  /** Bytes currently on disk that this adapter was loaded from or last saved to. */
+  getPersistedBytes(): ArrayBuffer {
+    return this.originalBytes;
+  }
+
   /** Commit a successful write: remember the persisted bytes and clear dirty. */
   markSaved(savedBytes: Uint8Array): void {
     this.originalBytes = savedBytes.buffer.slice(

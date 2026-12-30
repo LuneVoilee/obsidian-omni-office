@@ -4,7 +4,7 @@
  * citations, deep links, and annotations list panel.
  */
 
-import { FileView, TFile, WorkspaceLeaf, Notice, loadPdfJs } from "obsidian";
+import { FileView, TFile, WorkspaceLeaf, Notice, Modal, Setting, loadPdfJs } from "obsidian";
 import {
   PdfAnnotation,
   PdfHighlightAnnotation,
@@ -59,6 +59,70 @@ function cloneAnnotation<T extends PdfAnnotation>(annot: T): T {
   return copy as T;
 }
 
+function arrayBufferEquals(a: ArrayBuffer, b: ArrayBuffer): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.byteLength !== b.byteLength) return false;
+  const va = new Uint8Array(a);
+  const vb = new Uint8Array(b);
+  for (let i = 0; i < va.length; i++) {
+    if (va[i] !== vb[i]) return false;
+  }
+  return true;
+}
+
+export type PdfConflictResolution = "overwrite" | "discard" | "save-as";
+
+class PdfExternalConflictModal extends Modal {
+  private readonly fileName: string;
+  private readonly onResolve: (action: PdfConflictResolution) => void;
+
+  constructor(app: any, fileName: string, onResolve: (action: PdfConflictResolution) => void) {
+    super(app);
+    this.fileName = fileName;
+    this.onResolve = onResolve;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h3", { text: "External PDF conflict" });
+    contentEl.createEl("p", {
+      text:
+        `${this.fileName} changed on disk while you have unsaved local edits. ` +
+        "Saving automatically is paused so neither version is lost. Choose how to proceed:",
+    });
+    new Setting(contentEl).addButton((btn) => {
+      btn.setButtonText("Keep my changes (overwrite disk)");
+      (btn as any).setWarning?.();
+      btn.onClick(() => {
+        this.close();
+        this.onResolve("overwrite");
+      });
+    });
+    new Setting(contentEl).addButton((btn) => {
+      btn.setButtonText("Save my changes as a copy");
+      btn.onClick(() => {
+        this.close();
+        this.onResolve("save-as");
+      });
+    });
+    new Setting(contentEl).addButton((btn) => {
+      btn.setButtonText("Keep disk version (discard my edits)");
+      btn.onClick(() => {
+        this.close();
+        this.onResolve("discard");
+      });
+    });
+    new Setting(contentEl).addButton((btn) => {
+      btn.setButtonText("Decide later").onClick(() => this.close());
+    });
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
 export class PdfView
   extends FileView
   implements PdfToolbarDelegate, PdfPageViewDelegate
@@ -108,8 +172,6 @@ export class PdfView
   }
   private isSaving = false;
   private hasPendingSave = false;
-  private isInternalSaving = false;
-  private lastInternalSaveTime = 0;
   private saveQueue: Promise<void> = Promise.resolve();
   private editRevision = 0;
   private selectionOutsideHandler: ((e: PointerEvent) => void) | null = null;
@@ -119,6 +181,8 @@ export class PdfView
   private deepLinkSubpath = "";
   private sessionCleaned = true;
   private externalConflict: { path: string; at: number } | null = null;
+  private conflictModalOpen = false;
+  private lastConflictNoticeAt = 0;
 
   // Zoom & Pinch Gestures State
   private isGesturePinching = false;
@@ -286,19 +350,21 @@ export class PdfView
 
     // Listen for external sync file modifications (e.g. Obsidian Sync from another computer).
     // Re-registering per load must release the previous subscription.
-    this.vaultModifyRef = this.app.vault.on("modify", async (modifiedFile) => {
-      if (
-        modifiedFile.path === this.file?.path &&
-        !this.isInternalSaving &&
-        Date.now() - this.lastInternalSaveTime > 2500 &&
-        this.pdfDoc
-      ) {
-        await this.reloadFromExternalSync();
-      }
-    });
+    this.registerVaultModifyListener();
 
     window.addEventListener("blur", this.onWindowBlur);
     this.contentEl.addEventListener("keydown", this.onKeyDown);
+  }
+
+  private registerVaultModifyListener(): void {
+    this.vaultModifyRef = this.app.vault.on("modify", (modifiedFile) => {
+      if (modifiedFile.path === this.file?.path && this.pdfDoc) {
+        // Own-write echoes are filtered by byte comparison against the
+        // adapter's persisted baseline, not by a wall-clock grace window
+        // that would also hide real external edits made right after a save.
+        void this.reloadFromExternalSync();
+      }
+    });
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -367,7 +433,6 @@ export class PdfView
     } catch {
       /* ignore */
     }
-    this.externalConflict = null;
     if (this.scrollRafId !== null) {
       window.cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
@@ -393,6 +458,7 @@ export class PdfView
         console.warn("Failed to flush PDF save on close:", err);
       }
     }
+    this.externalConflict = null;
 
     this.pagesScrollEl?.removeEventListener("scroll", this.onScroll);
     this.pagesScrollEl?.removeEventListener("wheel", this.onWheel);
@@ -1884,7 +1950,7 @@ export class PdfView
     }, delay);
   }
 
-  private async saveNow(): Promise<void> {
+  private async saveNow(forceOverwrite = false): Promise<void> {
     const task = async (): Promise<void> => {
       const doc = this.pdfDoc;
       const file = this.file;
@@ -1892,9 +1958,24 @@ export class PdfView
       const revision = this.editRevision;
       this.isSaving = true;
       this.toolbar.updateSaveStatus(true, true);
-      this.isInternalSaving = true;
-      this.lastInternalSaveTime = Date.now();
       try {
+        if (!forceOverwrite) {
+          if (this.externalConflict && this.externalConflict.path === file.path) {
+            this.blockSaveForConflict(file);
+            return;
+          }
+          // Write-before recheck: refuse to overwrite bytes on disk that are
+          // no longer the baseline this document was loaded/saved from.
+          if (typeof this.app.vault.readBinary === "function") {
+            const diskBytes = await this.app.vault.readBinary(file);
+            if (this.file !== file || this.pdfDoc !== doc) return;
+            if (!arrayBufferEquals(diskBytes, doc.getPersistedBytes())) {
+              this.externalConflict = { path: file.path, at: Date.now() };
+              this.blockSaveForConflict(file);
+              return;
+            }
+          }
+        }
         // Serialize first; dirty is only cleared after the disk write succeeds
         // and only when no newer edit arrived meanwhile.
         const bytes = await doc.serialize();
@@ -1903,13 +1984,14 @@ export class PdfView
           bytes.byteOffset + bytes.byteLength
         ) as ArrayBuffer;
         await this.app.vault.modifyBinary(file, buffer);
-        this.lastInternalSaveTime = Date.now();
         if (revision === this.editRevision) {
           doc.markSaved(bytes);
           this.externalConflict = null;
           this.toolbar.updateSaveStatus(false);
         } else {
           // Newer edits happened during the write: stay dirty and save again.
+          // (Do not call markSaved here: it would clear isDirty even though
+          // post-serialize edits have not been written yet.)
           this.toolbar.updateSaveStatus(true);
           this.scheduleSave(400);
         }
@@ -1920,13 +2002,111 @@ export class PdfView
         this.toolbar.updateSaveStatus(true);
       } finally {
         this.isSaving = false;
-        window.setTimeout(() => {
-          this.isInternalSaving = false;
-        }, 2000);
       }
     };
     this.saveQueue = this.saveQueue.then(task, task);
     return this.saveQueue;
+  }
+
+  private blockSaveForConflict(file: TFile): void {
+    // Local dirty bytes and the external file on disk are both preserved.
+    this.toolbar.updateSaveStatus(true);
+    if (Date.now() - this.lastConflictNoticeAt > 5000) {
+      this.lastConflictNoticeAt = Date.now();
+      new Notice(
+        `PDF ${file.name} changed on disk. Your unsaved edits were kept and NOT written over the external version. ` +
+          "Choose overwrite, save a copy, or keep disk to resolve the conflict."
+      );
+    }
+    if (!this.sessionCleaned && !this.conflictModalOpen) {
+      this.conflictModalOpen = true;
+      const modal = new PdfExternalConflictModal(this.app, file.name, (action) => {
+        void this.resolveExternalConflict(action);
+      });
+      const origClose = modal.onClose.bind(modal);
+      modal.onClose = () => {
+        this.conflictModalOpen = false;
+        origClose();
+      };
+      modal.open();
+    }
+  }
+
+  /** Explicit user resolution for a conflicted PDF tab. */
+  async resolveExternalConflict(action: PdfConflictResolution): Promise<void> {
+    const doc = this.pdfDoc;
+    const file = this.file;
+    if (!doc || !file) return;
+    if (action === "overwrite") {
+      this.externalConflict = null;
+      await this.saveNow(true);
+      return;
+    }
+    if (action === "save-as") {
+      const bytes = await doc.serialize();
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength
+      ) as ArrayBuffer;
+      const parentPath = (file as any).parent?.path;
+      const prefix = parentPath && parentPath !== "/" ? `${parentPath}/` : "";
+      const base = `${prefix}${file.basename} (local copy)`;
+      let targetPath = "";
+      const vaultAny = this.app.vault as any;
+      if (typeof vaultAny.getAvailablePath === "function") {
+        targetPath = vaultAny.getAvailablePath(base, "pdf");
+      } else {
+        let n = 0;
+        for (;;) {
+          const candidate = n === 0 ? `${base}.pdf` : `${base} ${n}.pdf`;
+          const exists = vaultAny.getAbstractFileByPath
+            ? vaultAny.getAbstractFileByPath(candidate)
+            : null;
+          if (!exists) {
+            targetPath = candidate;
+            break;
+          }
+          n++;
+        }
+      }
+      if (typeof vaultAny.createBinary !== "function") {
+        new Notice("Cannot save a copy: vault.createBinary is unavailable.");
+        return;
+      }
+      await vaultAny.createBinary(targetPath, buffer);
+      new Notice(
+        `Saved your local changes to ${targetPath}. The external version of ${file.name} was left untouched.`
+      );
+      return;
+    }
+    // discard: reload the on-disk version and drop local edits explicitly.
+    const bytes = await this.app.vault.readBinary(file);
+    const incoming = await PdfDocumentAdapter.load(bytes);
+    if (this.pdfDoc !== doc || this.file !== file) return;
+    this.externalConflict = null;
+    await this.adoptExternalDocument(incoming, bytes);
+    new Notice(`Reloaded ${file.name} from disk; local conflicting edits were discarded.`);
+  }
+
+  private async adoptExternalDocument(
+    incoming: PdfDocumentAdapter,
+    bytes: ArrayBuffer
+  ): Promise<void> {
+    this.pdfDoc = incoming;
+    const previousPdfjs = this.pdfjsDoc;
+    this.pdfjsDoc = null;
+    if (previousPdfjs) {
+      try {
+        await previousPdfjs.destroy();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.toolbar.updateSaveStatus(false);
+    this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
+    await this.enrichAnnotationsFromPdfJs();
+    this.toolbar.setPageData(this.currentPage, this.pdfDoc.getPageCount());
+    await this.renderAllPages();
   }
 
   async requestSave(): Promise<void> {
@@ -1956,9 +2136,14 @@ export class PdfView
       const revision = this.editRevision;
       const mtimeBefore = (file as any).stat?.mtime ?? 0;
       let bytes: ArrayBuffer;
-      let incoming: PdfDocumentAdapter;
+      let incoming: PdfDocumentAdapter | null = null;
       try {
         bytes = await this.app.vault.readBinary(file);
+        // Ignore echoes of our own last write (or identical bytes on disk).
+        if (arrayBufferEquals(bytes, currentDoc.getPersistedBytes())) {
+          if (!currentDoc.dirty) this.externalConflict = null;
+          return;
+        }
         incoming = await PdfDocumentAdapter.load(bytes);
       } catch (err) {
         console.warn("Failed to reload PDF from external sync:", err);
@@ -1967,10 +2152,13 @@ export class PdfView
       // Re-check everything that may have changed while reading/parsing.
       if (this.sessionCleaned || this.file !== file || this.pdfDoc !== currentDoc) return;
       if (this.editRevision !== revision || currentDoc.dirty) {
+        const wasConflict = this.externalConflict?.path === file.path;
         this.externalConflict = { path: file.path, at: Date.now() };
         new Notice(
           `PDF ${file.name} changed on disk, but this tab has unsaved local edits. Local changes were kept.`
         );
+        if (!wasConflict) this.lastConflictNoticeAt = Date.now();
+        if (!this.conflictModalOpen) this.blockSaveForConflict(file);
         return;
       }
       const mtimeAfter = (file as any).stat?.mtime ?? mtimeBefore;
@@ -1978,22 +2166,10 @@ export class PdfView
         // The file changed again while parsing; ignore this stale snapshot.
         return;
       }
+      if (!incoming) return;
       this.externalConflict = null;
-      this.pdfDoc = incoming;
-      const previousPdfjs = this.pdfjsDoc;
-      this.pdfjsDoc = null;
-      if (previousPdfjs) {
-        try {
-          await previousPdfjs.destroy();
-        } catch {
-          /* ignore */
-        }
-      }
       try {
-        this.pdfjsDoc = await this.loadPdfJsDocument(new Uint8Array(bytes.slice(0)));
-        await this.enrichAnnotationsFromPdfJs();
-        this.toolbar.setPageData(this.currentPage, this.pdfDoc.getPageCount());
-        await this.renderAllPages();
+        await this.adoptExternalDocument(incoming, bytes);
         new Notice(`PDF annotations synchronized from ${file.name}`);
       } catch (err) {
         console.warn("Failed to reload PDF from external sync:", err);

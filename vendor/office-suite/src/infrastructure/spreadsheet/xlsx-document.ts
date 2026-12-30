@@ -157,6 +157,10 @@ class SharedStringsPatcher {
     return this.doc !== null;
   }
 
+  getDocument(): Document | null {
+    return this.doc;
+  }
+
   getRefs(): number {
     return this.refs;
   }
@@ -196,11 +200,15 @@ class SharedStringsPatcher {
 
   serialize(totalRefs: number): string {
     if (this.root) {
-      const unique = this.root.getElementsByTagName("si").length || this.texts.length;
+      const siNodes =
+        typeof this.root.getElementsByTagNameNS === "function"
+          ? this.root.getElementsByTagNameNS(MAIN_NS, "si")
+          : this.root.getElementsByTagName("si");
+      const unique = siNodes.length || this.texts.length;
       this.root.setAttribute("count", String(Math.max(totalRefs, unique)));
       this.root.setAttribute("uniqueCount", String(unique));
     }
-    return serializeXml(this.doc!);
+    return this.doc ? serializeXml(this.doc) : "";
   }
 }
 
@@ -636,8 +644,16 @@ export class XlsxDocument {
 
     const addedParts: string[] = [];
     const removedParts: string[] = [];
+    // Reuse the live SST DOM/texts from the previous save (or load) so indices
+    // allocated earlier in this session keep their meaning.
     const sharedStrings = new SharedStringsPatcher(this.sstDoc, this.sstTexts);
     let stringRefs = 0;
+    const countStringRefs = (wsDoc: Document): void => {
+      const cells = wsDoc.getElementsByTagName("c");
+      for (let c = 0; c < cells.length; c++) {
+        if (cells[c].getAttribute("t") === "s") stringRefs++;
+      }
+    };
     const styleService = this.styleService;
 
     // --- worksheets ---------------------------------------------------------
@@ -680,7 +696,6 @@ export class XlsxDocument {
           );
         }
         if (sheetNodes[i]) sheetNodes[i].setAttribute("name", sheet.name);
-        const before = sharedStrings.getRefs();
         const xml = this.patchWorksheet(
           origDoc,
           sheet,
@@ -688,16 +703,15 @@ export class XlsxDocument {
           sharedStrings,
           this.baselineById.get(sheet.id)
         );
-        stringRefs += sharedStrings.getRefs() - before;
+        countStringRefs(origDoc);
         zip.file(meta.path, xml);
       } else if (!meta) {
         // New sheet inserted through the sheet tab bar.
         const path = nextPaths();
         const rId = `rId${++maxRelNum}`;
         const sheetId = ++maxSheetId;
-        const before = sharedStrings.getRefs();
         const wsDoc = this.buildNewWorksheetDoc(sheet, styleService, sharedStrings);
-        stringRefs += sharedStrings.getRefs() - before;
+        countStringRefs(wsDoc);
         zip.file(path, serializeXml(wsDoc));
         addedParts.push(path);
         const rel = relsDoc.createElement("Relationship");
@@ -721,6 +735,7 @@ export class XlsxDocument {
           kind: "worksheet",
           root: wsDoc.documentElement,
         });
+        if (sheetNodes.length < data.sheets.length) sheetNodes.push(sheetEl);
       }
     }
 
@@ -759,6 +774,10 @@ export class XlsxDocument {
         this.ensureWorkbookRel(relsDoc, "sharedStrings", "sharedStrings.xml", ++maxRelNum);
       }
     }
+    // Commit SST DOM + texts together with worksheet baselines so the next
+    // save indexes strings against the SST actually written to disk.
+    this.sstDoc = sharedStrings.getDocument();
+    this.sstTexts = sharedStrings.getTexts();
 
     // --- styles -------------------------------------------------------------
     const hadStylesFile = !!zip.file("xl/styles.xml");

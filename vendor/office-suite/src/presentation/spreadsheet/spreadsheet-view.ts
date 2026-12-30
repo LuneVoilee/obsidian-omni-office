@@ -5,12 +5,15 @@ import {
   CellCoord,
   CellRange,
   CellStyle,
-  CellData,
   cellKey,
   evaluateSheetFormulas,
   parseCSV,
   parseNumericCell,
   serializeCSV,
+  insertCsvRow,
+  deleteCsvRow,
+  insertCsvColumn,
+  deleteCsvColumn,
 } from "../../domain/spreadsheet";
 import { XlsxDocument } from "../../infrastructure/spreadsheet/xlsx-document";
 import { SpreadsheetHistory } from "./spreadsheet-history";
@@ -334,7 +337,7 @@ export class SpreadsheetView
 
   private renderTabs(): void {
     if (!this.bottomTabBarEl || !this.workbook) return;
-    this.tabs.render(this.bottomTabBarEl, this.workbook, this);
+    this.tabs.render(this.bottomTabBarEl, this.workbook, this, { allowAddSheet: !this.isCsv });
   }
 
   private updateFormulaBar(): void {
@@ -369,6 +372,7 @@ export class SpreadsheetView
 
   onSelectSheet(index: number): void {
     if (!this.workbook) return;
+    if (this.isCsv && index !== 0) return;
     this.workbook.activeSheetIndex = index;
     this.renderGrid();
     this.renderTabs();
@@ -388,6 +392,10 @@ export class SpreadsheetView
 
   onAddSheet(): void {
     if (this.readOnly) return;
+    if (this.isCsv) {
+      new Notice("CSV and TSV files contain a single sheet and cannot add new sheets.");
+      return;
+    }
     if (!this.workbook) return;
     const newIdx = this.workbook.sheets.length + 1;
     this.workbook.sheets.push({
@@ -580,94 +588,62 @@ export class SpreadsheetView
     }
   }
 
+  private blockUnsafeXlsxStructureEdit(): void {
+    new Notice(
+      "Inserting or deleting rows/columns in XLSX is disabled in this release because formulas and references cannot be migrated safely."
+    );
+  }
+
   onInsertRow(): void {
-    if (this.readOnly) return;
-    const sheet = this.currentSheet;
-    const targetR = this.grid.activeCell.row + 1;
-    const newCells: Record<string, CellData> = {};
-
-    for (const key in sheet.cells) {
-      const [r, c] = key.split(",").map((n) => parseInt(n, 10));
-      if (r >= targetR) {
-        newCells[cellKey(r + 1, c)] = sheet.cells[key];
-      } else {
-        newCells[key] = sheet.cells[key];
-      }
+    if (this.readOnly || !this.workbook) return;
+    if (this.isCsv) {
+      const targetR = this.grid.activeCell.row + 1;
+      insertCsvRow(this.workbook, targetR);
+      this.history.push(this.workbook);
+      this.renderGrid();
+      this.scheduleSave();
+      return;
     }
-
-    sheet.cells = newCells;
-    sheet.rowCount++;
-    if (this.workbook) this.history.push(this.workbook);
-    this.renderGrid();
-    this.scheduleSave();
+    this.blockUnsafeXlsxStructureEdit();
   }
 
   onInsertColumn(): void {
-    if (this.readOnly) return;
-    const sheet = this.currentSheet;
-    const targetC = this.grid.activeCell.col + 1;
-    const newCells: Record<string, CellData> = {};
-
-    for (const key in sheet.cells) {
-      const [r, c] = key.split(",").map((n) => parseInt(n, 10));
-      if (c >= targetC) {
-        newCells[cellKey(r, c + 1)] = sheet.cells[key];
-      } else {
-        newCells[key] = sheet.cells[key];
-      }
+    if (this.readOnly || !this.workbook) return;
+    if (this.isCsv) {
+      const targetC = this.grid.activeCell.col + 1;
+      insertCsvColumn(this.workbook, targetC);
+      this.history.push(this.workbook);
+      this.renderGrid();
+      this.scheduleSave();
+      return;
     }
-
-    sheet.cells = newCells;
-    sheet.colCount++;
-    if (this.workbook) this.history.push(this.workbook);
-    this.renderGrid();
-    this.scheduleSave();
+    this.blockUnsafeXlsxStructureEdit();
   }
 
   onDeleteRow(): void {
-    if (this.readOnly) return;
-    const sheet = this.currentSheet;
-    const targetR = this.grid.activeCell.row;
-    const newCells: Record<string, CellData> = {};
-
-    for (const key in sheet.cells) {
-      const [r, c] = key.split(",").map((n) => parseInt(n, 10));
-      if (r === targetR) continue;
-      if (r > targetR) {
-        newCells[cellKey(r - 1, c)] = sheet.cells[key];
-      } else {
-        newCells[key] = sheet.cells[key];
-      }
+    if (this.readOnly || !this.workbook) return;
+    if (this.isCsv) {
+      const targetR = this.grid.activeCell.row;
+      deleteCsvRow(this.workbook, targetR);
+      this.history.push(this.workbook);
+      this.renderGrid();
+      this.scheduleSave();
+      return;
     }
-
-    sheet.cells = newCells;
-    sheet.rowCount = Math.max(10, sheet.rowCount - 1);
-    if (this.workbook) this.history.push(this.workbook);
-    this.renderGrid();
-    this.scheduleSave();
+    this.blockUnsafeXlsxStructureEdit();
   }
 
   onDeleteColumn(): void {
-    if (this.readOnly) return;
-    const sheet = this.currentSheet;
-    const targetC = this.grid.activeCell.col;
-    const newCells: Record<string, CellData> = {};
-
-    for (const key in sheet.cells) {
-      const [r, c] = key.split(",").map((n) => parseInt(n, 10));
-      if (c === targetC) continue;
-      if (c > targetC) {
-        newCells[cellKey(r, c - 1)] = sheet.cells[key];
-      } else {
-        newCells[key] = sheet.cells[key];
-      }
+    if (this.readOnly || !this.workbook) return;
+    if (this.isCsv) {
+      const targetC = this.grid.activeCell.col;
+      deleteCsvColumn(this.workbook, targetC);
+      this.history.push(this.workbook);
+      this.renderGrid();
+      this.scheduleSave();
+      return;
     }
-
-    sheet.cells = newCells;
-    sheet.colCount = Math.max(5, sheet.colCount - 1);
-    if (this.workbook) this.history.push(this.workbook);
-    this.renderGrid();
-    this.scheduleSave();
+    this.blockUnsafeXlsxStructureEdit();
   }
 
   onInsertFunction(fn: string): void {
@@ -728,6 +704,11 @@ export class SpreadsheetView
     const revision = this.editRevision;
     try {
       if (this.isCsv) {
+        if (workbook.sheets.length !== 1) {
+          throw new Error(
+            `Cannot save CSV/TSV: expected exactly 1 sheet but found ${workbook.sheets.length}.`
+          );
+        }
         const delimiter = workbook.csvDelimiter ?? (file.extension === "tsv" ? "\t" : ",");
         const csvText = serializeCSV(workbook, delimiter);
         await this.app.vault.modify(file, csvText);
