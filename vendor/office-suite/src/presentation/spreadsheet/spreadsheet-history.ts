@@ -7,6 +7,7 @@ const MAX_CHARS = 16 * 1024 * 1024;
 
 /** Store the pre-edit values. Only structural edits need the complete CSV source. */
 export class SpreadsheetHistory {
+  restored?: string[];
   private undoStack: Entry[] = [];
   private redoStack: Entry[] = [];
   private group?: string;
@@ -38,12 +39,14 @@ export class SpreadsheetHistory {
     const entry = from.pop();
     if (!entry) return false;
     const { scope, index, json } = entry;
+    this.restored=scope==="structure"?undefined:[];
     if (scope === "structure") {
       this.append(to, this.snapshot(book, book.activeSheetIndex, scope, []));
       Object.assign(book, JSON.parse(json));
     } else {
       const values: [string, CellData | number | null][] = JSON.parse(json);
       this.append(to, this.snapshot(book, index, scope, values.map(([key]) => key)));
+      if(scope==="cells")this.restored=values.map(([key])=>key);
       const target = book.sheets[index][scope] as Record<string, unknown>;
       for (const [key, value] of values) {
         if (value === null) delete target[key];

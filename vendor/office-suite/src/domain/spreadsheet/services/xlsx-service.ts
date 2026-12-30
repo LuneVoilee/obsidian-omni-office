@@ -87,7 +87,7 @@ export class XlsxService {
       // Group cells by row
       const rowMap = new Map<
         number,
-        { col: number; val: CellValue; formula?: string; styleIdx?: number }[]
+        { col: number; val: CellValue; error?:boolean; formula?: string; styleIdx?: number }[]
       >();
       for (const key in sheet.cells) {
         const [r, c] = key.split(",").map((n) => parseInt(n, 10));
@@ -103,7 +103,7 @@ export class XlsxService {
           if (!rowMap.has(r)) rowMap.set(r, []);
           rowMap.get(r)!.push({
             col: c,
-            val: cell.value,
+            val: cell.value, error:cell.error,
             formula: cell.formula,
             styleIdx,
           });
@@ -137,7 +137,7 @@ export class XlsxService {
           } else if (typeof cellItem.val === "number") {
             sheetDataXml += `<c r="${a1}"${sAttr}>${fXml}<v>${cellItem.val}</v></c>`;
           } else if (cellItem.val !== null && cellItem.val !== undefined) {
-            sheetDataXml += `<c r="${a1}"${sAttr}>${fXml}<v>${escapeXml(String(cellItem.val))}</v></c>`;
+            sheetDataXml += `<c r="${a1}"${sAttr} t="${cellItem.error?"e":"str"}">${fXml}<v>${escapeXml(String(cellItem.val))}</v></c>`;
           } else if (cellItem.formula) {
             sheetDataXml += `<c r="${a1}"${sAttr}>${fXml}</c>`;
           } else if (cellItem.styleIdx !== undefined && cellItem.styleIdx !== 0) {
@@ -253,7 +253,9 @@ export class XlsxService {
 
     const wbXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  ${data.date1904?'<workbookPr date1904="1"/>':''}
   ${sheetsXml}
+  ${data.definedNames?.length?`<definedNames>${data.definedNames.map(n=>`<definedName name="${escapeXml(n.name)}"${n.localSheetId!==undefined?` localSheetId="${n.localSheetId}"`:''}${n.hidden?' hidden="1"':''}>${escapeXml(n.expression)}</definedName>`).join('')}</definedNames>`:''}
 </workbook>`;
 
     // 5. Write Relationships

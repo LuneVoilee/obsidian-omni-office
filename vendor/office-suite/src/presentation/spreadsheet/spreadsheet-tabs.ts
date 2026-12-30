@@ -1,9 +1,11 @@
+import { t } from "../../../../../src/i18n";
 import { WorkbookData } from "../../domain/spreadsheet";
 
 export interface SpreadsheetTabsDelegate {
   onSelectSheet(index: number): void;
   onRenameSheet(index: number, currentName: string): void;
   onAddSheet(): void;
+  onDeleteSheet?(index:number):void;
 }
 
 export class SpreadsheetTabs {
@@ -37,6 +39,11 @@ export class SpreadsheetTabs {
 
     // Add Sheet Button (+): hidden for CSV/TSV which are single-sheet formats.
     if (options?.allowAddSheet === false || workbook.csvSource !== undefined) return;
+    if(delegate.onDeleteSheet){
+      const remove=container.createEl("button",{text:"−",cls:"sheet-delete-tab-btn"});
+      remove.setAttribute("title",t("hfConfirm"));remove.setAttribute("aria-label",t("hfConfirm"));
+      remove.onclick=()=>delegate.onDeleteSheet?.(workbook.activeSheetIndex);
+    }
     const addSheetBtn = container.createEl("button", {
       text: "+",
       cls: "sheet-add-tab-btn",

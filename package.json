@@ -1,6 +1,6 @@
 {
   "name": "omni-office",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Omni Office: single-engine viewer & editor for Word, Excel, PowerPoint, CSV/TSV and PDF files with read-only inline embeds and a unified skin system.",
   "private": true,
   "main": "main.js",
@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && node esbuild.config.mjs production",
     "licenses": "node scripts/licenses.mjs",
     "typecheck": "tsc --noEmit",
+    "test:browser": "node tests/formula-browser.mjs",
     "pretest": "npm run build",
     "test": "node --test tests/*.test.mjs",
     "lint": "eslint .",
@@ -29,7 +30,7 @@
     "editor"
   ],
   "author": "LuneVoilee",
-  "license": "GPL-3.0-or-later",
+  "license": "GPL-3.0-only",
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^20.14.0",
@@ -42,11 +43,13 @@
     "jiti": "^2.7.0",
     "obsidian": "1.14.4",
     "pdfjs-dist": "3.11.174",
+    "playwright-core": "1.66.1",
     "tslib": "^2.6.3",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.72.1"
   },
   "dependencies": {
+    "hyperformula": "3.5.0",
     "jszip": "^3.10.2",
     "pdf-lib": "^1.17.1",
     "prosemirror-commands": "^1.6.0",

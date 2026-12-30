@@ -17,6 +17,7 @@ test("THIRD_PARTY_LICENSES.md carries complete license texts for every bundled d
   assert.equal(/none found|no license file|TODO|FIXME/i.test(licenses), false, "no missing license placeholders");
   assert.match(licenses, /## 1\. Runtime bundle packages/);
   for (const pkg of [
+    "hyperformula", "chevrotain", "tiny-emitter", "regexp-to-ast",
     "jszip",
     "pdf-lib",
     "@pdf-lib/standard-fonts",
@@ -38,6 +39,8 @@ test("THIRD_PARTY_LICENSES.md carries complete license texts for every bundled d
   ]) {
     assert.ok(licenses.includes(`## ${pkg} `), `license section for ${pkg}`);
   }
+  assert.match(licenses, /SheetJS LLC/);
+  assert.match(licenses, /## hyperformula 3\.5\.0/);
   assert.match(licenses, /Permission is hereby granted, free of charge/, "MIT license text present");
   assert.match(licenses, /Redistributions of source code must retain/, "BSD 3-Clause text present");
   assert.match(licenses, /GNU GENERAL PUBLIC LICENSE/, "GPL text present");

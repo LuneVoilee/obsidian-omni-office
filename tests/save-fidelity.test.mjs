@@ -919,6 +919,7 @@ test("XLSX unsupported names and functions retain Excel caches only until edited
   installFakeDom();
   const zip = await JSZip.loadAsync(await makeXlsxFixture());
   const path = "xl/worksheets/sheet1.xml";
+  zip.file("xl/workbook.xml", (await zip.file("xl/workbook.xml").async("text")).replace("Data!$A$1:$A$3", "Data!A1:A3"));
   const original = '<c r="B1"><f>SUM(Rates)</f><v>44197</v></c>';
   zip.file(path, (await zip.file(path).async("text"))
     .replace('<c r="B1" t="str"><f>CONCAT("a","b")</f><v>ab</v></c>', original)

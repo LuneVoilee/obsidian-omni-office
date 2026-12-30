@@ -226,9 +226,12 @@ test("P0-01 XLSX with existing SST keeps prior indices across saves and preserve
 // P0-02: unsafe XLSX structural edits are refused; CSV structural edits work
 // ---------------------------------------------------------------------------
 
-test("P0-02 XLSX row/column insert and delete are blocked before corrupting formulas", async () => {
+test("P0-02 XLSX unsafe row/column changes are blocked before corrupting formulas", async () => {
   installFakeDom();
-  const { app, state } = installSpreadsheetVault({ bytes: await makeXlsxWithFormula() });
+  const zip=await JSZip.loadAsync(await makeXlsxWithFormula());
+  const path="xl/worksheets/sheet1.xml";
+  zip.file(path,(await zip.file(path).async("text")).replace("</worksheet>",'<sheetProtection sheet="1"/></worksheet>'));
+  const {app,state}=installSpreadsheetVault({bytes:await zip.generateAsync({type:"arraybuffer"})});
   const file = new TFile("data/formulas.xlsx");
   const view = new SpreadsheetView({ app });
   view.file = file;

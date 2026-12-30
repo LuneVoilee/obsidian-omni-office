@@ -20,6 +20,10 @@ export interface CellStyle {
 }
 
 export interface CellData {
+  cached?: boolean;
+  error?: boolean;
+  shared?: string;
+  array?: string;
   value?: CellValue;
   formula?: string; // e.g. "=SUM(A1:B5)"
   formatted?: string;

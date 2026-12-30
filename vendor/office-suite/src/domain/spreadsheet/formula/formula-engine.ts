@@ -1,12 +1,7 @@
 import { SheetData, WorkbookData } from "../models/workbook";
 import { CellValue } from "../models/cell";
-import {
-  evaluateCellKey,
-  evaluateFormulaExpression,
-  evaluateSheetWithWorkbook,
-  evaluateWorkbookFormulas as evaluateWholeWorkbook,
-} from "./workbook-evaluator";
-
+import { calculate, FormulaSession } from "../../../../../../src/formula/adapter";
+import { evaluateSheetWithWorkbook } from "./workbook-evaluator";
 /**
  * Formula engine facade. The workbook context is an explicit argument (never a
  * global lookup) so the editor and the read-only `![[...]]` embed share one
@@ -14,11 +9,12 @@ import {
  */
 export class FormulaEngine {
   evaluateSheet(sheet: SheetData, workbook?: WorkbookData): void {
-    evaluateSheetWithWorkbook(sheet, workbook);
+    if (workbook?.csvSource) evaluateSheetWithWorkbook(sheet, workbook);
+    else calculate(workbook ?? {sheets:[sheet], activeSheetIndex:0});
   }
 
   evaluateWorkbook(workbook: WorkbookData): void {
-    evaluateWholeWorkbook(workbook);
+    calculate(workbook);
   }
 
   evaluateSingleExpression(
@@ -26,11 +22,12 @@ export class FormulaEngine {
     sheet: SheetData,
     workbook?: WorkbookData
   ): CellValue {
-    return evaluateFormulaExpression(expr, sheet, workbook);
+    return new FormulaSession(workbook ?? {sheets:[sheet], activeSheetIndex:0}).evaluate(expr,sheet);
   }
 
   evaluateCell(key: string, sheet: SheetData, workbook?: WorkbookData): CellValue {
-    return evaluateCellKey(sheet, key, workbook);
+    this.evaluateSheet(sheet, workbook);
+    return sheet.cells[key]?.value;
   }
 }
 

@@ -167,11 +167,17 @@ const noticesText = existsSync(join(root, "THIRD_PARTY_NOTICES.md"))
 const licensesText = existsSync(join(root, "THIRD_PARTY_LICENSES.md"))
   ? readFileSync(join(root, "THIRD_PARTY_LICENSES.md"), "utf8")
   : "";
+if (readJson("package.json")?.dependencies?.hyperformula === "3.5.0" && readJson("package.json")?.license === "GPL-3.0-only" && noticesText.includes("hyperformula@3.5.0")) pass("GPLv3 formula runtime pin and notice");
+else fail("HyperFormula version, notice or project license");
 if (!licensesText) {
   fail("THIRD_PARTY_LICENSES.md exists", "run: node scripts/licenses.mjs");
 } else {
   pass("THIRD_PARTY_LICENSES.md exists", `${licensesText.length} bytes`);
   for (const requirement of [
+    ["HyperFormula GPLv3 only", /## hyperformula 3\.5\.0[\s\S]*?Declared license: `GPL-3.0-only`/],
+    ["Chevrotain", /## chevrotain 6\.5\.0/],
+    ["regexp-to-ast", /## regexp-to-ast 0\.4\.0/],
+    ["tiny-emitter", /## tiny-emitter 2\.1\.0/],
     ["Adobe CMap license", /Adobe Systems Incorporated/],
     ["BSD 3-Clause CMap conditions", /Redistributions of source code must retain/],
     ["pako license", /pako/i],

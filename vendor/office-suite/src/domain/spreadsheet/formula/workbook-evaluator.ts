@@ -1064,6 +1064,7 @@ function pad2(value: number): string {
 
 export function serialToDateString(serial: number, date1904 = false): string {
   if (!Number.isFinite(serial)) return String(serial);
+  if (!date1904 && Math.floor(serial) === 60) return "1900-02-29";
   const parts = serialToParts(serial, date1904);
   return `${String(parts.year).padStart(4, "0")}-${pad2(parts.month)}-${pad2(parts.day)}`;
 }

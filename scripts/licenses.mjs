@@ -82,6 +82,30 @@ for (const [name, sampleInput] of Array.from(packages.entries()).sort(([a], [b])
   });
 }
 
+// Pin the audited, transitive runtime closure. Reject new or nested substitutions.
+const formulaPackages = {
+  hyperformula: ["3.5.0", "GPL-3.0-only"],
+  chevrotain: ["6.5.0", "Apache-2.0"],
+  "regexp-to-ast": ["0.4.0", "MIT"],
+  "tiny-emitter": ["2.1.0", "MIT"],
+};
+const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")).packages;
+if (manifest.license !== "GPL-3.0-only" || manifest.dependencies.hyperformula !== "3.5.0" ||
+    lock[""].dependencies.hyperformula !== "3.5.0" || !readFileSync(join(root,"main.js"),"utf8").includes('"gpl-v3"')) {
+  throw new Error("Invalid HyperFormula pin or GPL runtime configuration");
+}
+for (const [name,[version,license]] of Object.entries(formulaPackages)) {
+  const entry = entries.find(e => e.name === name);
+  const locked = lock[`node_modules/${name}`];
+  if (!entry?.licenseText || entry.license !== license || entry.version !== version || locked?.version !== version ||
+      Object.keys(lock).some(k=>k.endsWith(`/node_modules/${name}`)) ||
+      Object.keys(locked.dependencies ?? {}).some(dep=>!Object.hasOwn(formulaPackages,dep))) {
+    throw new Error(`Unreviewed formula dependency or missing license: ${name}`);
+  }
+}
+for(const entry of entries) if(!entry.licenseText) throw new Error(`Missing license for ${entry.name}`);
+
 const cmapLicensePath = join(root, "node_modules", "pdfjs-dist", "cmaps", "LICENSE");
 const pdfjsLicensePath = join(root, "node_modules", "pdfjs-dist", "LICENSE");
 const cmapLicense = existsSync(cmapLicensePath) ? readFileSync(cmapLicensePath, "utf8").trim() : "";
@@ -153,6 +177,12 @@ lines.push("- Source: https://github.com/VishalRashmika/office-suite");
 lines.push("- License: GPL-3.0-or-later — full text in the repository root `LICENSE` and `vendor/office-suite/LICENSE`.");
 lines.push("");
 
+if (!meta.legalComments?.includes("bessel.js") || !meta.legalComments.includes("SheetJS LLC")) {
+  throw new Error("Missing Apache-2.0 bessel.js attribution in production build");
+}
+if (packages.has("xlsx")) throw new Error("Unapproved XLSX renderer in runtime");
+lines.push("## Bundled source notices (including bessel.js, Apache-2.0)", "", "```text",
+  meta.legalComments.replace(/[ \t]+$/gm, "").trim(), "```", "");
 const out = join(root, "THIRD_PARTY_LICENSES.md");
-writeFileSync(out, lines.join("\n"), "utf8");
+writeFileSync(out, lines.join("\n").replace(/\r\n/g,"\n"), "utf8");
 console.log(`Wrote THIRD_PARTY_LICENSES.md (${entries.length} bundled packages, ${lines.length} lines).`);

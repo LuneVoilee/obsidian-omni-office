@@ -15,6 +15,7 @@ export interface SheetData {
   colCount: number;
   colWidths: Record<number, number>; // colIndex -> px width
   rowHeights: Record<number, number>; // rowIndex -> px height
+  arrays?: string[];
   merges?: MergeRange[];
 }
 
@@ -31,7 +32,13 @@ export interface CsvSourceRow {
   end: string;
 }
 
+export interface DefinedName {
+  name: string; expression: string; hidden: boolean; localSheetId?: number;
+  migrated?: boolean; expressionChanged?: boolean; unsupported?: boolean; source: number;
+}
 export interface WorkbookData {
+  shifts?: Array<{id:string;axis:'row'|'col'|'sheet';at:number;delta:1|-1}>;
+  definedNames?: DefinedName[];
   sheets: SheetData[];
   activeSheetIndex: number;
   /** Excel 1904 date system (workbookPr@date1904). Defaults to the 1900 system. */

@@ -1,3 +1,6 @@
+import { shiftSource, moveGrid, obstruction, type Shift } from "../../../../../src/formula/structure";
+import { FormulaSession } from "../../../../../src/formula/adapter";
+import { readNames, expandGroups, materialize, workbookXml, preserveXml } from "../../../../../src/formula/ooxml";
 import JSZip from "jszip";
 import {
   WorkbookData,
@@ -115,7 +118,7 @@ function cloneSheet(sheet: SheetData): SheetData {
 /** Stable signature of the editable fields of a cell (formatted is derived). */
 function cellSignature(cell: CellData | undefined): string {
   if (!cell) return "";
-  return JSON.stringify([cell.value, cell.formula ?? null, cell.style ?? null, cell.rawStyleIndex ?? null]);
+  return JSON.stringify([cell.value, !!cell.error, cell.shared, cell.formula ?? null, cell.style ?? null, cell.rawStyleIndex ?? null]);
 }
 
 function cellUnchanged(current: CellData | undefined, baseline: CellData | undefined): boolean {
@@ -201,6 +204,21 @@ class SharedStringsPatcher {
 }
 
 export class XlsxDocument {
+  private sourceBytes?:ArrayBuffer|Uint8Array;
+  checkShift(op:Shift):string|undefined {
+    return obstruction(this.workbookData,op,Array.from(this.originalWsDocs.values()),Object.keys(this.zip.files));
+  }
+  visible(id:string):boolean {
+    const node=Array.from(this.wbDoc?.getElementsByTagName('sheet')??[])[Number(id.replace('sheet_',''))-1];
+    return !['hidden','veryHidden'].includes(node?.getAttribute('state')??'');
+  }
+  private pendingBaseline?:Map<string,SheetData>;
+  commitSave():void { if(this.pendingBaseline)this.baselineById=this.pendingBaseline; this.pendingBaseline=undefined; }
+  private rawWorkbook = "";
+  private rawSheets = new Map<string,string>();
+  private imported = new Map<string,SheetData>();
+  formulas?: FormulaSession;
+  destroy(): void { this.formulas?.destroy(); this.formulas=undefined; }
   private zip: JSZip;
   private workbookData: WorkbookData;
   private styleService: XlsxStyleService;
@@ -229,7 +247,7 @@ export class XlsxDocument {
     this.originalWsDocs = originalWsDocs;
   }
 
-  static async load(bytes: ArrayBuffer | Uint8Array): Promise<XlsxDocument> {
+  static async load(bytes: ArrayBuffer | Uint8Array, live=false, sourceOnly=false): Promise<XlsxDocument> {
     const zip = await JSZip.loadAsync(bytes);
     const parser = getParser();
 
@@ -298,6 +316,7 @@ export class XlsxDocument {
 
     const sheetNodes = wbDoc.getElementsByTagName("sheet");
     const sheets: SheetData[] = [];
+    const rawSheets=new Map<string,string>();
     const sheetMetas: SheetMeta[] = [];
     const originalWsDocs = new Map<string, Document>();
     const readOnlyReasons: string[] = [];
@@ -337,6 +356,7 @@ export class XlsxDocument {
       }
 
       const wsXml = await wsFile.async("text");
+      rawSheets.set(sheetData.id,wsXml);
       const wsDoc = parser.parseFromString(wsXml, "application/xml");
       const root = wsDoc.documentElement;
       const rootKind = localNameOf(root);
@@ -422,8 +442,8 @@ export class XlsxDocument {
 
           if (fEl) {
             const fType = fEl.getAttribute("t");
-            if (fType === "shared" || fType === "array" || fType === "dataTable") {
-              readOnlyReasons.push(`工作表“${name}”包含共享/数组公式`);
+            if (fType === "dataTable") {
+              readOnlyReasons.push(`工作表“${name}”包含数据表公式 / data table`);
             }
             if (fEl.textContent) {
               formula = `=${fEl.textContent.trim()}`;
@@ -462,13 +482,14 @@ export class XlsxDocument {
             formula,
             formatted,
             style,
-            rawStyleIndex,
+            rawStyleIndex, error: cellType === "e",
             ...(formula && vEl && value != null && (vEl.textContent || cellType === "str")
               ? { excelCache: { formula, value, error: cellType === "e" } } : {}),
           };
         }
       }
 
+      expandGroups(wsDoc,sheetData,readOnlyReasons);
       // Merges
       const mergeNodes = wsDoc.getElementsByTagName("mergeCell");
       for (let m = 0; m < mergeNodes.length; m++) {
@@ -512,8 +533,7 @@ export class XlsxDocument {
       activeSheetIndex,
       ...(date1904 ? { date1904: true } : {}),
     };
-    // Evaluate after every sheet is parsed so cross-sheet references resolve.
-    evaluateWorkbookFormulas(workbook);
+    workbook.definedNames = readNames(wbDoc);
     refreshStaticDateFormats(workbook);
 
     let contentTypesDoc: Document | null = null;
@@ -535,6 +555,12 @@ export class XlsxDocument {
       instance.loadedSheetIds.add(s.id);
       instance.baselineById.set(s.id, cloneSheet(s));
     }
+    instance.sourceBytes=bytes;
+    instance.rawWorkbook=wbXml;
+    instance.rawSheets=rawSheets;
+    instance.imported=new Map(instance.baselineById);
+    if(live){instance.formulas=new FormulaSession(workbook);instance.formulas.rebuild();}
+    else if(!sourceOnly)evaluateWorkbookFormulas(workbook);
     return instance;
   }
 
@@ -598,6 +624,12 @@ export class XlsxDocument {
     if (!this.wbDoc || !this.wbRelsDoc) {
       return this.saveFresh(data);
     }
+    if(data.shifts?.length&&this.sourceBytes){
+      const snapshot=structuredClone(data);
+      const copy=await XlsxDocument.load(this.sourceBytes,false,true);
+      copy.replay(snapshot);
+      return copy.savePatched(snapshot,true);
+    }
     return this.savePatched(data);
   }
 
@@ -645,11 +677,33 @@ export class XlsxDocument {
    * worksheet element (drawings, conditional formats, hyperlinks, ...) are
    * carried over verbatim.
    */
-  private async savePatched(data: WorkbookData): Promise<ArrayBuffer> {
+  private replay(data:WorkbookData):void {
+    const wb=this.wbDoc!, rel=this.wbRelsDoc!;
+    const ids=this.workbookData.sheets.map(s=>s.id);
+    const gone:string[]=[];
+    for(const op of data.shifts??[]){
+      const i=ids.indexOf(op.id);if(i<0)continue;
+      const meta=this.sheetsMeta[i];
+      if(op.axis==='sheet'){
+        const node=wb.getElementsByTagName('sheet')[i];node.parentNode?.removeChild(node);
+        for(const r of Array.from(rel.getElementsByTagName('Relationship')))if(r.getAttribute('Id')===meta.rId)r.parentNode?.removeChild(r);
+        this.zip.remove(meta.path);gone.push(meta.path);this.originalWsDocs.delete(meta.path);
+        this.sheetsMeta.splice(i,1);ids.splice(i,1);
+      }else{
+        shiftSource(this.originalWsDocs.get(meta.path)!,op);
+        moveGrid(this.baselineById.get(op.id)!,op);
+        this.rawSheets.delete(op.id);
+      }
+    }
+    if(gone.length)this.patchContentTypes([],gone);
+    wb.getElementsByTagName('workbookView')[0]?.setAttribute('activeTab',String(data.activeSheetIndex));
+  }
+
+  private async savePatched(data: WorkbookData, replayed=false): Promise<ArrayBuffer> {
     const zip = this.zip;
     const wbDoc = this.wbDoc!;
     const relsDoc = this.wbRelsDoc!;
-    evaluateWorkbookFormulas(data);
+    if(!this.formulas&&!replayed)evaluateWorkbookFormulas(data);
 
     const addedParts: string[] = [];
     const removedParts: string[] = [];
@@ -705,15 +759,20 @@ export class XlsxDocument {
           );
         }
         if (sheetNodes[i]) sheetNodes[i].setAttribute("name", sheet.name);
+        // Failed vault writes leave a prepared DOM. Compare against that DOM,
+        // while the committed baseline stays at the last successful write.
+        const source=(this.pendingBaseline??this.baselineById).get(sheet.id);
+        materialize(sheet,source);
         const xml = this.patchWorksheet(
           origDoc,
           sheet,
           styleService,
           sharedStrings,
-          this.baselineById.get(sheet.id)
+          source
         );
         countStringRefs(origDoc);
-        zip.file(meta.path, xml);
+        const raw=this.rawSheets.get(sheet.id),base=this.imported.get(sheet.id);
+        zip.file(meta.path, raw && base ? preserveXml(raw,xml,sheet,base) : xml);
       } else if (!meta) {
         // New sheet inserted through the sheet tab bar.
         const path = nextPaths();
@@ -799,7 +858,7 @@ export class XlsxDocument {
     }
 
     // --- workbook + rels + content types -----------------------------------
-    zip.file("xl/workbook.xml", serializeXml(wbDoc));
+    zip.file("xl/workbook.xml", workbookXml(this.rawWorkbook,serializeXml(wbDoc),data));
     zip.file("xl/_rels/workbook.xml.rels", serializeXml(relsDoc));
 
     if (addedParts.length || removedParts.length) {
@@ -808,10 +867,11 @@ export class XlsxDocument {
 
     // Refresh the edit baseline: subsequent saves in this session compare
     // against what was actually written to disk.
-    this.baselineById.clear();
-    for (const s of data.sheets) this.baselineById.set(s.id, cloneSheet(s));
-
-    return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    const next=new Map(data.sheets.map(s=>[s.id,cloneSheet(s)]));
+    const result=await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    this.pendingBaseline=next;
+    if(!this.formulas)this.commitSave();
+    return result;
   }
 
   private fixStylesXml(xml: string): string {
@@ -1016,7 +1076,18 @@ export class XlsxDocument {
       for (const item of cols) {
         const key = cellKey(r, item.col);
         const origCell = origCells.get(key) ?? null;
-        if (item.unchanged && origCell) {
+        if (origCell && !item.unchanged && item.cell.formula && item.cell.formula===baselineCells[key]?.formula &&
+            item.cell.shared===baselineCells[key]?.shared && JSON.stringify(item.cell.style)===JSON.stringify(baselineCells[key]?.style)) {
+          // Cache-only changes keep the entire original formula element, its attributes and extension data.
+          const copy=wsDoc.importNode(origCell,true);
+          const next=this.buildCell(wsDoc,r,item.col,item.cell,item.styleIdx,sharedStrings,origCell);
+          const from=copy.getElementsByTagName('v')[0], to=next.getElementsByTagName('v')[0];
+          if(to&&from)copy.replaceChild(to,from);
+          else if(to)copy.insertBefore(to,copy.getElementsByTagName('f')[0]?.nextSibling??null);
+          else if(from)copy.removeChild(from);
+          if(next.hasAttribute('t'))copy.setAttribute('t',next.getAttribute('t')!);else copy.removeAttribute('t');
+          rowEl.appendChild(copy);
+        } else if (item.unchanged && origCell) {
           // Untouched cell: preserve <c> and all children (inlineStr runs,
           // static error values, formula caches, unknown attributes).
           rowEl.appendChild(wsDoc.importNode(origCell, true));
@@ -1090,7 +1161,7 @@ export class XlsxDocument {
     if (formula) {
       if (hasValue) {
         if (typeof value === "string") {
-          if (isErrorLiteral(value)) appendValue("e", value);
+          if (cell.error ?? isErrorLiteral(value)) appendValue("e", value);
           else appendValue("str", value);
         } else if (typeof value === "boolean") {
           appendValue("b", value ? "1" : "0");

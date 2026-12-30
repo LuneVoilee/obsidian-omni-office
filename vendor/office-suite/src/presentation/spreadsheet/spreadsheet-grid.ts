@@ -13,6 +13,10 @@ import {
 import { applySheetGridLayout } from "./grid-layout";
 
 export interface SpreadsheetGridDelegate {
+  canEdit?(row:number,col:number):boolean;
+  startFormula?(text:string):boolean;
+  valid?(text:string):boolean;
+  invalid?():false;
   onSelectionChange(activeCoord: CellCoord, range: CellRange): void;
   onCellEditFinished(row: number, col: number, rawValue: string): void;
   onColumnResized(colIdx: number, newWidth: number): void;
@@ -65,7 +69,7 @@ export class SpreadsheetGrid {
     this.sheet = sheet;
     this.container = container;
     container.empty();
-    evaluateSheetFormulas(sheet, workbook);
+    if(workbook?.csvSource) evaluateSheetFormulas(sheet, workbook);
     this.bindWindowMouseUp();
     this.bindKeyboardEvents(container, sheet, delegate);
     const rows = new GridAxis(sheet.rowCount, 24, sheet.rowHeights);
@@ -166,6 +170,7 @@ export class SpreadsheetGrid {
 
         this.applyCellStylesToDOM(td, sheet.cells[cellKey(r, c)]);
         this.renderCellContent(td, sheet.cells[cellKey(r, c)]);
+        if(sheet.cells[cellKey(r,c)]?.cached)td.addClass("omni-cached");
       }
     }
     const target = (event: MouseEvent) => (event.target as HTMLElement).closest<HTMLTableCellElement>("td.sheet-cell");
@@ -251,6 +256,7 @@ export class SpreadsheetGrid {
       td.setText("");
       return;
     }
+    if(cell.value===""&&cell.formula){td.setText("");return;}
     if (this.reveal) {
       td.empty();
       const content = td.createSpan({ cls: "sheet-virtual-value" });
@@ -327,6 +333,16 @@ export class SpreadsheetGrid {
     }
   }
 
+  refreshValues(sheet:SheetData,dirty:Set<string>):void {
+    if(!this.tableEl)return;
+    for(const td of Array.from(this.tableEl.querySelectorAll<HTMLTableCellElement>('td.sheet-cell'))){
+      const key=cellKey(Number(td.dataset.row),Number(td.dataset.col));
+      if(!dirty.has(key))continue;
+      this.renderCellContent(td,sheet.cells[key]);
+      td.classList.toggle('omni-cached',!!sheet.cells[key]?.cached);
+    }
+  }
+
   updateCellDOM(r: number, c: number, sheet: SheetData): void {
     if (!this.tableEl) return;
     const td = this.tableEl.querySelector(`td[data-row="${r}"][data-col="${c}"]`) as HTMLTableCellElement;
@@ -397,7 +413,8 @@ export class SpreadsheetGrid {
     delegate: SpreadsheetGridDelegate,
     initialChar?: string
   ): void {
-    if (this.readOnly) return;
+    if(delegate.canEdit?.(row,col)===false||this.readOnly)return;
+    if((initialChar==='='||(!initialChar&&sheet.cells[cellKey(row,col)]?.formula))&&delegate.startFormula?.(initialChar??sheet.cells[cellKey(row,col)].formula!))return;
     this.isEditing = true;
     const key = cellKey(row, col);
     const cell = sheet.cells[key];
@@ -427,8 +444,20 @@ export class SpreadsheetGrid {
 
     this.finishEdit = finishEdit;
     input.onblur = finishEdit;
+    input.oninput = (event) => {
+      if (!this.isEditing || (event as InputEvent).isComposing || !input.value.startsWith("=")) return;
+      if (cell?.style?.numberFormat === "@" || cell?.style?.numberFormat === "text") return;
+      // Transfer the draft before focus changes, without committing an incomplete formula.
+      input.onblur = null;
+      if (!delegate.startFormula?.(input.value)) { input.onblur = finishEdit; return; }
+      this.isEditing = false;
+      this.finishEdit = undefined;
+      this.renderCellContent(td, cell);
+    };
     input.onkeydown = (e) => {
       e.stopPropagation();
+      if(e.isComposing||e.keyCode===229)return;
+      if((e.key==='Enter'||e.key==='Tab')&&delegate.valid?.(input.value)===false){e.preventDefault();delegate.invalid?.();return;}
       if (e.key === "Enter") {
         finishEdit();
         this.selectCell(row + 1, col, sheet);
@@ -485,7 +514,7 @@ export class SpreadsheetGrid {
         );
         delegate.onSelectionChange(this.activeCell, this.selectionRange);
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        if (!this.readOnly) delegate.onClear();
+        delegate.onClear();
       } else if (e.ctrlKey || e.metaKey) {
         if (e.key === "z" || e.key === "Z") {
           e.preventDefault();
@@ -497,7 +526,7 @@ export class SpreadsheetGrid {
         } else if (e.key === "c" || e.key === "C") {
           delegate.onCopy();
         } else if (e.key === "v" || e.key === "V") {
-          if (!this.readOnly) void delegate.onPaste();
+          void delegate.onPaste();
         } else if (e.key === "b" || e.key === "B") {
           e.preventDefault();
           delegate.onToggleStyle("bold");
@@ -508,7 +537,7 @@ export class SpreadsheetGrid {
           e.preventDefault();
           delegate.onToggleStyle("underline");
         }
-      } else if (e.key === "F2" && !this.readOnly) {
+      } else if (e.key === "F2") {
         e.preventDefault();
         const td = this.tableEl?.querySelector(
           `td[data-row="${this.activeCell.row}"][data-col="${this.activeCell.col}"]`
@@ -516,7 +545,7 @@ export class SpreadsheetGrid {
         if (td) {
           this.startInCellEdit(this.activeCell.row, this.activeCell.col, td, sheet, delegate);
         }
-      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !this.readOnly) {
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         // Alphanumeric typing -> start edit with initial char
         e.preventDefault();
         const td = this.tableEl?.querySelector(

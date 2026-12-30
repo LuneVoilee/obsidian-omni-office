@@ -81,14 +81,20 @@ const mainOptions = {
 buildStyles();
 
 if (prod) {
-  const result = await esbuild.build(mainOptions);
+  // Keep upstream legal comments (including bessel.js) in the distributed
+  // licenses attachment. Only main.js is a runtime file.
+  const result = await esbuild.build({ ...mainOptions, write: false, legalComments: "external" });
+  const js = result.outputFiles.find(file => file.path === mainOptions.outfile);
+  const legal = result.outputFiles.find(file => file.path.endsWith(".LEGAL.txt"));
+  if (!js || !legal?.text.includes("bessel.js")) throw new Error("Missing runtime or bundled legal notices");
+  fs.writeFileSync(js.path, js.contents);
   // The production metafile is the single source of truth for which
   // third-party packages actually ship in main.js; scripts/licenses.mjs reads
   // it to generate THIRD_PARTY_LICENSES.md.
   if (result.metafile) {
     fs.writeFileSync(
       path.join(__dirname, ".build-metafile.json"),
-      JSON.stringify({ inputs: Object.keys(result.metafile.inputs), outputs: result.metafile.outputs }, null, 2),
+      JSON.stringify({ inputs: Object.keys(result.metafile.inputs), outputs: result.metafile.outputs, legalComments: legal.text }, null, 2),
     );
   }
 } else {

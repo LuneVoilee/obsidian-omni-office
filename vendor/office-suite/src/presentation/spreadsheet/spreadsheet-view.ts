@@ -1,3 +1,8 @@
+import { restructure, type Shift } from "../../../../../src/formula/structure";
+import { FormulaTools, Feedback, confirmDelete, incomplete } from "../../../../../src/formula/editor";
+import { locked } from "../../../../../src/formula/ooxml";
+import { t } from "../../../../../src/i18n";
+import { coordToA1 } from "../../domain/spreadsheet/models/coordinates";
 import { FileSession } from "../common/file-session";
 import { FileView, TFile, WorkspaceLeaf, Notice } from "obsidian";
 import {
@@ -37,6 +42,7 @@ function applyEditedValue(sheet: SheetData, key: string, rawValue: string, csv: 
   if (!sheet.cells[key]) sheet.cells[key] = {};
   const cell = sheet.cells[key];
   delete cell.excelCache;
+  delete cell.error; delete cell.cached; delete cell.shared;
   cell.raw = undefined;
   cell.rawSource = undefined;
   const text = cell.style?.numberFormat === "@" || cell.style?.numberFormat === "text";
@@ -76,6 +82,8 @@ export class SpreadsheetView
 
   private history = new SpreadsheetHistory();
   private toolbar = new SpreadsheetToolbar();
+  private tools?:FormulaTools;
+  private feedback=new Feedback();
   private formulaBar = new FormulaBar();
   private grid = new SpreadsheetGrid();
   private tabs = new SpreadsheetTabs();
@@ -135,17 +143,15 @@ export class SpreadsheetView
         this.workbook = parseCSV(text, file.extension === "tsv" ? "\t" : undefined);
       } else {
         const bytes = await this.app.vault.readBinary(file);
-        const doc = await XlsxDocument.load(bytes);
-        if (!this.session.current(token)) return;
+        const doc = await XlsxDocument.load(bytes,true);
+        if (!this.session.current(token)) {doc.destroy();return;}
         this.xlsxDoc = doc;
         this.session.opened(file, bytes);
         this.workbook = this.xlsxDoc.getWorkbookData();
         const reasons = this.xlsxDoc.getReadOnlyReasons();
         if (reasons.length > 0) {
           this.readOnly = true;
-          new Notice(
-            `${file.name} opened read-only: ${reasons[0]}. Saving would lose data this editor cannot represent.`
-          );
+          new Notice(t("hfReadOnly",file.name,reasons[0]));
         }
       }
     } catch (err) {
@@ -159,7 +165,8 @@ export class SpreadsheetView
     this.disposed = false;
     this.grid.readOnly = this.readOnly;
     status.remove();
-    this.buildUI();
+    try { this.buildUI(); }
+    catch(error){this.releaseSession();throw error;}
     this.setTheme(this.paperTheme);
     window.addEventListener("blur", this.onWindowBlur);
 
@@ -313,6 +320,8 @@ export class SpreadsheetView
     this.disposed = true;
     this.grid.destroy();
     this.history.clear();
+    this.tools?.destroy(); this.tools=undefined;
+    this.xlsxDoc?.destroy();
     this.workbook = null;
     this.xlsxDoc = null;
     this.dirty = false;
@@ -343,6 +352,13 @@ export class SpreadsheetView
     // 2. Formula Bar (fx)
     this.formulaBarEl = this.contentEl.createDiv({ cls: "sheet-formula-bar" });
     this.formulaBar.build(this.formulaBarEl, this);
+    this.feedback=new Feedback();
+    if(!this.isCsv && this.workbook && this.contentEl.querySelector(".sheet-formula-input"))this.tools=new FormulaTools(this.contentEl,{
+      book:this.workbook,active:()=>this.grid.activeCell,canWrite:()=>this.tools?.editing||this.canEdit(),
+      select:(index,cell)=>{if(!this.workbook)return;this.workbook.activeSheetIndex=index;this.renderGrid();this.renderTabs();this.onAddressEnter(cell);},
+      cancel:()=>{this.formulaDraft=undefined;},commit:()=>this.onFormulaBlur(),
+      change:value=>this.onFormulaInput(value),invalid:()=>this.invalid(),valid:value=>this.valid(value)
+    });
 
     // 3. Grid View Area
     this.gridContainerEl = this.contentEl.createDiv({ cls: "sheet-grid-container" });
@@ -367,7 +383,9 @@ export class SpreadsheetView
 
   private updateFormulaBar(): void {
     const cell = this.currentSheet.cells[cellKey(this.grid.activeCell.row, this.grid.activeCell.col)];
+    if(this.tools?.editing)return;
     this.formulaBar.update(this.grid.activeCell, cell);
+    this.tools?.update(!!cell?.cached);
   }
 
   // --- FORMULA BAR DELEGATE ---
@@ -379,17 +397,41 @@ export class SpreadsheetView
 
   private formulaDraft?: { row: number; col: number; value: string };
 
+  private writable():boolean {
+    return !this.readOnly||this.feedback.warn(t('hfReadOnly',this.currentSheet.name,this.xlsxDoc?.getReadOnlyReasons()[0]??''));
+  }
+  canEdit(row=this.grid.activeCell.row,col=this.grid.activeCell.col,r2=row,c2=col):boolean {
+    if(!this.writable())return false;
+    const area=locked(this.currentSheet,row,col,r2,c2);
+    return !area||this.feedback.warn(t('hfLocked',`${this.currentSheet.name}!${area}`));
+  }
+  valid(text:string):boolean {
+    if(this.isCsv||!text.startsWith('='))return true;
+    return !incomplete(text)&&(this.xlsxDoc?.formulas?.valid(text)??true);
+  }
+  invalid():false {
+    const a=this.formulaDraft??this.grid.activeCell;
+    return this.feedback.warn(t('hfInvalid',coordToA1(a.row,a.col)));
+  }
+  startFormula(text:string):boolean {
+    if(!this.tools)return false;
+    this.tools.insert(text);return true;
+  }
   onFormulaInput(value: string): void {
-    if (!this.readOnly) this.formulaDraft = { ...this.grid.activeCell, value };
+    if(!this.formulaDraft&&!this.canEdit()){this.updateFormulaBar();return;}
+    this.tools?.begin();
+    this.formulaDraft = { ...(this.formulaDraft??this.grid.activeCell), value };
   }
 
   onFormulaBlur(): void {
     const draft = this.formulaDraft;
     this.formulaDraft = undefined;
+    this.tools?.finish();
     if (draft) this.onCellEditFinished(draft.row, draft.col, draft.value);
   }
 
   onFormulaEnter(): void {
+    if(this.formulaDraft&&!this.valid(this.formulaDraft.value)){this.invalid();return;}
     this.onFormulaBlur();
     this.grid.selectCell(this.grid.activeCell.row + 1, this.grid.activeCell.col, this.currentSheet);
     this.updateFormulaBar();
@@ -400,24 +442,25 @@ export class SpreadsheetView
 
   onSelectSheet(index: number): void {
     if (!this.workbook) return;
-    if (this.isCsv && index !== 0) return;
-    this.onFormulaBlur();
+    if (this.isCsv && index !== 0) {this.feedback.warn(t("hfCsv",this.currentSheet.name));return;}
+    if(!this.tools?.picking)this.onFormulaBlur();
     this.workbook.activeSheetIndex = index;
     this.renderGrid();
     this.renderTabs();
   }
 
   onRenameSheet(): void {
-    if (!this.readOnly && !this.isCsv) new Notice("Sheet renaming is disabled to protect formulas and named ranges.");
+    if(this.writable())this.feedback.warn(t("hfRename",this.currentSheet.name));
   }
 
   onAddSheet(): void {
-    if (this.readOnly) return;
+    if (!this.writable()) return;
     if (this.isCsv) {
-      new Notice("CSV and TSV files contain a single sheet and cannot add new sheets.");
+      this.feedback.warn(t("hfCsv",this.currentSheet.name));
       return;
     }
     if (!this.workbook) return;
+    this.onFormulaBlur();
     let newIdx = this.workbook.sheets.length + 1;
     const names = new Set(this.workbook.sheets.map(s => s.name.toLowerCase()));
     while (names.has(`sheet${newIdx}`)) newIdx++;
@@ -432,6 +475,7 @@ export class SpreadsheetView
       rowHeights: {},
     });
     this.workbook.activeSheetIndex = this.workbook.sheets.length - 1;
+    this.xlsxDoc?.formulas?.addSheet(this.currentSheet);
     this.renderGrid();
     this.renderTabs();
     this.scheduleSave();
@@ -444,20 +488,19 @@ export class SpreadsheetView
   }
 
   onCellEditFinished(row: number, col: number, rawValue: string): void {
-    if (this.readOnly) return;
+    if (!this.canEdit(row,col)) return;
     const sheet = this.currentSheet;
     const key = cellKey(row, col);
     if (rawValue === cellEditText(sheet.cells[key])) return;
     if (this.workbook) this.history.capture(this.workbook, "cells", [key]);
     applyEditedValue(sheet, key, rawValue, this.isCsv);
 
-    evaluateSheetFormulas(sheet, this.workbook ?? undefined);
-    this.renderGrid();
+    this.refreshValues([key]);
     this.scheduleSave();
   }
 
   onColumnResized(colIdx: number, newWidth: number): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     this.history.capture(this.workbook, "colWidths", [String(colIdx)]);
     this.currentSheet.colWidths[colIdx] = newWidth;
     this.renderGrid();
@@ -465,7 +508,7 @@ export class SpreadsheetView
   }
 
   onRowResized(rowIdx: number, newHeight: number): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     this.history.capture(this.workbook, "rowHeights", [String(rowIdx)]);
     this.currentSheet.rowHeights[rowIdx] = newHeight;
     this.renderGrid();
@@ -474,10 +517,22 @@ export class SpreadsheetView
 
   // --- ACTIONS & TOOLBAR DELEGATE ---
 
+  private refreshValues(keys:string[]):void {
+    const dirty=this.xlsxDoc?.formulas?.sync(this.currentSheet,keys);
+    if(!dirty){this.changed(keys);this.renderGrid();return;}
+    this.grid.refreshValues(this.currentSheet,dirty);
+    this.updateFormulaBar();
+  }
+  private changed(keys?:string[]):void {
+    if(this.isCsv){evaluateSheetFormulas(this.currentSheet,this.workbook??undefined);return;}
+    if(keys)this.xlsxDoc?.formulas?.sync(this.currentSheet,keys);
+    else this.xlsxDoc?.formulas?.rebuild();
+  }
   onUndo(): void {
-    if (this.readOnly) return;
+    if (!this.writable()) return;
     if (!this.workbook) return;
     if (this.history.undo(this.workbook)) {
+      this.changed(this.history.restored);
       this.renderGrid();
       this.renderTabs();
       this.scheduleSave();
@@ -485,9 +540,10 @@ export class SpreadsheetView
   }
 
   onRedo(): void {
-    if (this.readOnly) return;
+    if (!this.writable()) return;
     if (!this.workbook) return;
     if (this.history.redo(this.workbook)) {
+      this.changed(this.history.restored);
       this.renderGrid();
       this.renderTabs();
       this.scheduleSave();
@@ -518,9 +574,9 @@ export class SpreadsheetView
   }
 
   private editStyles(change: (style: CellStyle, value: unknown) => CellStyle): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     const { startRow, endRow, startCol, endCol } = this.grid.selectionRange;
-    if (this.tooLarge(startRow, endRow, startCol, endCol)) return;
+    if (!this.canEdit(startRow,startCol,endRow,endCol)||this.tooLarge(startRow, endRow, startCol, endCol)) return;
     const keys: string[] = [];
     for (let r = Math.min(startRow, endRow); r <= Math.max(startRow, endRow); r++) {
       for (let c = Math.min(startCol, endCol); c <= Math.max(startCol, endCol); c++) keys.push(cellKey(r, c));
@@ -538,7 +594,7 @@ export class SpreadsheetView
 
   private tooLarge(r0: number, r1: number, c0: number, c1: number): boolean {
     if ((Math.abs(r1 - r0) + 1) * (Math.abs(c1 - c0) + 1) <= 250000) return false;
-    new Notice("Select at most 250,000 cells for this operation.");
+    this.feedback.warn(t("hfLimit"));
     return true;
   }
 
@@ -563,13 +619,14 @@ export class SpreadsheetView
   }
 
   onClear(): void {
-    if (this.readOnly) return;
+    if (!this.writable()) return;
     const sheet = this.currentSheet;
     const minR = Math.min(this.grid.selectionRange.startRow, this.grid.selectionRange.endRow);
     const maxR = Math.max(this.grid.selectionRange.startRow, this.grid.selectionRange.endRow);
     const minC = Math.min(this.grid.selectionRange.startCol, this.grid.selectionRange.endCol);
     const maxC = Math.max(this.grid.selectionRange.startCol, this.grid.selectionRange.endCol);
 
+    if(!this.canEdit(minR,minC,maxR,maxC))return;
     const keys = Object.keys(sheet.cells).filter(key => {
       const [r, c] = key.split(",").map(Number);
       return r >= minR && r <= maxR && c >= minC && c <= maxC;
@@ -577,7 +634,7 @@ export class SpreadsheetView
     if (!keys.length || !this.workbook) return;
     this.history.capture(this.workbook, "cells", keys);
     for (const key of keys) delete sheet.cells[key];
-    evaluateSheetFormulas(sheet, this.workbook ?? undefined);
+    this.changed(keys);
     this.renderGrid();
     this.scheduleSave();
   }
@@ -607,7 +664,7 @@ export class SpreadsheetView
 
   async onPaste(): Promise<void> {
     this.onFormulaBlur();
-    if (this.readOnly) return;
+    if (!this.writable()) return;
     try {
       const sheet = this.currentSheet;
       const startR = this.grid.activeCell.row;
@@ -620,9 +677,10 @@ export class SpreadsheetView
 
       if (!this.workbook) return;
       if (lines.reduce((n, line) => n + line.length, 0) > 250000) {
-        new Notice("Paste at most 250,000 cells at once.");
+        this.feedback.warn(t("hfLimit"));
         return;
       }
+      if(lines.some((line,r)=>!this.canEdit(startR+r,startC,startR+r,startC+line.length-1)))return;
       const keys = lines.flatMap((line, r) => line.map((_, c) => cellKey(startR + r, startC + c)));
       this.history.capture(this.workbook, "cells", keys);
       for (let r = 0; r < lines.length; r++) {
@@ -635,22 +693,34 @@ export class SpreadsheetView
         }
       }
 
-      evaluateSheetFormulas(sheet, this.workbook ?? undefined);
-      this.renderGrid();
+      this.refreshValues(keys);
       this.scheduleSave();
     } catch (err) {
-      console.warn("Clipboard paste error:", err);
+      this.feedback.warn(t("hfClipboard"));
     }
   }
 
-  private blockUnsafeXlsxStructureEdit(): void {
-    new Notice(
-      "Inserting or deleting rows/columns in XLSX is disabled in this release because formulas and references cannot be migrated safely."
-    );
+  private shift(axis:Shift['axis'],delta:1|-1,index=this.workbook?.activeSheetIndex??0):void {
+    const book=this.workbook;if(!book||!this.xlsxDoc||!this.writable())return;
+    this.onFormulaBlur();
+    const sheet=book.sheets[index];
+    const op:Shift={axis,delta,id:sheet.id,at:axis==='sheet'?index:this.grid.activeCell[axis]+(delta===1?1:0)};
+    if(axis==='sheet'&&!book.sheets.some(s=>s!==sheet&&this.xlsxDoc!.visible(s.id))){this.feedback.warn(t('hfLast',sheet.name));return;}
+    const reason=this.xlsxDoc.checkShift(op);
+    if(reason){this.feedback.warn(reason);return;}
+    this.history.capture(book);
+    restructure(book,op);
+    if(!this.xlsxDoc.visible(this.currentSheet.id))book.activeSheetIndex=book.sheets.findIndex(s=>this.xlsxDoc!.visible(s.id));
+    this.xlsxDoc.formulas?.shift(op,index);this.renderGrid();this.renderTabs();this.scheduleSave();
+  }
+  onDeleteSheet(index:number):void {
+    const book=this.workbook,sheet=book?.sheets[index];if(!book||!sheet||!this.writable())return;
+    if(this.isCsv||!book.sheets.some(s=>s!==sheet&&this.xlsxDoc?.visible(s.id))){this.feedback.warn(t('hfLast',sheet.name));return;}
+    confirmDelete(this.app,sheet.name,()=>{if(this.workbook===book&&book.sheets[index]===sheet)this.shift('sheet',-1,index);});
   }
 
   onInsertRow(): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     if (this.isCsv) {
       const targetR = this.grid.activeCell.row + 1;
       this.history.capture(this.workbook);
@@ -659,11 +729,11 @@ export class SpreadsheetView
       this.scheduleSave();
       return;
     }
-    this.blockUnsafeXlsxStructureEdit();
+    this.shift('row',1);
   }
 
   onInsertColumn(): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     if (this.isCsv) {
       const targetC = this.grid.activeCell.col + 1;
       this.history.capture(this.workbook);
@@ -672,11 +742,11 @@ export class SpreadsheetView
       this.scheduleSave();
       return;
     }
-    this.blockUnsafeXlsxStructureEdit();
+    this.shift('col',1);
   }
 
   onDeleteRow(): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     if (this.isCsv) {
       const targetR = this.grid.activeCell.row;
       this.history.capture(this.workbook);
@@ -685,11 +755,11 @@ export class SpreadsheetView
       this.scheduleSave();
       return;
     }
-    this.blockUnsafeXlsxStructureEdit();
+    this.shift('row',-1);
   }
 
   onDeleteColumn(): void {
-    if (this.readOnly || !this.workbook) return;
+    if (!this.writable() || !this.workbook) return;
     if (this.isCsv) {
       const targetC = this.grid.activeCell.col;
       this.history.capture(this.workbook);
@@ -698,12 +768,14 @@ export class SpreadsheetView
       this.scheduleSave();
       return;
     }
-    this.blockUnsafeXlsxStructureEdit();
+    this.shift('col',-1);
   }
 
   onInsertFunction(fn: string): void {
-    if (this.readOnly) return;
+    if (!this.writable()) return;
+    if(!this.canEdit())return;
     const formula = `=${fn}()`;
+    if(this.tools){this.tools.insert(formula,formula.length-1);return;}
     this.formulaBar.setFormulaValue(formula);
     this.onFormulaInput(formula);
     this.formulaBar.focusFormulaInput();
@@ -771,6 +843,7 @@ export class SpreadsheetView
         if (!this.xlsxDoc) this.xlsxDoc = XlsxDocument.createEmpty();
         const bytes = await this.xlsxDoc.save(workbook);
         await this.session.write(this.app.vault, file, bytes, revision);
+        this.xlsxDoc.commitSave();
       }
       if (revision === this.editRevision) {
         this.dirty = false;

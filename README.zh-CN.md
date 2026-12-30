@@ -135,7 +135,9 @@ npm run verify && npm run build
 ## 限制、隐私与许可证
 
 - **仅桌面端**（`isDesktopOnly: true`，最低 App 版本 `1.13.0`）：编辑器依赖桌面端 ProseMirror/DOM 与 Node 能力。
-- **1.0.0 数据安全限制**：XLSX 暂禁用工作表重命名和行列插入、删除（普通单元格与公式编辑保存不受影响），因为跨表引用尚不能安全迁移；CSV/TSV 保持单 Sheet，支持插入/删除行列。含分栏符的 DOCX 以只读方式打开。
+- **XLSX 公式**。双击单元格或按 F2 可直接编辑原公式，即使结果显示为 `#NAME?`。单元格与顶部公式栏实时同步，函数提示跟随正在输入的位置。输入 `=` 或点击 **fx** 搜索函数、工作簿名称和工作表名称。在 `=`、运算符或左括号后，可在本表或跨表点选单元格、拖选区域。再次点选可替换引用，Shift 点选可扩选，Ctrl/Cmd 点选可追加参数。选取后按 Enter 可自动补齐末尾右括号。F4 切换绝对引用，Enter 提交，Esc 返回原单元格。细小角标表示该单元格使用可能过期的 Excel 缓存，选中后可查看提示。编辑公式会替换原缓存。
+- **编辑保护**。常规共享公式可编辑，锁定的数组区域允许选中和复制。增删行列和工作表前会检查引用和对象，无法安全迁移时会说明原因。工作表重命名仍禁用。CSV/TSV 保持单 Sheet，含分栏符的 DOCX 以只读方式打开。
+- **浏览器测试**。构建后执行 `npm run test:browser`，必要时通过 `CHROME_PATH` 指定本地 Chromium 路径。测试在模拟 Obsidian 宿主中运行真实表格界面。
 - **Office 文件保存**。DOCX、XLSX、PPTX、CSV 和 TSV 标签页写入前会比对磁盘版本。如果其他标签页或应用已保存修改，插件会保留磁盘版本。关闭或切换文件时会重试保存，仍未写入的编辑会另存为同目录下的 `文件名.recovery-时间戳.扩展名`，请手动比对两个版本。如果恢复副本也写入失败，请保持应用开启，恢复写入权限或释放磁盘空间后重试。
 - **大型表格**。网格按可见行列渲染，文字被截断时可调高行高。复制、粘贴和格式调整每次最多处理 25 万个单元格。撤销和重做各保留最多 50 条记录，并设有内存上限。过大的结构操作可能清空撤销历史。CSV 和 TSV 只保存文本数据，调整小数位数仅影响显示。
 - **内嵌刷新**。文件修改后自动刷新对应预览。只有在插件实际接管 PDF 扩展名时，才会接管 PDF 内嵌。
@@ -149,4 +151,4 @@ npm run verify && npm run build
   - `npm test` — 基于真实构建产物 `main.js` 的 Node 测试套件：片段解析与深链接、内嵌生命周期/并发/移除回收、OOXML/CSV 往返保真与只读保护、保存队列竞态、公式与日期语义、跨表公式、生命周期与卸载、旧版配置迁移、扩展名冲突以及产物/CSS/许可审计。
   - `npm run build` — 生产构建 `main.js` 与合并后的 `styles.css`。
   - `npm run preflight` — 社区审核预检门禁（`scripts/preflight.mjs`）；发版 bump 尚未 commit 时可加 `--skip-git-clean`。
-- **许可证：GPL-3.0-or-later**（全文见 `LICENSE`）。Office Suite 采用 GPL-3.0-or-later，Omni Office 作为组合作品以同一许可证分发。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`；`THIRD_PARTY_LICENSES.md`（由 `npm run licenses` 从构建 metafile 生成）收录全部打包库的完整许可证文本，并随每个 GitHub Release 附件分发。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。
+- **许可证：GPL-3.0-only**（全文见 `LICENSE`）。组合构建包含 HyperFormula 3.5.0（GPL-3.0-only）及 Office Suite（GPL-3.0-or-later）。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`；`THIRD_PARTY_LICENSES.md`（由 `npm run licenses` 从构建 metafile 生成）收录全部打包库的完整许可证文本，并随每个 GitHub Release 附件分发。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。

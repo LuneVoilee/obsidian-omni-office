@@ -1,7 +1,7 @@
 # Third-Party Notices — Omni Office
 
 Omni Office as a whole is distributed under the **GNU General Public License,
-version 3 or later (GPL-3.0-or-later)** — see the root `LICENSE` file.
+version 3 only (GPL-3.0-only)** — see the root `LICENSE` file.
 This file records the third-party components, their licenses, and the
 attributions that must travel with redistributed builds.
 
@@ -87,6 +87,10 @@ complete license text from its package; that file (plus this notice and
 | --- | --- |
 | `@pdf-lib/standard-fonts` | MIT |
 | `@pdf-lib/upng` | MIT |
+| `hyperformula@3.5.0` | GPL-3.0-only |
+| `chevrotain` | Apache-2.0 |
+| `regexp-to-ast` | MIT |
+| `tiny-emitter` | MIT |
 | `jszip` | MIT OR GPL-3.0-or-later |
 | `orderedmap` | MIT |
 | `pako` | MIT AND Zlib |
@@ -104,13 +108,22 @@ complete license text from its package; that file (plus this notice and
 | `tslib` | 0BSD |
 | `w3c-keyname` | MIT |
 
+HyperFormula 3.5.0 (copyright HANDSONCODE sp. z o. o.) provides XLSX formula
+calculation under the GPLv3 option. Its upstream source is available at
+<https://github.com/handsontable/hyperformula>. The compatibility layer in
+`src/formula/` is shipped with this project. Office Suite and previously
+published source retain their original licenses.
+
+HyperFormula includes bessel.js (Copyright 2013-present SheetJS LLC, Apache-2.0)
+for Bessel functions. Its original source notice is in `THIRD_PARTY_LICENSES.md`.
+
 The embedded Adobe CMap `.bcmap` tables in `src/pdf/cmaps.ts` are reproduced
 in the same generated file together with the Adobe CMap Resources license, and
 the Office Suite engine's GPL-3.0-or-later text is the repository root
 `LICENSE` / `vendor/office-suite/LICENSE`.
 
 Build- and test-time only tools (not redistributed in `main.js`):
-`typescript` (Apache-2.0), `esbuild` (MIT), `eslint` and plugins (MIT),
+`playwright-core` (Apache-2.0), `typescript` (Apache-2.0), `esbuild` (MIT), `eslint` and plugins (MIT),
 `@xmldom/xmldom` (MIT), `obsidian` typings (MIT), `pdfjs-dist` (Apache-2.0;
 used as a reference test fixture only).
 
@@ -122,6 +135,6 @@ npm package is a type declaration dependency only.
 
 ## 6. Full source availability
 
-Because Omni Office and its embedded engine are GPL-3.0-or-later, any published
+Under GPL version 3, any published
 build must be accompanied by the complete corresponding source (this repository,
 including the `vendor/office-suite/` subtree) and these notices.
