@@ -88,7 +88,6 @@ export class SelectionGrid extends SpreadsheetGrid {
     const { startRow, startCol, endRow, endCol } = this.selectionRange;
     const top = Math.min(startRow, endRow), bottom = Math.max(startRow, endRow);
     const left = Math.min(startCol, endCol), right = Math.max(startCol, endCol);
-    table.classList.toggle("omni-range", top !== bottom || left !== right);
     for (const header of Array.from(table.querySelectorAll(".sheet-row-header,.sheet-col-header"))) {
       const row = header.classList.contains("sheet-row-header");
       const i = headerIndex(header, row ? "row" : "col");

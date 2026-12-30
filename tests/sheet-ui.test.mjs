@@ -77,7 +77,7 @@ try {
     errors.push(e.message);
     console.error(e.message);
   });
-  await page.setContent(`<style>body {margin:0;--interactive-accent:blue;--background-primary:white;--background-secondary:#eee;--text-normal:black} .sheet-editor-root {height:420px}</style>
+  await page.setContent(`<style>body {margin:0;--background-modifier-border:#aaa;--interactive-accent:blue;--background-primary:white;--background-secondary:#eee;--text-normal:black} .sheet-editor-root {height:420px}</style>
     <div class="view-header"><div class="view-actions"></div></div>`);
   await page.addStyleTag({ path: "styles.css" });
   await page.addScriptTag({ content: source.outputFiles[0].text });
@@ -99,10 +99,37 @@ try {
     el.style.setProperty("--omni-cell-color", "white");
   });
   assert.deepEqual(await active.evaluate(el => {
-    const css=getComputedStyle(el);return [css.backgroundColor,css.backgroundImage,css.color,css.outlineWidth];
-  }), ["rgb(17, 34, 51)","none","rgb(255, 255, 255)","2px"]);
+    const css=getComputedStyle(el);return [css.backgroundColor,css.backgroundImage,css.color,css.outlineStyle];
+  }), ["rgb(17, 34, 51)","none","rgb(255, 255, 255)","none"]);
   const cell = (r,c) => get(`.sheet-editor-root td[data-row="${r}"][data-col="${c}"]`);
   const range = () => page.evaluate(() => view.grid.selectionRange);
+  // Sample the painted pixels, including grid seams and the adjacent header strips.
+  async function checkFrame(last) {
+    const first = await cell(0,0).boundingBox(), end = await last.boundingBox();
+    const x = Math.round(first.x)-4, y = Math.round(first.y)-4;
+    const width = Math.ceil(end.x + end.width)-x+4, height = Math.ceil(end.y + end.height)-y+4;
+    const png = await page.screenshot({clip: {x, y, width, height}});
+    const mismatch = await page.evaluate(async base64 => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      const w = canvas.width = image.width, h = canvas.height = image.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image,0,0);
+      const pixels = ctx.getImageData(0,0,w,h).data;
+      for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+        const depth = Math.min(x,y,w-1-x,h-1-y)-4;
+        if (depth > 2 || (x >= w-12 && y >= h-12)) continue; // Fill handle
+        const i = (y*w+x)*4;
+        const blue = pixels[i] === 0 && pixels[i+1] === 0 && pixels[i+2] === 255;
+        if (blue !== (depth === 0 || depth === 1)) return {x,y,depth,blue};
+      }
+      return null;
+    }, png.toString("base64"));
+    assert.equal(mismatch, null);
+  }
+  await checkFrame(cell(0,0));
   await cell(2,2).hover();
   await page.mouse.down();
   await cell(0,0).hover();
@@ -111,6 +138,7 @@ try {
   assert.equal(await cell(0,0).evaluate(el => getComputedStyle(el,"::before").borderTopWidth), "2px");
   assert.equal(await active.evaluate(el => getComputedStyle(el).outlineStyle), "none");
   assert.equal(await get(".omni-selected-header").count(), 6);
+  await checkFrame(cell(2,2));
   await page.mouse.up();
   await get(".sheet-row-header").nth(1).hover();
   await page.mouse.down();
