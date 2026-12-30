@@ -1,3 +1,5 @@
+import { SheetToolbar, SheetTabs, headerActions } from "./core/sheet-editor";
+import { mountGridChrome } from "./core/sheet-ui";
 import type { TFile, WorkspaceLeaf } from "obsidian";
 import { DocxView, VIEW_TYPE_DOCX } from "../vendor/office-suite/src/presentation/docx/docx-view";
 import { VIEW_TYPE_SHEET } from "../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-view";
@@ -52,35 +54,57 @@ export class OmniDocxView extends DocxView implements HostedEditorView {
 }
 
 export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements HostedEditorView {
-  private readonly host: OmniOfficePlugin;
-  private ready = false;
+  private readonly controls: SheetToolbar;
+  private readonly sheetTabs: SheetTabs;
 
-  constructor(leaf: WorkspaceLeaf, host: OmniOfficePlugin) {
+  constructor(leaf: WorkspaceLeaf, private readonly host: OmniOfficePlugin) {
     super(leaf);
-    this.host = host;
-    this.paperTheme = host.settings.appearance.defaultPaper === "dark" ? "dark" : "light";
+    // Use the engine's existing delegates, including on conflict recovery rebuilds.
+    this.controls = new SheetToolbar(this.contentEl, host);
+    this.sheetTabs = new SheetTabs(this.app);
+    mountGridChrome({ mode: "editor", install: () => {
+      this["toolbar"] = this.controls;
+      this["tabs"] = this.sheetTabs;
+    } });
+    this.registerEvent(this.app.workspace.on("css-change", () => {
+      if (this.workbook && host.settings.appearance.sheetFollowTheme) this.applyHostAppearance();
+    }));
   }
 
   async onLoadFile(file: TFile): Promise<void> {
     await super.onLoadFile(file);
-    this.ready = true;
-    this.host.decorateEditorView(this, "sheet");
+    if (this.workbook) this.onSheetRestored();
+  }
+
+  private disposeControls() {
+    this.controls.dispose();
+    this.sheetTabs.dispose();
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
-    this.ready = false;
-    await super.onUnloadFile(file);
+    try { await super.onUnloadFile(file); } finally { this.disposeControls(); }
   }
 
-  setTheme(theme: "light" | "dark"): void {
-    super.setTheme(theme);
-    if (this.ready) this.host.onViewPaperToggle(this, theme);
+  async onClose(): Promise<void> {
+    try { await super.onClose(); } finally { this.disposeControls(); }
+  }
+
+  protected override onSheetRestored(): void {
+    this.applyHostAppearance();
+    const grid = this["gridContainerEl"];
+    if (grid && !this.readOnly) headerActions(grid, this, (axis, index) => {
+      this.onAddressEnter({ ...this["grid"].activeCell, [axis]: index });
+    });
   }
 
   applyHostAppearance(): void {
-    const paper = this.host.settings.appearance.defaultPaper;
+    const { sheetFollowTheme, defaultPaper } = this.host.settings.appearance;
+    const dark = this.contentEl.ownerDocument.body.classList.contains("theme-dark");
+    const paper = sheetFollowTheme ? (dark ? "dark" : "light") : defaultPaper;
     super.setTheme(paper === "dark" ? "dark" : "light");
     this.host.decorateEditorView(this, "sheet");
+    this.contentEl.dataset.omniPaper = paper;
+    this.contentEl.dataset.omniFollow = sheetFollowTheme ? "on" : "off";
   }
 }
 

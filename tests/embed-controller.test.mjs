@@ -103,8 +103,8 @@ test("controller claims an Office embed lazily and renders a read-only tsv table
   assert.equal(root.dataset.omniSkin, "compact-flat");
   assert.equal(root.dataset.omniSurface, "embed");
   assert.equal(root.dataset.omniTableStyle, "spreadsheet");
-  assert.equal(root.querySelector(".omni-embed-header-title").textContent, "data.tsv");
-  assert.ok(root.querySelector(".omni-embed-badge").textContent.includes("A1:B2"));
+  assert.equal(root.querySelector(".omni-embed-header"), null);
+  assert.ok(root.dataset.omniFragment.includes("A1:B2"));
   assert.ok(root.querySelector(".omni-embed-loading"), "shows loading before intersection");
   assert.equal(root.querySelector("table"), null, "no table rendered before intersecting");
 
@@ -114,6 +114,12 @@ test("controller claims an Office embed lazily and renders a read-only tsv table
   assert.equal(root.dataset.omniState, "ready");
   const table = root.querySelector("table");
   assert.ok(table, "table rendered after intersection");
+  assert.equal(table.querySelector("th"), null);
+  assert.equal(root.querySelector(".omni-embed-sheet-tabs"), null);
+  assert.equal(root.querySelector(".omni-sheet-capsule").parentNode, root);
+  assert.equal(root.querySelectorAll(".omni-sheet-button").length, 3);
+  assert.equal(root.querySelector(".sheet-toolbar"), null);
+  assert.equal(root.querySelector(".sheet-formula-bar"), null);
   assert.equal(table.classList.contains("omni-table"), true);
   const cells = root.querySelectorAll("td.sheet-cell");
   assert.equal(cells.length, 4, "A1:B2 window renders 2x2 cells");

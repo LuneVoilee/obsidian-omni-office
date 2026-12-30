@@ -164,7 +164,7 @@ export default class OmniOfficePlugin extends Plugin {
     applyTabAppearance(el, this.settings);
     el.setAttribute("data-omni-editor-kind", kind);
     const toolbar = el.querySelector<HTMLElement>(TOOLBAR_SELECTORS[kind]);
-    if (toolbar && !toolbar.querySelector(".omni-appearance-btn")) {
+    if (kind !== "sheet" && toolbar && !toolbar.querySelector(".omni-appearance-btn")) {
       createAppearanceButton(this, "tab", toolbar);
     }
     if (kind === "sheet") this.updateSheetOverrideHint(el);
@@ -184,7 +184,7 @@ export default class OmniOfficePlugin extends Plugin {
       return;
     }
     if (existing) return;
-    const fillBtn = toolbar.querySelector<HTMLElement>('button[title="Fill color"]');
+    const fillBtn = toolbar.querySelector<HTMLElement>('[data-omni-fill]');
     const anchor = fillBtn?.closest<HTMLElement>(".docx-toolbar-color-wrap") ?? fillBtn;
     if (!anchor) return;
     const hint = document.createElement("span");

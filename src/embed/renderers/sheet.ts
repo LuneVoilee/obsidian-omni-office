@@ -1,3 +1,6 @@
+import { showAppearanceMenu } from "../../core/appearance";
+import { embedDirectory, mountGridChrome, sheetButton, sheetMenu } from "../../core/sheet-ui";
+import { openFileExternally } from "../../core/util";
 import {
   cellKey,
   parseCSV,
@@ -271,11 +274,37 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
 
   let activeIndex = findSheet(workbook, fragmentSheetName(ctx.fragment)).index;
 
+  let showAxes = false;
+  let showName = false;
+  const capsule = ctx.root.createDiv({ cls: "omni-sheet-capsule" });
+  const stage = ctx.stage;
+  const updateFade = () => {
+    ctx.root.classList.toggle("omni-more-rows", stage.scrollTop + stage.clientHeight < stage.scrollHeight - 1);
+  };
+  const observer = new ResizeObserver(updateFade);
+  let idle: number | undefined;
+  stage.onscroll = () => {
+    updateFade();
+    stage.classList.add("is-scrolling");
+    window.clearTimeout(idle);
+    idle = window.setTimeout(() => stage.classList.remove("is-scrolling"), 600);
+  };
+  ctx.registerDispose(() => {
+    observer.disconnect();
+    stage.onscroll = null;
+    window.clearTimeout(idle);
+    capsule.remove();
+  });
+
   const renderInto = (): void => {
     if (ctx.isStale()) return;
     const book = wb;
     if (!book) return;
-    ctx.stage.replaceChildren();
+    observer.disconnect();
+    observer.observe(stage);
+    stage.replaceChildren();
+    capsule.replaceChildren();
+    const { axes } = mountGridChrome({ mode: "embed", showAxes });
     const sheet = book.sheets[activeIndex] ?? book.sheets[0];
     if (!sheet) {
       ctx.stage.appendChild(createNote(t("embedSheetNoData")));
@@ -304,24 +333,30 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         (s) => s.name.trim().toLowerCase() === requestedSheet.trim().toLowerCase(),
       );
 
-    // Lightweight sheet switcher for multi-sheet workbooks.
-    if (book.sheets.length > 1) {
-      const tabs = document.createElement("div");
-      tabs.className = "omni-embed-sheet-tabs";
-      book.sheets.forEach((s, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `omni-embed-sheet-tab${idx === activeIndex ? " is-active" : ""}`;
-        btn.textContent = s.name;
-        btn.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          activeIndex = idx;
-          renderInto();
-        });
-        tabs.appendChild(btn);
-      });
-      ctx.stage.appendChild(tabs);
+    const target: ParsedFragment = fragmentApplies && ctx.fragment?.type === "sheetRange"
+      ? { ...ctx.fragment, sheet: sheet.name }
+      : { type: "sheet", name: sheet.name, raw: sheet.name };
+    const open = () => void openOfficeFile(ctx.plugin, ctx.file, target);
+    embedDirectory(capsule, book.sheets.map(s => s.name), activeIndex, index => {
+      activeIndex = index;
+      renderInto();
+      stage.scrollTo(0, 0);
+    });
+    sheetButton(capsule, "file-output", t("embedOpenInTab"), open);
+    sheetButton(capsule, "more-horizontal", t("sheetMore"), event => sheetMenu(event, menu => {
+      menu.addItem(item => item.setTitle(t("embedOpenExternally")).setIcon("external-link")
+        .onClick(() => openFileExternally(ctx.plugin.app, ctx.file)));
+      menu.addItem(item => item.setTitle(t("appearanceMenuButton")).setIcon("palette")
+        .onClick(() => showAppearanceMenu({ host: ctx.plugin, surface: "embed", event })));
+      menu.addItem(item => item.setTitle(t("sheetSource")).setChecked(showName)
+        .onClick(() => { showName = !showName; renderInto(); }));
+      menu.addItem(item => item.setTitle(t("sheetAxes")).setChecked(showAxes)
+        .onClick(() => { showAxes = !showAxes; renderInto(); }));
+    }));
+    if (showName) {
+      const source = createNote([ctx.file.name, ctx.fragment?.raw].filter(Boolean).join(" · "));
+      source.classList.add("omni-sheet-source");
+      stage.appendChild(source);
     }
 
     if (missingSheet && requestedSheet) {
@@ -337,51 +372,59 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const table = document.createElement("table");
     table.className = "sheet-table omni-table omni-embed-table";
 
-    const rowHeaderWidth = 44;
+    const rowHeaderWidth = axes ? 44 : 0;
+    const widths: Record<number, number> = {};
     let tableWidth = rowHeaderWidth;
     for (let c = window.c0; c <= window.c1; c++) {
-      tableWidth += sheet.colWidths[c] || 85;
+      const title = cellText(sheet.cells[cellKey(window.r0, c)]);
+      const units = Array.from(title.slice(0, 48)).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+      widths[c] = Math.min(280, Math.max(80, sheet.colWidths[c] || 85, units * 7 + 20));
+      tableWidth += widths[c];
     }
     // Sizes travel as custom properties so density/compact CSS can rescale
     // rows and columns without fighting inline layout values.
     table.style.setProperty("--omni-table-w", `${tableWidth}px`);
 
     const colgroup = document.createElement("colgroup");
-    const cornerCol = document.createElement("col");
-    cornerCol.style.setProperty("--omni-col-w", `${rowHeaderWidth}px`);
-    colgroup.appendChild(cornerCol);
+    if (axes) {
+      const cornerCol = document.createElement("col");
+      cornerCol.style.setProperty("--omni-col-w", `${rowHeaderWidth}px`);
+      colgroup.appendChild(cornerCol);
+    }
     for (let c = window.c0; c <= window.c1; c++) {
       const col = document.createElement("col");
-      col.style.setProperty("--omni-col-w", `${sheet.colWidths[c] || 85}px`);
+      col.style.setProperty("--omni-col-w", `${widths[c]}px`);
       colgroup.appendChild(col);
     }
     table.appendChild(colgroup);
 
-    const thead = document.createElement("thead");
-    const headRow = document.createElement("tr");
-    const corner = document.createElement("th");
-    corner.className = "sheet-corner-header";
-    headRow.appendChild(corner);
-    for (let c = window.c0; c <= window.c1; c++) {
-      const th = document.createElement("th");
-      th.className = "sheet-col-header";
-      th.textContent = columnLetter(c);
-      headRow.appendChild(th);
+    if (axes) {
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      const corner = document.createElement("th");
+      corner.className = "sheet-corner-header";
+      headRow.appendChild(corner);
+      for (let c = window.c0; c <= window.c1; c++) {
+        const th = document.createElement("th");
+        th.className = "sheet-col-header";
+        th.textContent = columnLetter(c);
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+      table.appendChild(thead);
     }
-    thead.appendChild(headRow);
-    table.appendChild(thead);
-
     const layout = computeWindowMerges(sheet.merges, window.r0, window.c0, window.r1, window.c1);
     const tbody = document.createElement("tbody");
     for (let r = window.r0; r <= window.r1; r++) {
       const tr = document.createElement("tr");
       const height = sheet.rowHeights[r] || 24;
       tr.style.setProperty("--omni-row-h", `${height}px`);
-      const rowHead = document.createElement("th");
-      rowHead.className = "sheet-row-header";
-      rowHead.textContent = String(r + 1);
-      tr.appendChild(rowHead);
-
+      if (axes) {
+        const rowHead = document.createElement("th");
+        rowHead.className = "sheet-row-header";
+        rowHead.textContent = String(r + 1);
+        tr.appendChild(rowHead);
+      }
       for (let c = window.c0; c <= window.c1; c++) {
         const key = `${r},${c}`;
         if (layout.covered.has(key)) continue;
@@ -389,7 +432,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         td.className = "sheet-cell";
         td.dataset.row = String(r);
         td.dataset.col = String(c);
-        td.style.setProperty("--omni-col-w", `${sheet.colWidths[c] || 85}px`);
+        td.style.setProperty("--omni-col-w", `${widths[c]}px`);
         const span = layout.spans.get(key);
         if (span) {
           if (span.colSpan > 1) td.colSpan = span.colSpan;
@@ -398,6 +441,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         const cell = sheet.cells[cellKey(r, c)];
         styleCell(td, cell);
         td.textContent = cellText(cell);
+        td.title = td.textContent;
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
@@ -405,6 +449,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     table.appendChild(tbody);
     scroll.appendChild(table);
     ctx.stage.appendChild(scroll);
+    observer.observe(table);
 
     if (window.truncated) {
       const note = document.createElement("div");
@@ -427,7 +472,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       openBtn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        void openOfficeFile(ctx.plugin, ctx.file, ctx.fragment);
+        open();
       });
       note.appendChild(openBtn);
       ctx.stage.appendChild(note);

@@ -660,7 +660,7 @@ export class EmbedController {
       record.started = true;
       record.stage = root;
     } else {
-      if (settings.embeds.showHeader) {
+      if (kind !== "sheet" && settings.embeds.showHeader) {
         root.appendChild(this.buildHeader(file, ext, kind, fragment));
       }
       const stage = document.createElement("div");

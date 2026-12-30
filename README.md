@@ -155,7 +155,9 @@ Rules:
   `~` (a `-` is also accepted), and a trailing `~` means "to the end".
 - Sizes accept `300` (width), `x200` (height), `300x200`, or CSS declarations
   (`width:50%`, `min-width:300px`, `max-height:400px`).
-- Each embed header shows the file icon, name, a fragment badge and buttons to
+- Hover over a spreadsheet or focus its controls to switch sheets or open the current range in the editor. **⋯** offers external opening, appearance, filename and row/column headings. The last two switches apply to this preview. Explicit workbook colors stay visible in previews.
+- The spreadsheet editor follows Obsidian by default. Use **⋮** beside the save indicator to choose a paper color. Narrow panes move tools into **⋯**. Use **≡** to search sheets, right-click a tab to delete it, or right-click a row or column heading to insert or delete.
+- For other formats the embed header shows the file icon, name, a fragment badge and buttons to
   open the file in a tab or externally; the header can be hidden in settings.
 - Sheet embeds are capped (default 100 rows × 30 columns); larger ranges show a
   hint with an **Open in tab** button instead of rendering everything. Ranges

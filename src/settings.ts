@@ -35,6 +35,7 @@ export interface AppearanceSettings {
   embedSkin: SkinId;
   /** Default paper mode shared by editors and embeds (PDF adds sepia). */
   defaultPaper: PaperMode;
+  sheetFollowTheme: boolean;
   table: TableStyleSettings;
 }
 
@@ -73,6 +74,7 @@ export const DEFAULT_SETTINGS: OmniOfficeSettings = {
     tabSkin: "office-native",
     embedSkin: "compact-flat",
     defaultPaper: "light",
+    sheetFollowTheme: true,
     table: {
       style: "spreadsheet",
       stripes: "off",
@@ -152,6 +154,8 @@ function normalizeAppearance(raw: unknown): AppearanceSettings {
     tabSkin: pick(rec.tabSkin, SKINS, DEFAULT_SETTINGS.appearance.tabSkin),
     embedSkin: pick(rec.embedSkin, SKINS, DEFAULT_SETTINGS.appearance.embedSkin),
     defaultPaper: pick(rec.defaultPaper, PAPERS, DEFAULT_SETTINGS.appearance.defaultPaper),
+    sheetFollowTheme: typeof rec.sheetFollowTheme === "boolean" ? rec.sheetFollowTheme :
+      rec.defaultPaper !== "dark" && rec.defaultPaper !== "sepia",
     table: normalizeTable(rec.table),
   };
 }

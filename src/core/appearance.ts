@@ -58,7 +58,7 @@ export function applyEmbedAppearance(el: HTMLElement, settings: OmniOfficeSettin
 
 function addChoice<T extends string>(
   menu: Menu,
-  current: T,
+  current: T | undefined,
   value: T,
   label: string,
   onPick: (value: T) => void,
@@ -89,6 +89,7 @@ export function showAppearanceMenu(opts: {
   host: AppearanceMenuHost;
   surface: "tab" | "embed";
   currentPaper?: PaperMode;
+  sheet?: boolean;
 }): void {
   const { host, surface } = opts;
   const appearance = host.settings.appearance;
@@ -119,14 +120,21 @@ export function showAppearanceMenu(opts: {
   }
 
   sectionTitle(menu, t("appearanceSectionPaper"));
+  const follow = opts.sheet && appearance.sheetFollowTheme;
+  if (opts.sheet) {
+    menu.addItem(item => item.setTitle(t("sheetFollow")).setChecked(!!follow).onClick(() => {
+      persist(() => { appearance.sheetFollowTheme = true; });
+    }));
+  }
   const papers: Array<[PaperMode, string]> = [
     ["light", t("paperLight")],
     ["dark", t("paperDark")],
     ["sepia", t("paperSepia")],
   ];
   for (const [id, label] of papers) {
-    addChoice(menu, currentPaper, id, label, (value) => {
+    addChoice(menu, follow ? undefined : currentPaper, id, label, (value) => {
       persist(() => {
+        if (opts.sheet) appearance.sheetFollowTheme = false;
         host.settings.appearance.defaultPaper = value;
       });
     });

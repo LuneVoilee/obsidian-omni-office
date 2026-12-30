@@ -1,0 +1,219 @@
+import { Menu, Modal, type App } from "obsidian";
+import { SpreadsheetToolbar, type SpreadsheetToolbarDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-toolbar";
+import { SpreadsheetTabs, type SpreadsheetTabsDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-tabs";
+import { FONT_FAMILIES, FONT_SIZES, ToolbarBuilder } from "../../vendor/office-suite/src/presentation/common/toolbar-builder";
+import type { WorkbookData } from "../../vendor/office-suite/src/domain/spreadsheet";
+import { t } from "../i18n";
+import { showAppearanceMenu, type AppearanceMenuHost } from "./appearance";
+import { sheetButton, sheetMenu } from "./sheet-ui";
+
+function structure(menu: Menu, d: SpreadsheetToolbarDelegate, axis?: "row" | "col") {
+  if (axis !== "col") {
+    menu.addItem(i => i.setTitle(t("sheetRowAdd")).setIcon("plus").onClick(() => d.onInsertRow()));
+    menu.addItem(i => i.setTitle(t("sheetRowRemove")).setIcon("minus").onClick(() => d.onDeleteRow()));
+  }
+  if (axis !== "row") {
+    menu.addItem(i => i.setTitle(t("sheetColAdd")).setIcon("plus").onClick(() => d.onInsertColumn()));
+    menu.addItem(i => i.setTitle(t("sheetColRemove")).setIcon("minus").onClick(() => d.onDeleteColumn()));
+  }
+}
+
+export function headerActions(grid: HTMLElement, delegate: SpreadsheetToolbarDelegate,
+  select: (axis: "row" | "col", index: number) => void) {
+  grid.oncontextmenu = event => {
+    const header = (event.target as HTMLElement).closest(".sheet-row-header, .sheet-col-header");
+    if (!header) return;
+    // Virtual windows start at arbitrary rows and columns. Use the absolute label.
+    const axis = header.classList.contains("sheet-row-header") ? "row" : "col";
+    const label = header.textContent?.trim() ?? "";
+    const index = axis === "row" ? Number(label) : Array.from(label).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+    if (!(index > 0)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    select(axis, index - 1);
+    const menu = new Menu();
+    structure(menu, delegate, axis);
+    menu.showAtMouseEvent(event);
+  };
+}
+
+/** Move complete groups, keeping the native font and color controls alive. */
+function fitGroups(bar: HTMLElement, groups: HTMLElement[], status: HTMLElement, actions?: HTMLElement | null) {
+  const panel = bar.createDiv({ cls: "omni-sheet-overflow" });
+  panel.popover = "auto";
+  const more = sheetButton(bar, "more-horizontal", t("sheetMore"), () => {
+    if (panel.matches(":popover-open")) { panel.hidePopover(); return; }
+    const rect = more.getBoundingClientRect();
+    panel.setCssProps({ "--omni-panel-top": `${rect.bottom + 3}px`, "--omni-panel-right": `${Math.max(4, bar.ownerDocument.documentElement.clientWidth - rect.right)}px` });
+    panel.showPopover();
+  });
+  more.classList.add("omni-sheet-more");
+  const fit = () => {
+    if (!bar.clientWidth) return;
+    // Obsidian can hide pane headers. Keep retry and appearance accessible.
+    const target = actions?.getClientRects().length ? actions : bar;
+    if (status.parentElement !== target) target.appendChild(status);
+    if (panel.matches(":popover-open")) panel.hidePopover();
+    for (const group of groups) bar.insertBefore(group, panel);
+    const widths = groups.map(g => g.getBoundingClientRect().width);
+    let width = widths.reduce((n, w) => n + w, 0);
+    let count = groups.length;
+    const available = bar.clientWidth - 12 - (target === bar ? status.offsetWidth : 0);
+    if (width > available) {
+      while (count && width + 28 > available) width -= widths[--count];
+    }
+    for (const group of groups.slice(count)) panel.appendChild(group);
+    more.hidden = count === groups.length;
+  };
+  const observer = new ResizeObserver(fit);
+  observer.observe(bar);
+  observer.observe(status);
+  if (actions?.parentElement) observer.observe(actions.parentElement);
+  fit();
+  return observer;
+}
+
+export class SheetToolbar extends SpreadsheetToolbar {
+  private observer?: ResizeObserver;
+  private status?: HTMLElement;
+  constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost) { super(); }
+
+  dispose() {
+    this.observer?.disconnect();
+    this.status?.remove();
+  }
+
+  override updateSaveStatus(dirty: boolean) {
+    super.updateSaveStatus(dirty);
+    this.status?.classList.toggle("is-pending", dirty);
+  }
+
+  override build(bar: HTMLElement, d: SpreadsheetToolbarDelegate) {
+    this.dispose();
+    const actions = this.root.parentElement?.querySelector<HTMLElement>(":scope > .view-header .view-actions");
+    const status = this.status = (actions ?? bar).createDiv({ cls: "omni-sheet-status" });
+    if (actions) actions.prepend(status);
+    this.saveIndicatorEl = status.createSpan({ cls: "docx-save-indicator", attr: { "aria-live": "polite" } });
+    this.updateSaveStatus(false);
+    sheetButton(status, "more-vertical", t("appearanceMenuButton"), event => {
+      showAppearanceMenu({ event, surface: "tab", host: this.host, sheet: true });
+    });
+    const groups: HTMLElement[] = [];
+    const group = () => {
+      const node = bar.createDiv({ cls: "omni-sheet-group" });
+      groups.push(node);
+      return node;
+    };
+    const history = group();
+    sheetButton(history, "undo-2", `${t("sheetUndo")} (Ctrl+Z)`, () => d.onUndo());
+    sheetButton(history, "redo-2", `${t("sheetRedo")} (Ctrl+Y)`, () => d.onRedo());
+    const numbers = group();
+    sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
+    sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
+    sheetButton(numbers, "", t("sheetLess"), () => d.onAdjustDecimals(-1)).textContent = ".0";
+    sheetButton(numbers, "", t("sheetPlus"), () => d.onAdjustDecimals(1)).textContent = ".00";
+    const fonts = group();
+    const family = ToolbarBuilder.createSelect(fonts, {
+      title: t("sheetFont"), options: FONT_FAMILIES.map(value => ({ label: value, value })),
+      onChange: fontFamily => d.onApplyStyle({ fontFamily }),
+    });
+    const size = ToolbarBuilder.createSelect(fonts, {
+      title: t("sheetSize"), options: FONT_SIZES.map(n => ({ label: String(n), value: String(n), selected: n === 10 })),
+      onChange: value => d.onApplyStyle({ fontSize: Number(value) }),
+    });
+    for (const control of [family, size]) control.setAttribute("aria-label", control.title);
+    const styles = group();
+    for (const [prop, icon, key, shortcut] of [
+      ["bold", "bold", "sheetBold", "B"], ["italic", "italic", "sheetItalic", "I"],
+      ["underline", "underline", "sheetUnderline", "U"], ["strike", "strikethrough", "sheetStrike", ""],
+    ] as const) {
+      sheetButton(styles, icon, t(key) + (shortcut ? ` (Ctrl+${shortcut})` : ""), () => d.onToggleStyle(prop));
+    }
+    const colors = group();
+    for (const fill of [false, true]) {
+      const title = t(fill ? "sheetFill" : "sheetText");
+      const input = colors.createEl("input", { type: "color", value: fill ? "#e6f4ea" : "#000000" });
+      input.hidden = true;
+      const button = sheetButton(colors, fill ? "paint-bucket" : "baseline", title, () => input.click());
+      if (fill) button.dataset.omniFill = "1";
+      input.onchange = () => {
+        button.style.setProperty("--omni-swatch", input.value);
+        d.onApplyStyle(fill ? { background: input.value } : { color: input.value });
+      };
+    }
+    sheetButton(colors, "grid-2x2", t("sheetBorder"), () => d.onToggleBorders());
+    const tools = group();
+    sheetButton(tools, "align-left", t("sheetAlign"), e => sheetMenu(e, menu => {
+      for (const [align, key] of [["left", "sheetLeft"], ["center", "sheetCenter"], ["right", "sheetRight"]] as const) {
+        menu.addItem(i => i.setIcon(`align-${align}`).setTitle(t(key)).onClick(() => d.onApplyStyle({ align })));
+      }
+    }));
+    sheetButton(tools, "table-2", t("sheetStructure"), e => sheetMenu(e, menu => structure(menu, d)));
+    sheetButton(tools, "", t("sheetFunctions"), e => sheetMenu(e, menu => {
+      for (const fn of ["SUM", "AVERAGE", "COUNT", "MAX", "MIN", "IF", "CONCAT", "ROUND"]) {
+        menu.addItem(i => i.setTitle(fn).onClick(() => d.onInsertFunction(fn)));
+      }
+    })).classList.add("omni-quick-functions");
+    this.observer = fitGroups(bar, groups, status, actions);
+  }
+}
+
+export class SheetTabs extends SpreadsheetTabs {
+  private observer?: ResizeObserver;
+  constructor(private readonly app: App) { super(); }
+  dispose() { this.observer?.disconnect(); }
+
+  override render(bar: HTMLElement, book: WorkbookData, d: SpreadsheetTabsDelegate & { onDeleteSheet?(index: number): void }, options?: { allowAddSheet?: boolean }) {
+    this.dispose();
+    bar.empty();
+    const multi = options?.allowAddSheet !== false && book.csvSource === undefined;
+    sheetButton(bar, "menu", t("sheetDirectory"), () => {
+      const modal = new Modal(this.app);
+      modal.titleEl.setText(t("sheetDirectory"));
+      const input = modal.contentEl.createEl("input", { type: "search", placeholder: t("sheetDirectory") });
+      const list = modal.contentEl.createDiv({ cls: "omni-sheet-results" });
+      const filter = () => {
+        list.empty();
+        book.sheets.forEach((sheet, index) => {
+          if (!sheet.name.toLowerCase().includes(input.value.toLowerCase())) return;
+          const button = list.createEl("button", { text: sheet.name });
+          button.classList.toggle("is-active", index === book.activeSheetIndex);
+          button.onclick = () => { modal.close(); if (bar.isConnected) d.onSelectSheet(index); };
+        });
+      };
+      input.oninput = filter;
+      input.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) list.querySelector("button")?.click(); };
+      filter();
+      modal.open();
+      input.focus();
+    });
+    const prev = sheetButton(bar, "chevron-left", t("sheetPrev"), () => scroll(-1));
+    const list = bar.createDiv({ cls: "sheet-tabs-list" });
+    book.sheets.forEach((sheet, index) => {
+      const tab = list.createDiv({ cls: "sheet-tab", text: sheet.name });
+      tab.classList.toggle("is-active", index === book.activeSheetIndex);
+      tab.onclick = () => d.onSelectSheet(index);
+      tab.ondblclick = event => { event.stopPropagation(); d.onRenameSheet(index, sheet.name); };
+      if (multi && d.onDeleteSheet) tab.oncontextmenu = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const menu = new Menu();
+        menu.addItem(item => item.setTitle(`${t("sheetDelete")} · ${sheet.name}`).setIcon("trash-2")
+          .onClick(() => { if (tab.isConnected && book.sheets[index] === sheet) d.onDeleteSheet?.(index); }));
+        menu.showAtMouseEvent(event);
+      };
+    });
+    const scroll = (dir: number) => list.scrollBy({ left: dir * Math.max(80, list.clientWidth * .8), behavior: "smooth" });
+    const next = sheetButton(bar, "chevron-right", t("sheetNext"), () => scroll(1));
+    if (multi) sheetButton(bar, "plus", t("sheetAdd"), () => d.onAddSheet()).classList.add("sheet-add-tab-btn");
+    const fit = () => {
+      prev.hidden = next.hidden = true;
+      const overflow = list.scrollWidth > list.clientWidth;
+      prev.hidden = next.hidden = !overflow;
+      if (overflow) list.querySelector(".is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    this.observer = new ResizeObserver(fit);
+    this.observer.observe(bar);
+    fit();
+  }
+}

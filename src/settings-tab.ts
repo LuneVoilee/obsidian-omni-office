@@ -308,6 +308,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
           | "tabSkin"
           | "embedSkin"
           | "defaultPaper";
+        if (field === "defaultPaper") settings.appearance.sheetFollowTheme = false;
         (settings.appearance as unknown as Record<string, unknown>)[field] = String(value);
         await this.host.applySettingsChanged({ appearance: true });
         return;

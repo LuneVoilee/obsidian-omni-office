@@ -404,8 +404,8 @@ test("live-preview sweep resolves each embed against its own pane's note", async
 
   dom.IntersectionObserver.intersectAll();
   await flush();
-  assert.equal(spanA.querySelector(".omni-embed-header-title").getAttribute("title"), "notes/a/data.tsv");
-  assert.equal(spanB.querySelector(".omni-embed-header-title").getAttribute("title"), "notes/b/data.tsv");
+  assert.equal(spanA.querySelector("td.sheet-cell").textContent, "a");
+  assert.equal(spanB.querySelector("td.sheet-cell").textContent, "b");
   controller.dispose();
 });
 
