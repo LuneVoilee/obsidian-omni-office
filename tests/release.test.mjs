@@ -115,3 +115,40 @@ test("preflight --tag rejects v-prefixed/mismatched tags and accepts manifest.ve
   assert.match(passed.stdout, /Local gate only/);
   assert.match(passed.stdout, /community directory/);
 });
+
+test("release workflow only passes --tag to preflight on tag refs (manual branch dispatch)", () => {
+  const wf = read(".github/workflows/release.yml");
+  assert.match(
+    wf,
+    /if \[\[ "\$\{GITHUB_REF\}" == refs\/tags\/\* \]\]; then\s*\n\s*node scripts\/preflight\.mjs --skip-git-clean --tag "\$\{GITHUB_REF_NAME\}"\s*\n\s*else\s*\n\s*node scripts\/preflight\.mjs --skip-git-clean\s*\n\s*fi/,
+    "quality gate branches on refs/tags/* and omits --tag on branch refs",
+  );
+
+  const manifest = JSON.parse(read("manifest.json"));
+  const run = (args, env) =>
+    spawnSync(
+      process.execPath,
+      ["scripts/preflight.mjs", "--skip-git-clean", "--skip-pipeline", ...args],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, ...env },
+      },
+    );
+
+  // Simulate workflow_dispatch on a release branch (P2-01).
+  const branchEnv = { GITHUB_REF: "refs/heads/release/v1.0.0", GITHUB_REF_NAME: "release/v1.0.0" };
+  const branchRun = run([], branchEnv);
+  assert.equal(branchRun.status, 0, `branch dispatch without --tag must pass:\n${branchRun.stdout}${branchRun.stderr}`);
+  assert.doesNotMatch(branchRun.stdout, /FAIL  release tag matches manifest\.version exactly/);
+
+  // The old unconditional --tag "${GITHUB_REF_NAME}" is what broke manual dispatch.
+  const legacyRun = run(["--tag", branchEnv.GITHUB_REF_NAME], branchEnv);
+  assert.equal(legacyRun.status, 1, "branch name passed as --tag still fails as expected");
+  assert.match(legacyRun.stdout, /FAIL  release tag matches manifest\.version exactly/);
+
+  // Tag ref auto-detection via GITHUB_REF also validates manifest.version when --tag is omitted.
+  const tagRun = run([], { GITHUB_REF: `refs/tags/${manifest.version}`, GITHUB_REF_NAME: manifest.version });
+  assert.equal(tagRun.status, 0, `tag ref auto-detected tag must pass:\n${tagRun.stdout}${tagRun.stderr}`);
+  assert.match(tagRun.stdout, /PASS  release tag matches manifest\.version exactly/);
+});

@@ -88,7 +88,14 @@ jobs:
         run: npm ci
 
       - name: Run quality gate
-        run: node scripts/preflight.mjs --skip-git-clean --tag "${GITHUB_REF_NAME}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            node scripts/preflight.mjs --skip-git-clean --tag "${GITHUB_REF_NAME}"
+          else
+            node scripts/preflight.mjs --skip-git-clean
+          fi
 
       - name: Verify release artifacts
         shell: bash
