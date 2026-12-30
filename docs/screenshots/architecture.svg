@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" width="760" height="420" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="760" height="420" rx="12" fill="#f6f8fa"/>
+  <text x="380" y="34" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2328">OmniOffice v1.0.0 — single engine + unified skin layer (schematic)</text>
+  <text x="380" y="54" text-anchor="middle" font-size="12" fill="#57606a">Plugin id: omni-office · host code in src/ · engine in vendor/office-suite (GPL-3.0-or-later)</text>
+
+  <!-- Two entry surfaces -->
+  <rect x="30" y="74" width="335" height="78" rx="8" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+  <text x="197" y="97" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0969da">Tab editors (WYSIWYG)</text>
+  <text x="197" y="116" text-anchor="middle" font-size="11.5" fill="#1f2328">.docx · .xlsx / .csv / .tsv · .pptx · .pdf</text>
+  <text x="197" y="134" text-anchor="middle" font-size="11.5" fill="#1f2328">data-omni-surface="tab" · data-omni-skin</text>
+
+  <rect x="395" y="74" width="335" height="78" rx="8" fill="#dafbe1" stroke="#2da44e" stroke-width="1.5"/>
+  <text x="562" y="97" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1a7f37">Inline embeds ![[file#fragment|size]] (read-only)</text>
+  <text x="562" y="116" text-anchor="middle" font-size="11.5" fill="#1f2328">EmbedController: lazy · queue≤2 · stale-token · dispose</text>
+  <text x="562" y="134" text-anchor="middle" font-size="11.5" fill="#1f2328">data-omni-surface="embed" · data-omni-skin</text>
+
+  <!-- arrows into engine -->
+  <line x1="197" y1="152" x2="197" y2="186" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="562" y1="152" x2="562" y2="186" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Engine -->
+  <rect x="30" y="190" width="700" height="128" rx="10" fill="#ffffff" stroke="#8250df" stroke-width="2"/>
+  <text x="380" y="214" text-anchor="middle" font-size="13.5" font-weight="700" fill="#6639ba">Single underlying engine — Office Suite (vendor/office-suite)</text>
+
+  <rect x="46" y="226" width="158" height="76" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="125" y="250" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">DOCX</text>
+  <text x="125" y="268" text-anchor="middle" font-size="10.5" fill="#57606a">ProseMirror editor /</text>
+  <text x="125" y="283" text-anchor="middle" font-size="10.5" fill="#57606a">DOMSerializer embed</text>
+
+  <rect x="216" y="226" width="158" height="76" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="295" y="250" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">XLSX · CSV · TSV</text>
+  <text x="295" y="268" text-anchor="middle" font-size="10.5" fill="#57606a">formula engine + grid /</text>
+  <text x="295" y="283" text-anchor="middle" font-size="10.5" fill="#57606a">read-only table window</text>
+
+  <rect x="386" y="226" width="158" height="76" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="465" y="250" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">PPTX</text>
+  <text x="465" y="268" text-anchor="middle" font-size="10.5" fill="#57606a">slideshow + notes /</text>
+  <text x="465" y="283" text-anchor="middle" font-size="10.5" fill="#57606a">PptxRenderer.renderSlide</text>
+
+  <rect x="556" y="226" width="158" height="76" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="635" y="250" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">PDF</text>
+  <text x="635" y="268" text-anchor="middle" font-size="10.5" fill="#57606a">pdf.js + annotations /</text>
+  <text x="635" y="283" text-anchor="middle" font-size="10.5" fill="#57606a">embedded offline CJK CMaps</text>
+
+  <!-- Skin layer -->
+  <rect x="30" y="336" width="700" height="66" rx="10" fill="#fff8c5" stroke="#d4a72c" stroke-width="1.5"/>
+  <text x="380" y="358" text-anchor="middle" font-size="13" font-weight="700" fill="#7d4e00">Unified skin layer — CSS tokens only, never rewrites .xlsx XML styles</text>
+  <text x="380" y="376" text-anchor="middle" font-size="11" fill="#1f2328">--omni-* variables · data-omni-skin (office-native / obsidian-native / compact-flat)</text>
+  <text x="380" y="392" text-anchor="middle" font-size="11" fill="#1f2328">data-omni-paper (light / dark / sepia) · data-omni-table-style (spreadsheet / horizontal / minimal) · Style Settings</text>
+</svg>

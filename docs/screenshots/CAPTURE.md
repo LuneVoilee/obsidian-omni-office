@@ -2,15 +2,28 @@
 
 Files currently referenced by `README.md` / `README.zh-CN.md`:
 
-1. `any-viewer-mixed-embeds.png` — **Real upstream UI screenshot** (from Any Viewer `promo/assets/static-mixed-embeds.png`) showing inline mixed embeds (PPTX fragment, XLSX sheet range, DOCX page). The embed engine and syntax are shipped unchanged in Omni Office. Replace it with your own screenshot from the deployed build when convenient (keep the exact filename or update both READMEs together).
-2. `routing-architecture.svg` — **Labeled architecture schematic** (explicitly described as a schematic in captions, not a UI screenshot).
+1. `architecture.svg` — **Labeled architecture schematic** of the v1.0.0
+   single-engine design (explicitly described as a schematic in captions, not a
+   UI screenshot). Edit this file if the architecture diagram needs updating;
+   keep the same path in both READMEs.
 
-## Real screenshots to capture from your Obsidian build
+## Real UI screenshots to capture from a deployed build
 
-Capture these in Obsidian after reloading with `Omni Office` enabled and save into `docs/screenshots/`:
+Capture these in Obsidian after reloading with **OmniOffice** enabled and save
+them into `docs/screenshots/`, then insert them into both READMEs right after
+the existing screenshot entry using matching captions (verify every `![](...)`
+path exists — the preflight gate fails on dead image links):
 
-- `settings-routing.png` — Settings → Omni Office, showing the six dropdowns for `.docx`, `.xlsx`, `.csv`, `.tsv`, `.pptx`, `.pdf` default handlers.
-- `editor-and-reader.png` — Two side-by-side panes on the same `.docx` or `.xlsx`: left Office Suite editor view, right Any Viewer reader view (with thumbnail/outline sidebar open).
-- `context-menu.png` — Right-click context menu on an Office file in the file explorer showing the "Open in Office Suite editor" and "Open in Any Viewer reader" items.
-
-Once saved, insert them into both READMEs right after the existing Screenshots entries, using the matching captions in your language, and verify every `![](...)` path exists.
+- `editor-tabs.png` — `.docx`, `.xlsx`, `.pptx` and `.pdf` tabs open side by
+  side, showing the unified toolbar palette and the appearance button.
+- `embed-mix.png` — a note with mixed read-only embeds: `![[report.docx#page=2|300]]`,
+  `![[budget.xlsx#Budget!A1:D8]]`, `![[deck.pptx#3|x200]]`, each with its header
+  badge and open-in-tab button.
+- `skin-compare.png` — the same spreadsheet shown with `office-native` vs
+  `compact-flat` skin, and `light` vs `dark` paper.
+- `table-styles.png` — a sheet embed in `spreadsheet`, `horizontal` and
+  `minimal` table styles (Settings → OmniOffice → Appearance & Skins).
+- `settings-panel.png` — the single **OmniOffice** settings tab showing its
+  five groups.
+- `style-settings.png` — the Style Settings plugin panel listing the
+  `OmniOffice` token group.

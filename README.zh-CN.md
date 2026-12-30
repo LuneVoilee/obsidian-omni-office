@@ -1,154 +1,143 @@
-# Omni Office
+# OmniOffice
 
 [English](README.md) | **简体中文**
 
-**把 `![[...]]` 片段内嵌预览与原生级 Office 编辑合进同一个插件。** Omni Office 将 [Any Viewer](https://github.com/tingke/obsidian-any-viewer)（内嵌预览、阅读器标签页、HTML/iWork/文本预览、docx 转 Markdown）与 [Office Suite](https://github.com/VishalRashmika/office-suite)（Word 所见即所得编辑、带公式的表格编辑、PPT 放映与备注、PDF 批注与配色）合并为一个插件，提供统一的文件类型路由和可同步的上游 subtree 仓库结构。
+**一个插件、一套 Office 引擎、一层统一皮肤。** OmniOffice（`omni-office`）让你在 Obsidian 里直接打开并编辑 Word、Excel、PowerPoint、CSV/TSV 与 PDF，在笔记里用 `![[文件#片段|尺寸]]` 只读内嵌预览，并让标签页与内嵌共享同一套 CSS Token 皮肤层。不存在第二套渲染器：标签页编辑与内嵌预览都构建在同一套内置 [Office Suite](https://github.com/VishalRashmika/office-suite) 引擎之上。
 
 ## 截图
 
-![笔记内混合内嵌 PPTX、XLSX 和 DOCX](docs/screenshots/any-viewer-mixed-embeds.png)
+![OmniOffice 单引擎架构示意图](docs/screenshots/architecture.svg)
 
-*内嵌混合预览（PPTX 片段 `#第3页`、XLSX 工作表 `预算总览`、DOCX 页面）——来自上游 Any Viewer 宣传目录的真实 UI 截图，合并插件原样保留了这套内嵌引擎与语法。从当前构建重新截图的清单见 [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md)。*
-
-![宿主与 subtree 路由结构示意图](docs/screenshots/routing-architecture.svg)
-
-*宿主插件与两个未改动的上游 subtree 的结构示意图（示意图，非界面截图）。*
+*架构示意图（非界面截图）：标签页编辑与只读内嵌共享同一套 Office Suite 引擎与 `--omni-*` 皮肤层。基于当前构建截取真实界面截图的清单见 [docs/screenshots/CAPTURE.md](docs/screenshots/CAPTURE.md)。*
 
 ## 功能特点
 
-- **内嵌预览与所见即所得编辑兼得** — 笔记里的 `![[file.docx#page=2|300]]` 内嵌始终走 Any Viewer 预览引擎，而在文件列表双击文件默认打开 Office Suite 编辑器。
-- **统一扩展名路由** — 按格式（`docx`、`xlsx`、`csv`、`tsv`、`pptx`、`pdf`）分别选择 Office Suite 编辑器、Any Viewer 阅读器，PDF 还可选原生阅读器。修改立即生效，无需重启。
-- **随时切换视图且不丢未保存编辑** — 右键菜单和命令面板可把文件在另一种视图里用**新标签页**打开，不会原地卸载正在编辑的脏缓冲区。
-- **阅读器级浏览体验** — Any Viewer 阅读器提供缩略图/目录侧栏、分页、缩放、文档内搜索、阅读位置记忆与片段定位，和 Office Suite 编辑器并行可用。
-- **覆盖 Office Suite 不支持的格式** — HTML（`.html`、`.htm`、`.shtml`、`.xht`、`.xhtml`）、纯文本（`.txt`）、老版 Excel（`.xls`）以及苹果 iWork（`.pages`、`.key`、`.numbers`，默认关、可开启）直接由 Any Viewer 处理。
-- **安全的 PDF 归属切换** — 默认用 Office Suite 批注/配色 PDF 视图；切回原生 PDF 或卸载插件时会干净恢复 Obsidian 原生 `pdf` 视图映射。
-- **隔离且无并发覆盖的配置存储** — 单个 `data.json` 内分 `routing`、`anyViewer`、`officeSuite` 三个命名空间，配串行写队列，两个上游模块同时写配置不会互相覆盖。
-- **方便持续合并上游的仓库结构** — 两个上游仓库以带完整历史的 git subtree 放在 `vendor/`，配有独立 remote；宿主代码全在根目录 `src/`，不手工改 `vendor/`，上游后续更新可干净合并或挑选单提交合并。
+- **全部 Office 格式单一引擎** — `.docx`、`.xlsx`、`.csv`、`.tsv`、`.pptx`、`.pdf` 标签页统一使用 Office Suite 编辑器（所见即所得 Word、带公式的表格网格、幻灯片编辑/放映/备注、PDF 批注与配色方案）。编辑与内嵌共用解析器、公式求值与文档模型，同一文件不会走两套管线。
+- **只读内嵌预览** — 在笔记里写 `![[报告.docx#page=2|300]]`，阅读视图与实时预览都会在轻量只读框架里显示该页，无需离开当前笔记。内嵌懒加载（滚动接近时才渲染）、限并发（最多 2 个同时渲染）、可取消（过期结果绝不写回 DOM），笔记关闭时完整释放；内置抢占预算，遇到其他内嵌插件会主动让出而不是互相抢占循环。
+- **片段感知的内嵌** — 页码（`#page=2`、`#page=2~5`、`#2~`）、工作表与单元格区域（`#预算总览`、`#预算总览!A1:D10`、`#5:20`）、DOCX 标题（`#引言`）以及 `.pptx`/`.pdf` 的页码片段；尺寸支持 `|300`、`|x200`、`|300x200` 或 CSS 声明（`|width:50%`）。
+- **统一皮肤系统** — 标签页与内嵌可分别选择 `office-native`、`obsidian-native`、`compact-flat` 三套皮肤；纸张支持 `light`、`dark`、`sepia`；表格层支持 `spreadsheet` / `horizontal` / `minimal` 网格风格、斑马纹、密度、圆角以及单元格源色 `preserve` / `theme` 覆盖。皮肤完全由 CSS（`--omni-*` Token + `data-omni-*` 属性）驱动，**绝不改写 `.xlsx` 内的 XML 样式数据**。
+- **兼容 Style Settings** — 内置 `/* @settings */` 块（id `omni-office`），把强调色、表面色、边框、表格配色、圆角、单元格内边距、表格字号暴露给 Style Settings 插件。
+- **离线优先的 PDF 中文支持** — 常用 Adobe CMap 表已内嵌进构建产物，中日韩 PDF 无需联网即可正确渲染；可配置的 CMap URL 仅作兜底，拉取失败时会用无 CMap 方式重试并弹出一次性提示，而不是显示空白页。
+- **安全的 PDF 归属切换** — 默认由 OmniOffice 接管 `.pdf`；关闭开关、扩展名被其他插件占用或插件卸载时，都会干净地恢复 Obsidian 原生 `pdf` 视图。
+- **单一设置页** — 一个 **OmniOffice** 设置页包含五个分组（通用与语言 / 外观与皮肤 / 内嵌预览 / 格式与 PDF / 演示文稿），取代旧版多个设置页；旧 v0.1 的 `data.json` 会自动迁移。
 
 ## 安装说明
 
-### 方式 A：从源码构建并部署到本地库（二次开发推荐）
+### 方式 A：社区插件市场（普通用户推荐）
 
-在本仓库根目录执行：
+1. 打开 **设置 → 第三方插件 → 浏览**。
+2. 搜索 **OmniOffice** 并安装。
+3. 在 **设置 → 第三方插件** 中启用 **OmniOffice**。
+
+### 方式 B：手动放置发布文件
+
+下载 Release 附件，把以下 **3 个文件**一起放进库的 `.obsidian/plugins/omni-office/`（Windows 路径写法：`.obsidian\plugins\omni-office\`）：
+
+- `main.js`
+- `manifest.json`
+- `styles.css`
+
+然后在 **设置 → 第三方插件** 中启用 **OmniOffice**。如果之前单独安装过 **Any Viewer** 或 **Office Suite**，请先关闭或卸载它们——它们会抢占相同扩展名并造成冲突。
+
+> **从 0.1.x 升级：** 旧版的懒加载分包 `exceljs.js`、`pptx.js`、`docx-md.js` 已废弃——v1.0.0 将全部代码打进 `main.js`。如插件目录里还残留这三个文件，请手动删除。
+
+### 方式 C：从源码构建（二次开发）
 
 ```bash
 npm install
-npm run deploy
+npm run build
+npm run deploy        # 把 main.js、manifest.json、styles.css 复制进你的库
 ```
 
-`npm run deploy` 会构建并部署到 `scripts/deploy.mjs` 里的默认库路径（`D:/UnityProjects/MoeStudio/Assets/策划库`）。可用参数覆盖目标库或只拷文件不改配置：
+`npm run deploy` 默认部署到 `scripts/deploy.mjs` 里配置的库路径（`D:/UnityProjects/MoeStudio/Assets/策划库`）。可用参数覆盖目标库或跳过配置修改：
 
 ```bash
 node scripts/deploy.mjs --vault "D:/path/to/your/Vault"
 node scripts/deploy.mjs --no-config
 ```
 
-默认部署脚本会：
-
-1. 把全部 **6 个运行时文件**复制到 `<vault>/.obsidian/plugins/omni-office/`。
-2. 把 `community-plugins.json` 备份为 `community-plugins.json.before-omni-office.bak`。
-3. 在启用列表中移除 `any-viewer`、`office-suite` 以及旧合并版 ID `office-any-viewer`，加入 `omni-office` —— **旧的插件目录原封不动保留在磁盘上**。
-
-随后请在 Obsidian 里操作（Obsidian 运行期间内存里缓存着插件启用列表）：先保存笔记，然后执行命令面板里的 **“Reload app without saving”（不保存重新加载应用）**，或手动重启 Obsidian。
-
-### 方式 B：手动放置构建产物
-
-把 Release 附件（或自己构建出的文件）共 **6 个文件**一起放进库的 `.obsidian/plugins/omni-office/`（Windows 路径写法：`.obsidian\plugins\omni-office\`）：
-
-- `main.js`
-- `manifest.json`
-- `styles.css`
-- `exceljs.js`（懒加载分包：带主题样式的 Excel 预览）
-- `pptx.js`（懒加载分包：含图表的 PPTX 预览）
-- `docx-md.js`（懒加载分包：docx 转 Markdown）
-
-然后打开 **设置 → 第三方插件**，确认单独的 **Any Viewer** 和 **Office Suite** 都已关闭（它们会抢占相同扩展名），再启用 **Omni Office**。
-
-> **重要**：因为其中有三个依赖按需懒加载，`main.js`、`manifest.json`、`styles.css` 老三样并不是完整运行时——分发或拷贝时必须连三个 `.js` 分包一起带上。
+部署脚本会复制 3 个运行时文件、备份 `community-plugins.json`，在启用列表中加入 `omni-office`（移除旧 id `any-viewer`、`office-suite`、`office-any-viewer`，但**不删除**旧目录）。之后在 Obsidian 里执行命令 **“Reload app without saving”** 或手动重启即可。
 
 ## 用法说明
 
 ### 默认打开方式
 
-| 扩展名 | 双击默认视图 | 通过右键菜单 / 命令切换 |
-| --- | --- | --- |
-| `.docx` | Office Suite Word 编辑器（`docx-editor-view`） | Any Viewer 阅读器 |
-| `.xlsx`、`.csv`、`.tsv` | Office Suite 表格编辑器（`spreadsheet-editor-view`） | Any Viewer 阅读器 |
-| `.pptx` | Office Suite 演示文稿视图（`pptx-view`，含放映、备注） | Any Viewer 阅读器 |
-| `.pdf` | Office Suite PDF 视图（`pdf-editor-view`，批注与配色） | Obsidian 原生 PDF 阅读器 |
-| `.xls`、`.html` 及变体、`.txt` | Any Viewer（`any-viewer-file`） | — |
-| `.pages`、`.key`、`.numbers` | 默认不接管（在 Any Viewer 设置中开启 iWork 后接管） | 右键菜单可用 Any Viewer 阅读器打开 |
+双击支持的文件（或使用命令 **OmniOffice: 在 OmniOffice 中打开当前文件**、文件列表右键 **在 OmniOffice 中打开**）会在标签页中打开：
 
-- **在文件列表右键支持的文件**，可见 **“用 Office Suite 编辑器打开”** 和/或 **“用 Any Viewer 阅读器打开”**。
-- **命令面板**：`用 Office Suite 编辑器打开当前文件 (Open in Office Suite)` 与 `用 Any Viewer 阅读器打开当前文件 (Open in Any Viewer)`，可在 设置 → 快捷键 里自行绑定。两者都在新标签页打开以保护未保存内容。
+| 扩展名 | 视图类型 | 能力 |
+| --- | --- | --- |
+| `.docx` | `docx-editor-view` | 所见即所得编辑、格式工具栏、表格、图片 |
+| `.xlsx`、`.csv`、`.tsv` | `spreadsheet-editor-view` | 公式网格、合并单元格、单元格样式、CSV/TSV 往返保存 |
+| `.pptx` | `pptx-view` | 幻灯片编辑、放映、演讲者备注、缩略图、导出 Markdown |
+| `.pdf` | `pdf-editor-view` | pdf.js 渲染、批注、配色方案/标签、页面旋转 |
+
+如果关闭了 PDF 归属开关（或 `.pdf` 被其他插件占用），PDF 仍由 Obsidian 原生阅读器打开。本插件不处理上述列表之外的格式（`.html`、`.txt`、`.pages`、`.key`、`.numbers` 等）。
 
 ### 内嵌语法与片段
 
-笔记内嵌始终使用 Any Viewer，并遵循 Any Viewer 设置页里的格式开关：
+六种格式都可以在任意笔记中只读内嵌：
 
 ```markdown
 ![[项目需求说明书.docx#page=2|300]]
 ![[项目需求说明书.docx#page=2~5]]
+![[项目需求说明书.docx#引言]]
 ![[市场预算.xlsx#预算总览!A1:D10|400]]
-![[发布计划.pptx#page=3|320]]
-![[活动页.html#hero]]
+![[市场预算.xlsx#5:20]]
+![[发布计划.pptx#3|x200]]
+![[附件.pdf#page=1|width:50%]]
 ```
 
-沿用 Any Viewer 的语法规则：片段必须写在 `|` **之前**（`|300#page=2` 属于预期不解析的写法）。完整语法表见 [vendor/any-viewer/README.md](vendor/any-viewer/README.md)（中文版见 `vendor/any-viewer/README.zh.md`）。
+规则：
 
-### 三个设置页
+- 片段必须写在 `|别名` **之前**（`|300#page=2` 不会被解析）；范围用 `~`（也接受 `-`），末尾的 `~` 表示“直到最后”。
+- 尺寸支持 `300`（宽）、`x200`（高）、`300x200`，或 CSS 声明（`width:50%`、`min-width:300px`、`max-height:400px`）。
+- 每个内嵌头部显示文件图标、文件名、片段徽标，以及“在标签页打开”“外部打开”按钮；头部可在设置中隐藏。
+- 表格内嵌有行列上限（默认 100 行 × 30 列）；超出时显示提示与“在标签页打开”按钮，而不是把整张表铺开。
+- 可在 **设置 → OmniOffice → 内嵌预览** 按格式关闭内嵌；关闭后该格式回退为紧凑文件卡片。
 
-设置左侧会出现三个 `Omni Office` 开头的标签：
+### 设置页
 
-1. **Omni Office** — 各扩展名的默认打开方式下拉框（支持设置搜索索引）。
-2. **Omni Office (Any Viewer)** — 原版 Any Viewer 设置（界面语言 auto/zh/en、附件保存位置、粘贴/拖拽拦截、各格式开关、内嵌最大高度、HTML 脚本权限）。注意：在这里关掉某格式开关也会同时关掉它的内嵌预览；若该格式的标签页默认归属 Any Viewer，对应扩展名接管也会同步释放。
-3. **Omni Office (Office Suite)** — 原版 Office Suite 设置（PDF 配色模板、默认配色方案、按文件覆盖配色等）。
+**设置 → OmniOffice** 包含五个分组：
 
-### 与上游同步（可选择性合并）
+1. **通用与语言** — 界面语言（`auto` / 中文 / English）。
+2. **外观与皮肤** — 标签页皮肤、内嵌皮肤、默认纸张，以及表格层（风格、斑马纹、密度、圆角、单元格颜色覆盖）。
+3. **内嵌预览** — 各格式内嵌开关（DOCX、表格、PPTX、PDF）、是否显示头部、最大高度、只读行列上限。
+4. **格式与 PDF** — PDF 标签页归属开关、PDF 自动保存、默认 PDF 配色方案、兜底 CMap URL。
+5. **演示文稿** — PPTX 默认视图模式、切换动画、速度与页码徽标显示。
 
-仓库已配置两个 git 远程：
+外观设置修改后，已打开的编辑器与在屏内嵌会立即刷新，无需重启。
 
-- `upstream-any-viewer` → `https://github.com/tingke/obsidian-any-viewer.git`（subtree 目录 `vendor/any-viewer`，分支 `main`）
-- `upstream-office-suite` → `https://github.com/VishalRashmika/office-suite.git`（subtree 目录 `vendor/office-suite`，分支 `main`）
+### 命令
 
-因为 subtree 采用非 squash 合并，上游原始提交对象保留在你的 git 历史里，所以既能整支合并，也能只挑某一个提交合并：
+所有命令统一以 `OmniOffice:` 为前缀：
+
+- `OmniOffice: 在 OmniOffice 中打开当前文件`
+- `OmniOffice: PPTX：开始全屏放映` / `下一页` / `上一页` / `切换演讲者备注` / `切换幻灯片缩略图` / `导出为 Markdown 笔记` / `复制当前页深链接`
+- `OmniOffice: PDF：导出批注为 Markdown 笔记` / `自定义配色方案与标签` / `复制当前页 Obsidian 深链接` / `保存修改` / `顺时针旋转当前页 90°`
+
+### 上游同步
+
+引擎位于 `vendor/office-suite`，以 git subtree 维护并尽量与上游保持一致（仅包含 `THIRD_PARTY_NOTICES.md` 列出的最小适配）。已配置远程 `upstream-office-suite` → `https://github.com/VishalRashmika/office-suite.git`（分支 `main`）。
 
 ```bash
-# 1. 只查看上游新提交，不做任何合并
-npm run upstream:status
-# 离线只看上次 fetch 结果：node scripts/upstream.mjs status --no-fetch
-
-# 2a. 合并某个上游的全部新提交（建议在干净工作区执行）
-node scripts/upstream.mjs pull any-viewer
-node scripts/upstream.mjs pull office-suite
-
-# 2b. 或者只合并某一个指定的上游提交（比如只挑一个你需要的修复）
-node scripts/upstream.mjs pick any-viewer <commit-sha>
-node scripts/upstream.mjs pick office-suite <commit-sha>
-
-# 3. 合并/挑选之后跑验证和构建
-npm run verify
-npm run build
+npm run upstream:status                         # 查看上游新提交
+node scripts/upstream.mjs pull office-suite     # 合并上游全部新提交
+node scripts/upstream.mjs pick office-suite <commit-sha>   # 只挑选单个修复提交
+npm run verify && npm run build
 ```
 
-**让上游合并长期少冲突的约定：**
-
-- 把 `vendor/` 当作**只读目录**（只由 `git subtree` 或 `git apply --directory` 维护）。你的二次开发功能写在根目录 `src/`，需要调整上游行为时在 `src/main.ts` 里包装/扩展子插件实例的方法。
-- `tests/core.test.mjs` 里有上游视图类型 ID 的漂移守卫测试——上游一旦改了视图 ID 常量，测试会直接失败并提示你去更新路由映射。
-- 想把合并后的仓库推到你自己的 GitHub 远程库：先在 GitHub 建空仓库，再执行 `git remote add origin <你的仓库地址>` 和 `git push -u origin main`（两个 `upstream-*` 远程保持独立用于追踪上游）。
+把 `vendor/` 当作只读目录：宿主功能写在 `src/`，需要调整上游行为时通过宿主包装（`HostBridge`、视图子类）实现，而不是直接改 vendor 文件。
 
 ## 限制、隐私与许可证
 
-- **仅桌面端**（`isDesktopOnly: true`，最低 App 版本 `1.13.0`）。Office Suite 的编辑器依赖桌面端 ProseMirror/DOM 与 Node 能力；虽然 Any Viewer 单独支持移动端，合并版因同时注册 Office Suite 编辑器视图统一标记为桌面端。Any Viewer 的声明式设置要求 App `1.13.0` 及以上。
-- **PDF 视图的外部网络请求（继承自 Office Suite）**：Office Suite 的 PDF 阅读器在加载 PDF 时会从 `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/` 拉取中日韩字符映射表（cmaps）。PDF 文档数据本身在本地读取，不上传任何文档内容；内嵌预览与 Office Suite 文档编辑器也不需要后端服务器。
-- **带片段的深链接**：Any Viewer 的 `[[file.docx#page=2]]` 深链接内部调用 `leaf.openFile`，跟随扩展名的默认归属。如果 `.docx` 归 Office Suite，会打开编辑器而不会执行 `#page=N` 定位（频繁使用页码深链接时可右键用 Any Viewer 阅读器打开，或把 `.docx` 默认归属切回 Any Viewer）。
-- **数据落点与迁移**：全部配置保存在 `<vault>/.obsidian/plugins/omni-office/data.json`（`routing`、`anyViewer`、`officeSuite` 三个命名空间）。首次启动时若对应命名空间为空，会自动读取旧合并版插件目录 `office-any-viewer` 以及单独安装的 `any-viewer`、`office-suite` 目录下的 `data.json` 导入（绝不覆盖新插件里已经保存的数据）。不涉及账号或凭据。
+- **仅桌面端**（`isDesktopOnly: true`，最低 App 版本 `1.13.0`）：编辑器依赖桌面端 ProseMirror/DOM 与 Node 能力。
+- **网络访问**：文档在本地读取，绝不上传。唯一的网络访问是可选的兜底 CMap 拉取——仅当内嵌表未覆盖某个 PDF 中日韩编码且用户配置的 `pdfCmapUrl`（默认 `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/`）可达时发生。可以改成内网镜像，或完全依赖内嵌表离线工作。
+- **带片段的深链接**：`[[file.docx#page=2]]` 会按扩展名归属在对应标签页视图打开；片段定位用于内嵌预览，从 OmniOffice 复制的 PDF 链接会指向当前页。
+- **数据落点与迁移**：配置保存在 `<vault>/.obsidian/plugins/omni-office/data.json`（`format: 2`）。首次启动会把旧 v0.1 的 `data.json`（含 `routing`、`anyViewer`、`officeSuite` 段落）原地迁移，不覆盖已保存的值。不涉及账号或凭据。
 - **测试与质量门禁：**
-  - `npm run typecheck` — 对 `src/` 与两个上游 `src/` 全量 TypeScript 检查。
-  - `npm run lint` — 在宿主代码上执行 `obsidianmd.configs.recommended` 规则（`eslint .`）。
-  - `npm test` — 宿主单元/集成/懒加载 chunk 测试（针对真实构建产物）+ 两个上游各自的 Node 测试套件（无 Chrome 环境时浏览器 E2E 自动跳过）。
-  - `npm run build` — 生产构建（`main.js`、`exceljs.js`、`pptx.js`、`docx-md.js`、合并后的 `styles.css`）。
-  - `npm run preflight` — 社区审核预检门禁（`scripts/preflight.mjs`），发版 bump 尚未 commit 时可加 `--skip-git-clean`。
-- **许可证：GPL-3.0-or-later。** Office Suite 采用 `GPL-3.0-or-later` 许可证；将 Any Viewer（MIT，兼容 GPL）与其合并后，**合并作品对外分发时必须遵循 GPL-3.0-or-later 并公开完整源代码与版权声明**。
-  - Office Suite — 版权所有者 Vishal Rashmika，见 `vendor/office-suite/LICENSE`（已复制到根目录 `LICENSE`）。
-  - Any Viewer — 版权所有者 (c) 2026 tingke，MIT License，见 `vendor/any-viewer/LICENSE`。
+  - `npm run typecheck` — 对 `src/` 与 `vendor/office-suite/src/` 全量 TypeScript 检查。
+  - `npm run lint` — 宿主代码执行 `eslint .`（`obsidianmd.configs.recommended`）。
+  - `npm test` — 基于真实构建产物 `main.js` 的 Node 测试套件：片段解析、内嵌生命周期/并发/过期渲染守卫、跨表公式、表格样式无损性、生命周期与卸载、旧版配置迁移、扩展名冲突以及产物/CSS 纯度审计。
+  - `npm run build` — 生产构建 `main.js` 与合并后的 `styles.css`。
+  - `npm run preflight` — 社区审核预检门禁（`scripts/preflight.mjs`）；发版 bump 尚未 commit 时可加 `--skip-git-clean`。
+- **许可证：GPL-3.0-or-later**（全文见 `LICENSE`）。Office Suite 采用 GPL-3.0-or-later，OmniOffice 作为组合作品以同一许可证分发。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。

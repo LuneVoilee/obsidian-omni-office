@@ -47,7 +47,7 @@ jobs:
       - name: Verify release artifacts
         shell: bash
         run: |
-          for f in main.js manifest.json styles.css exceljs.js pptx.js docx-md.js; do
+          for f in main.js manifest.json styles.css; do
             if [[ ! -f "$f" ]]; then
               echo "::error::Missing build artifact: $f"
               exit 1
@@ -62,9 +62,6 @@ jobs:
             main.js
             manifest.json
             styles.css
-            exceljs.js
-            pptx.js
-            docx-md.js
 
       - name: Generate build provenance attestations
         if: startsWith(github.ref, 'refs/tags/')
@@ -74,9 +71,6 @@ jobs:
             main.js
             manifest.json
             styles.css
-            exceljs.js
-            pptx.js
-            docx-md.js
 
       - name: Create GitHub Release (on tag)
         if: startsWith(github.ref, 'refs/tags/')
@@ -86,7 +80,4 @@ jobs:
             main.js
             manifest.json
             styles.css
-            exceljs.js
-            pptx.js
-            docx-md.js
           generate_release_notes: true

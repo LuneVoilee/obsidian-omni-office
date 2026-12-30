@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Deploy the built merged plugin into a local Obsidian vault.
+ * Deploy the built plugin into a local Obsidian vault.
  *
  * Usage:
  *   node scripts/deploy.mjs [--vault <vaultPath>] [--no-config]
  *
- * - Copies main.js, manifest.json, styles.css and the 3 lazy chunks to
+ * - Copies main.js, manifest.json and styles.css to
  *   <vault>/.obsidian/plugins/omni-office/
  * - Unless --no-config is passed, backs up community-plugins.json and updates
  *   it: removes "any-viewer", "office-suite" and the legacy merged id
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_VAULT = "D:/UnityProjects/MoeStudio/Assets/策划库";
 const PLUGIN_ID = "omni-office";
-const FILES = ["main.js", "manifest.json", "styles.css", "exceljs.js", "pptx.js", "docx-md.js"];
+const FILES = ["main.js", "manifest.json", "styles.css"];
 
 const args = process.argv.slice(2);
 const vaultIdx = args.indexOf("--vault");

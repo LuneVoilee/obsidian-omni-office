@@ -1,9 +1,9 @@
 {
   "id": "omni-office",
-  "name": "Omni Office",
-  "version": "0.1.1",
+  "name": "OmniOffice",
+  "version": "1.0.0",
   "minAppVersion": "1.13.0",
-  "description": "Preview files inline and in a reader tab, and edit Word, Excel, PowerPoint, CSV and PDF files.",
+  "description": "Single-engine viewer & editor for Word, Excel, PowerPoint, CSV/TSV and PDF files with read-only inline embeds and a unified skin system.",
   "author": "LuneVoilee",
   "authorUrl": "https://github.com/LuneVoilee",
   "isDesktopOnly": true
