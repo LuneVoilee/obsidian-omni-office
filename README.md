@@ -33,8 +33,9 @@ layer. A checklist for capturing real UI screenshots from your build lives in
   plugin yield instead of fighting another embed plugin.
 - **Fragment-aware embeds** — pages (`#page=2`, `#page=2~5`, `#2~`), spreadsheet
   sheets and ranges (`#Budget`, `#Budget!A1:D10`, `#5:20`), DOCX headings
-  (`#Introduction`) and slide/page ranges for `.pptx`/`.pdf`; sizes accept
-  `|300`, `|x200`, `|300x200` or CSS declarations such as `|width:50%`.
+  (`#Introduction`), and slide/page ranges for `.pptx` (`#slide=3` or `#page=3`)
+  and `.pdf`; sizes accept `|300`, `|x200`, `|300x200` or CSS declarations such
+  as `|width:50%`.
 - **Unified skin system** — select `office-native`, `obsidian-native` or
   `compact-flat` independently for tab editors and for inline embeds; switch
   paper between `light`, `dark` and `sepia`; restyle tables with
@@ -44,14 +45,21 @@ layer. A checklist for capturing real UI screenshots from your build lives in
   `.xlsx` XML styles**.
 - **Style Settings friendly** — the bundled `/* @settings */` block (id
   `omni-office`) exposes accent, surfaces, borders, table palette, radii, cell
-  padding and table font size to the Style Settings plugin.
-- **Offline-first PDF CJK** — common Adobe CMap tables are embedded in the
-  bundle, so Chinese/Japanese/Korean PDFs render with no network. A configurable
-  CMap URL is only a fallback; if it fails the view retries without CMaps and
-  shows a one-time notice instead of a blank page.
+  padding and table font size to the Style Settings plugin. Values are written
+  to external `--omni-ss-*` variables that take precedence in every paper mode
+  and skin.
+- **Offline-first PDF CJK** — the Adobe CMap tables needed by common
+  Chinese/Japanese/Korean encodings (including the Adobe-GB1/CNS/Japan/Korea
+  CID→Unicode maps) are embedded in the bundle, so those PDFs render with no
+  network. The configurable CMap URL is only a fallback for uncommon encodings;
+  if it fails the view retries without CMaps and shows a one-time notice instead
+  of a blank page. Leave the URL empty or set it to `off` to disable fallback
+  requests entirely and run strictly offline.
 - **Safe PDF ownership** — OmniOffice owns the `.pdf` extension by default and
   restores Obsidian's native `pdf` view when you turn the toggle off, when the
-  extension is claimed by someone else, or when the plugin unloads.
+  extension is claimed by someone else, or when the plugin unloads. Turning
+  ownership or the PDF embed preview off also hands already-claimed PDF embeds
+  back to Obsidian's native embed.
 - **Single settings surface** — one **OmniOffice** tab with five groups
   (General & Language, Appearance & Skins, Inline Embeds, Formats & PDF,
   Presentation) replaces the old multi-tab setup. Existing v0.1 `data.json`
@@ -90,6 +98,9 @@ npm install
 npm run build
 npm run deploy        # copies main.js, manifest.json, styles.css into your vault
 ```
+
+`npm run build` also writes `.build-metafile.json`; run `npm run licenses` to
+regenerate `THIRD_PARTY_LICENSES.md` from it.
 
 `npm run deploy` targets the vault configured in `scripts/deploy.mjs`
 (`D:/UnityProjects/MoeStudio/Assets/策划库`). Override it or skip config edits:
@@ -134,6 +145,7 @@ All six formats can be embedded read-only in any note:
 ![[市场预算.xlsx#预算总览!A1:D10|400]]
 ![[市场预算.xlsx#5:20]]
 ![[发布计划.pptx#3|x200]]
+![[发布计划.pptx#slide=3|x200]]
 ![[附件.pdf#page=1|width:50%]]
 ```
 
@@ -146,9 +158,15 @@ Rules:
 - Each embed header shows the file icon, name, a fragment badge and buttons to
   open the file in a tab or externally; the header can be hidden in settings.
 - Sheet embeds are capped (default 100 rows × 30 columns); larger ranges show a
-  hint with an **Open in tab** button instead of rendering everything.
+  hint with an **Open in tab** button instead of rendering everything. Ranges
+  that point past the data clamp to the last used row/column; a missing sheet
+  name shows a notice and falls back to the active sheet.
+- `.pptx` fragments accept `#slide=N` (the syntax emitted by PPTX copy-deep-link
+  and Markdown export) as well as `#page=N` / `#N`.
 - Embeds respect each format's toggle in **Settings → OmniOffice → Inline
-  Embeds**; a disabled format falls back to a compact file card.
+  Embeds**; a disabled DOCX/sheet/PPTX embed falls back to a compact file card,
+  while PDF embeds stay with Obsidian's native embed (or restore it when the
+  toggle/ownership is turned off).
 
 ### Settings
 
@@ -164,8 +182,10 @@ Rules:
 5. **Presentation** — PPTX default view mode, transitions, speed and slide
    badge display.
 
-Active editors and live embeds update immediately when appearance settings
-change; no reload is needed.
+Active editors and live embeds update immediately when settings change — skin
+and paper tokens, embed height/row/column caps, per-format embed toggles, CMap
+options (existing PDF viewers reload), and PPTX presentation defaults — no
+Obsidian restart is needed.
 
 ### Commands
 
@@ -207,22 +227,28 @@ editing vendor files.
   encodings, and only when the embedded tables do not cover an encoding and the
   user-configured `pdfCmapUrl` (default
   `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/`) is reachable. Set the URL to
-  an internal mirror or leave the embedded tables to work fully offline.
-- **Deep links with fragments:** `[[file.docx#page=2]]` opens the file in its
-  assigned tab view; fragment locating applies to inline embeds, and PDF links
-  copied from OmniOffice point to the current page.
+  an internal mirror, or leave it empty / set `off` for strict offline mode (no
+  fallback request is made; only bundled tables are used).
+- **Deep links with fragments:** `[[file.docx#page=2]]`,
+  `[[deck.pptx#slide=3]]` or `[[sheet.xlsx#Budget!A1:C5]]` opens the file in its
+  assigned tab view (an existing tab for the same file is reused) and jumps to
+  the fragment; native PDFs receive `#page=N` through the ephemeral subpath.
+  Fragments work for both inline embeds and tab views; PDF/PPTX links copied
+  from OmniOffice point to the current page/slide.
 - **Data storage & migration:** settings live in
   `<vault>/.obsidian/plugins/omni-office/data.json` (`format: 2`). On first
   launch, an existing v0.1 `data.json` (including `routing`, `anyViewer`,
-  `officeSuite` sections) is migrated in place without overwriting saved values.
-  No accounts or credentials are used.
+  `officeSuite` sections) is migrated and sanitized values are written back,
+  with a `legacySnapshot` of the original envelope preserved. No accounts or
+  credentials are used.
 - **Testing & quality gates:**
   - `npm run typecheck` — TypeScript check for `src/` and `vendor/office-suite/src/`.
   - `npm run lint` — `eslint .` with `obsidianmd.configs.recommended` on host code.
   - `npm test` — Node test suite against the real built `main.js`, covering
-    fragment parsing, embed lifecycle/concurrency/stale-render guards,
-    cross-sheet formulas, lossless table styling, lifecycle/unload, legacy
-    migration, extension conflicts, and bundle/CSS purity audits.
+    fragment parsing and deep links, embed lifecycle/concurrency/removal,
+    OOXML/CSV round-trip fidelity and read-only guards, save-queue races,
+    formula/date semantics, cross-sheet formulas, lifecycle/unload, legacy
+    migration, extension conflicts, and bundle/CSS/license audits.
   - `npm run build` — production `main.js` and merged `styles.css`.
   - `npm run preflight` — community-review preflight gate
     (`scripts/preflight.mjs`); pass `--skip-git-clean` before committing a
@@ -231,6 +257,8 @@ editing vendor files.
   GPL-3.0-or-later; OmniOffice as a combined work is distributed under the same
   license. See `THIRD_PARTY_NOTICES.md` for the Office Suite attribution, the
   retained Any Viewer (MIT) notice from pre-1.0 releases, PDF.js / Adobe CMap
-  licenses, and bundled JavaScript libraries. When sharing builds, publish the
-  complete corresponding source (this repository including
+  licenses, and bundled JavaScript libraries. `THIRD_PARTY_LICENSES.md`
+  (generated by `npm run licenses` from the build metafile) carries the complete
+  license texts and is attached to every GitHub Release. When sharing builds,
+  publish the complete corresponding source (this repository including
   `vendor/office-suite/`).

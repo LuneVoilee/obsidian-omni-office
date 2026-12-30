@@ -14,11 +14,11 @@
 
 - **全部 Office 格式单一引擎** — `.docx`、`.xlsx`、`.csv`、`.tsv`、`.pptx`、`.pdf` 标签页统一使用 Office Suite 编辑器（所见即所得 Word、带公式的表格网格、幻灯片编辑/放映/备注、PDF 批注与配色方案）。编辑与内嵌共用解析器、公式求值与文档模型，同一文件不会走两套管线。
 - **只读内嵌预览** — 在笔记里写 `![[报告.docx#page=2|300]]`，阅读视图与实时预览都会在轻量只读框架里显示该页，无需离开当前笔记。内嵌懒加载（滚动接近时才渲染）、限并发（最多 2 个同时渲染）、可取消（过期结果绝不写回 DOM），笔记关闭时完整释放；内置抢占预算，遇到其他内嵌插件会主动让出而不是互相抢占循环。
-- **片段感知的内嵌** — 页码（`#page=2`、`#page=2~5`、`#2~`）、工作表与单元格区域（`#预算总览`、`#预算总览!A1:D10`、`#5:20`）、DOCX 标题（`#引言`）以及 `.pptx`/`.pdf` 的页码片段；尺寸支持 `|300`、`|x200`、`|300x200` 或 CSS 声明（`|width:50%`）。
+- **片段感知的内嵌** — 页码（`#page=2`、`#page=2~5`、`#2~`）、工作表与单元格区域（`#预算总览`、`#预算总览!A1:D10`、`#5:20`）、DOCX 标题（`#引言`），以及 `.pptx`（`#slide=3` 或 `#page=3`）/`.pdf` 的页码片段；尺寸支持 `|300`、`|x200`、`|300x200` 或 CSS 声明（`|width:50%`）。
 - **统一皮肤系统** — 标签页与内嵌可分别选择 `office-native`、`obsidian-native`、`compact-flat` 三套皮肤；纸张支持 `light`、`dark`、`sepia`；表格层支持 `spreadsheet` / `horizontal` / `minimal` 网格风格、斑马纹、密度、圆角以及单元格源色 `preserve` / `theme` 覆盖。皮肤完全由 CSS（`--omni-*` Token + `data-omni-*` 属性）驱动，**绝不改写 `.xlsx` 内的 XML 样式数据**。
-- **兼容 Style Settings** — 内置 `/* @settings */` 块（id `omni-office`），把强调色、表面色、边框、表格配色、圆角、单元格内边距、表格字号暴露给 Style Settings 插件。
-- **离线优先的 PDF 中文支持** — 常用 Adobe CMap 表已内嵌进构建产物，中日韩 PDF 无需联网即可正确渲染；可配置的 CMap URL 仅作兜底，拉取失败时会用无 CMap 方式重试并弹出一次性提示，而不是显示空白页。
-- **安全的 PDF 归属切换** — 默认由 OmniOffice 接管 `.pdf`；关闭开关、扩展名被其他插件占用或插件卸载时，都会干净地恢复 Obsidian 原生 `pdf` 视图。
+- **兼容 Style Settings** — 内置 `/* @settings */` 块（id `omni-office`），把强调色、表面色、边框、表格配色、圆角、单元格内边距、表格字号暴露给 Style Settings 插件。设置写入外部 `--omni-ss-*` 变量，在所有纸张模式与皮肤下都优先生效。
+- **离线优先的 PDF 中文支持** — 常用中日韩编码所需的 Adobe CMap 表（含 Adobe-GB1/CNS/Japan/Korea 的 CID→Unicode 映射）已内嵌进构建产物，无需联网即可正确渲染；可配置的 CMap URL 仅作少见编码的兜底，拉取失败时会用无 CMap 方式重试并弹出一次性提示，而不是显示空白页。把 URL 留空或填 `off` 可彻底禁用兜底请求、严格离线运行。
+- **安全的 PDF 归属切换** — 默认由 OmniOffice 接管 `.pdf`；关闭开关、扩展名被其他插件占用或插件卸载时，都会干净地恢复 Obsidian 原生 `pdf` 视图。关闭 PDF 归属或 PDF 内嵌预览时，已由 OmniOffice 认领的 PDF 内嵌也会交还 Obsidian 原生内嵌。
 - **单一设置页** — 一个 **OmniOffice** 设置页包含五个分组（通用与语言 / 外观与皮肤 / 内嵌预览 / 格式与 PDF / 演示文稿），取代旧版多个设置页；旧 v0.1 的 `data.json` 会自动迁移。
 
 ## 安装说明
@@ -48,6 +48,8 @@ npm install
 npm run build
 npm run deploy        # 把 main.js、manifest.json、styles.css 复制进你的库
 ```
+
+`npm run build` 同时写出 `.build-metafile.json`，随后运行 `npm run licenses` 可据它重新生成 `THIRD_PARTY_LICENSES.md`。
 
 `npm run deploy` 默认部署到 `scripts/deploy.mjs` 里配置的库路径（`D:/UnityProjects/MoeStudio/Assets/策划库`）。可用参数覆盖目标库或跳过配置修改：
 
@@ -84,6 +86,7 @@ node scripts/deploy.mjs --no-config
 ![[市场预算.xlsx#预算总览!A1:D10|400]]
 ![[市场预算.xlsx#5:20]]
 ![[发布计划.pptx#3|x200]]
+![[发布计划.pptx#slide=3|x200]]
 ![[附件.pdf#page=1|width:50%]]
 ```
 
@@ -92,8 +95,9 @@ node scripts/deploy.mjs --no-config
 - 片段必须写在 `|别名` **之前**（`|300#page=2` 不会被解析）；范围用 `~`（也接受 `-`），末尾的 `~` 表示“直到最后”。
 - 尺寸支持 `300`（宽）、`x200`（高）、`300x200`，或 CSS 声明（`width:50%`、`min-width:300px`、`max-height:400px`）。
 - 每个内嵌头部显示文件图标、文件名、片段徽标，以及“在标签页打开”“外部打开”按钮；头部可在设置中隐藏。
-- 表格内嵌有行列上限（默认 100 行 × 30 列）；超出时显示提示与“在标签页打开”按钮，而不是把整张表铺开。
-- 可在 **设置 → OmniOffice → 内嵌预览** 按格式关闭内嵌；关闭后该格式回退为紧凑文件卡片。
+- 表格内嵌有行列上限（默认 100 行 × 30 列）；超出时显示提示与“在标签页打开”按钮，而不是把整张表铺开。范围完全越过数据时收敛到最后一个已用行列；条目的工作表名不存在时会给出提示并回落显示活动工作表。
+- `.pptx` 片段同时接受 `#slide=N`（PPTX 复制深链接与 Markdown 导出使用的语法）以及 `#page=N` / `#N`。
+- 可在 **设置 → OmniOffice → 内嵌预览** 按格式关闭内嵌；关闭 DOCX/表格/PPTX 后该格式回退为紧凑文件卡片，PDF 则保留或恢复 Obsidian 原生内嵌。
 
 ### 设置页
 
@@ -105,7 +109,7 @@ node scripts/deploy.mjs --no-config
 4. **格式与 PDF** — PDF 标签页归属开关、PDF 自动保存、默认 PDF 配色方案、兜底 CMap URL。
 5. **演示文稿** — PPTX 默认视图模式、切换动画、速度与页码徽标显示。
 
-外观设置修改后，已打开的编辑器与在屏内嵌会立即刷新，无需重启。
+外观、内嵌、CMap 与 PPTX 演示设置修改后，已打开的编辑器与在屏内嵌会立即刷新（皮肤与纸张 Token、内嵌高度/行列上限、各格式内嵌开关、重新加载 PDF 视图、PPTX 视图模式/转场/速度/页码徽标），无需重启 Obsidian。
 
 ### 命令
 
@@ -131,13 +135,13 @@ npm run verify && npm run build
 ## 限制、隐私与许可证
 
 - **仅桌面端**（`isDesktopOnly: true`，最低 App 版本 `1.13.0`）：编辑器依赖桌面端 ProseMirror/DOM 与 Node 能力。
-- **网络访问**：文档在本地读取，绝不上传。唯一的网络访问是可选的兜底 CMap 拉取——仅当内嵌表未覆盖某个 PDF 中日韩编码且用户配置的 `pdfCmapUrl`（默认 `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/`）可达时发生。可以改成内网镜像，或完全依赖内嵌表离线工作。
-- **带片段的深链接**：`[[file.docx#page=2]]` 会按扩展名归属在对应标签页视图打开；片段定位用于内嵌预览，从 OmniOffice 复制的 PDF 链接会指向当前页。
-- **数据落点与迁移**：配置保存在 `<vault>/.obsidian/plugins/omni-office/data.json`（`format: 2`）。首次启动会把旧 v0.1 的 `data.json`（含 `routing`、`anyViewer`、`officeSuite` 段落）原地迁移，不覆盖已保存的值。不涉及账号或凭据。
+- **网络访问**：文档在本地读取，绝不上传。唯一的网络访问是可选的兜底 CMap 拉取——仅当内嵌表未覆盖某个 PDF 中日韩编码且用户配置的 `pdfCmapUrl`（默认 `https://unpkg.com/pdfjs-dist@3.11.174/cmaps/`）可达时发生。可以改成内网镜像；把 URL 留空或填 `off` 则严格离线，只使用内嵌表、不发起任何兜底请求。
+- **带片段的深链接**：`[[file.docx#page=2]]`、`[[deck.pptx#slide=3]]`、`[[表格.xlsx#预算总览!A1:C5]]` 会按扩展名归属在对应标签页视图打开（同一文件已打开时复用并聚焦已有标签页），并跳转到对应片段；原生 PDF 通过 ephemeral subpath 接收 `#page=N`。内嵌预览与标签页都支持片段定位，从 OmniOffice 复制的 PDF/PPTX 链接会指向当前页/当前幻灯片。
+- **数据落点与迁移**：配置保存在 `<vault>/.obsidian/plugins/omni-office/data.json`（`format: 2`）。首次启动会把旧 v0.1 的 `data.json`（含 `routing`、`anyViewer`、`officeSuite` 段落）迁移并把规范化后的值写回，同时在 `legacySnapshot` 保留迁移前快照。不涉及账号或凭据。
 - **测试与质量门禁：**
   - `npm run typecheck` — 对 `src/` 与 `vendor/office-suite/src/` 全量 TypeScript 检查。
   - `npm run lint` — 宿主代码执行 `eslint .`（`obsidianmd.configs.recommended`）。
-  - `npm test` — 基于真实构建产物 `main.js` 的 Node 测试套件：片段解析、内嵌生命周期/并发/过期渲染守卫、跨表公式、表格样式无损性、生命周期与卸载、旧版配置迁移、扩展名冲突以及产物/CSS 纯度审计。
+  - `npm test` — 基于真实构建产物 `main.js` 的 Node 测试套件：片段解析与深链接、内嵌生命周期/并发/移除回收、OOXML/CSV 往返保真与只读保护、保存队列竞态、公式与日期语义、跨表公式、生命周期与卸载、旧版配置迁移、扩展名冲突以及产物/CSS/许可审计。
   - `npm run build` — 生产构建 `main.js` 与合并后的 `styles.css`。
   - `npm run preflight` — 社区审核预检门禁（`scripts/preflight.mjs`）；发版 bump 尚未 commit 时可加 `--skip-git-clean`。
-- **许可证：GPL-3.0-or-later**（全文见 `LICENSE`）。Office Suite 采用 GPL-3.0-or-later，OmniOffice 作为组合作品以同一许可证分发。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。
+- **许可证：GPL-3.0-or-later**（全文见 `LICENSE`）。Office Suite 采用 GPL-3.0-or-later，OmniOffice 作为组合作品以同一许可证分发。Office Suite 署名、1.0 之前版本保留的 Any Viewer（MIT）版权声明、PDF.js / Adobe CMap 许可以及打包的 JavaScript 库清单见 `THIRD_PARTY_NOTICES.md`；`THIRD_PARTY_LICENSES.md`（由 `npm run licenses` 从构建 metafile 生成）收录全部打包库的完整许可证文本，并随每个 GitHub Release 附件分发。对外分发构建产物时，请同时公开完整对应源码（本仓库，含 `vendor/office-suite/`）。

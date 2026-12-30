@@ -8,7 +8,7 @@
 
 ## 核心铁律
 
-1. **不要直接手改 `vendor/`**。只通过 `git subtree` 或 `scripts/upstream.mjs` 更新；已记录的宿主适配只包括：Host 注入的 PDF document options（离线 CMap）、公式引擎显式 workbook 上下文、DOCX 图片视图/表格网格/PPTX 放映的监听泄漏修复、`pdf-view.ts` 不再硬编码 `"office-suite"`。
+1. **不要直接手改 `vendor/`**。只通过 `git subtree` 或 `scripts/upstream.mjs` 更新；本仓库在 `vendor/office-suite` 上保留的宿主适配清单见下方「Vendor 补丁与上游同步」。
 2. 二开功能写 `src/`；调整上游行为优先用宿主包装：`src/views.ts` 的四个视图子类 + `src/main.ts` 的 `HostBridge`（实现 `OfficeHost`）。
 3. **硬红线**：`main.js` 与 `package.json` 生产依赖不得出现 `docx-preview`、`exceljs`、`xlsx`/`SheetJS`、`pptx-preview`、`mammoth`、`turndown`；不得新增第二个渲染器或恢复 Any Viewer。
 4. **单一写入方**：扩展名映射只由 `ExtensionOwnership`（`src/core/extensions.ts`）写入；皮肤只通过 `--omni-*` + `data-omni-*` 生效，绝不在皮肤路径改写 `.xlsx` XML 样式。
@@ -19,12 +19,25 @@
 ```bash
 npm run typecheck   # 覆盖 src 与 vendor/office-suite/src
 npm run lint        # eslint .（宿主代码跑 obsidianmd recommended）
-npm test            # tests/*.test.mjs（测真实构建产物与 esbuild 源码包）
-npm run build       # 产出 main.js + 合并 styles.css（无 lazy chunks）
-node scripts/preflight.mjs --skip-git-clean
+npm test            # pretest 会重建产物；tests/*.test.mjs（测真实构建产物与 esbuild 源码包）
+npm run build       # 产出 main.js + styles.css + .build-metafile.json
+npm run licenses    # 由 metafile 重新生成 THIRD_PARTY_LICENSES.md（随 Release 分发）
+node scripts/preflight.mjs --skip-git-clean --tag X.Y.Z   # X.Y.Z 必须等于 manifest.version
 ```
 
+`eslint .` 只扫描 `src/`（宿主代码），`vendor/` 由 `npm run typecheck` 与 `tests/` 覆盖；lint 警告会在 preflight 汇总里显式列出，不作为失败项。preflight 的通过结论仅代表本地结构与流水线检查，社区目录能否发现插件仍取决于把默认分支上对应的裸 `X.Y.Z` tag 发布为 GitHub Release。
+
 改完 `vendor/` 子树同步后，先确认换行符为 LF（仓库 `.gitattributes` 强制 `eol=lf`，上游正则按 LF 匹配）。`src/host.css` 不允许 `!important`；`tests/audit.test.mjs` 会扫描产物纯度、Token 数量、监听配对与遗留插件标识。
+
+## Vendor 补丁与上游同步
+
+`vendor/office-suite` 是 `upstream-office-suite` 的 `main` 子树；以下本地适配以提交形式沉淀在仓库中，**不是**上游代码：
+
+- 宿主桥接：PDF document options（离线 CMap / loading task 生命周期）、公式引擎显式 workbook 上下文与日期/整列引用修复、OOXML 补丁式保存与只读保护、编辑器保存队列/深链接/清理修复、DOCX 图片视图/表格菜单/表格网格、PPTX 放映与工具栏的监听泄漏修复、PPTX 超链接协议白名单与选中描边消费 `--omni-accent`、`pdf-view.ts` 不再硬编码 `"office-suite"`。
+- 保真与无损保存：`xlsx-document.ts`（编辑基线 `baselineById` 仅重建脏单元格、新 Sheet 登记可编辑 DOM、缺 worksheet part 抛错）、`docx-document.ts`（`blockSources` 复用未改块原 XML、段落/字体/表格属性往返校验只读）、`ooxml-parser.ts` / `ooxml-serializer.ts`（`registerBlockSource` / `getOriginalBlockElement`、高亮色映射回 `ST_HighlightColor`）、`style.ts`（`HIGHLIGHT_COLOR_NAMES`）、`cell.ts` / `workbook.ts` / `csv-service.ts`（`rawSource`、源字段与行尾边界、引号外分隔符识别）、`spreadsheet-view.ts`（`applyEditedValue` 无损编辑三入口、按文件重算 `readOnly`、ephemeral subpath 交接）。
+- 会话与计算：`pdf-view.ts`（外部同步与保存共用 `saveQueue`/`editRevision`、冲突保留本地、`vault.offref` 退订、重载串行绑定会话）、`workbook-evaluator.ts`（保留完整范围尺寸与稀疏条件计数/求和）。
+
+同步流程：`node scripts/upstream.mjs fetch` → `node scripts/upstream.mjs status` 查看未合并提交 → `pull` / `pick <sha>` 时逐个比对上述文件，保留本地适配并变基到新上游代码（不要整文件覆盖）→ 检查 LF 与 `git diff --check` → `npm run verify && npm run build && node scripts/preflight.mjs --skip-git-clean --tag X.Y.Z`，其中 `tests/save-fidelity.test.mjs` 覆盖上述 P0 保真回归。长期应将可泛化的修复回推上游以减少本地补丁面。
 
 ## 构建约束
 
@@ -33,4 +46,4 @@ node scripts/preflight.mjs --skip-git-clean
 
 ## 许可证
 
-整体按 `GPL-3.0-or-later` 分发；`LICENSE` 保留 Office Suite 的 GPL 全文，`THIRD_PARTY_NOTICES.md` 保留 Office Suite 署名、Any Viewer（MIT）历史版权声明、PDF.js/Adobe CMap 与打包 JS 库清单。面向用户的文案遵守仓库既有中英双语 README 同步更新要求。
+整体按 `GPL-3.0-or-later` 分发；`LICENSE` 保留 Office Suite 的 GPL 全文，`THIRD_PARTY_NOTICES.md` 保留 Office Suite 署名、Any Viewer（MIT）历史版权声明、PDF.js/Adobe CMap 与打包 JS 库清单，`THIRD_PARTY_LICENSES.md` 为 `npm run licenses` 生成的完整许可证文本（随 Release 附件分发）。面向用户的文案遵守仓库既有中英双语 README 同步更新要求。
