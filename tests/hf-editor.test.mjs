@@ -17,12 +17,12 @@ Module._load = function (id, ...args) {
 };
 const { DOMParser, XMLSerializer } = require("@xmldom/xmldom");
 Object.assign(globalThis, { DOMParser, XMLSerializer });
-const { SpreadsheetView, XlsxDocument, lifecycle, configureI18n } = await loadSource("tests/hf-entry.ts");
-async function open(data, ext = "xlsx") {
+const { ReloadableSpreadsheetView, SpreadsheetView, XlsxDocument, lifecycle, configureI18n } = await loadSource("tests/hf-entry.ts");
+async function open(data, ext = "xlsx", View = SpreadsheetView) {
   installFakeDom();
   globalThis.__notices = [];
   const state = { data },
-    view = new SpreadsheetView({
+    view = new View({
       app: {
         vault: {
           read: async () => state.data,
@@ -341,4 +341,92 @@ test("spreadsheet save errors identify the cause and protect changes during retr
   assert.match(__notices.at(-1).message, /保留外部修改.*recovery-/);
   assert.match(await xml({ data: copy }), /<f>SUM\(Rates\)<\/f><v>15<\/v>/);
   configureI18n("auto");
+});
+
+const clickDialog = (view, index) => view.dialog.contentEl.children.at(-1).children[index].onclick();
+test("reload restores XLSX edits in memory on the newest disk data, recalculates and saves without a copy", async () => {
+  const { view, state } = await open(await fixture(), "xlsx", ReloadableSpreadsheetView);
+  const original = view.workbook;
+  view.onCellEditFinished(0, 0, "10");
+  state.data = await fixture(plain.replace("<v>3</v>", "<v>8</v>"));
+  await view.requestSave();
+  assert.ok(view.dialog);
+  assert.equal(__notices.length, 0);
+  clickDialog(view, 0);
+  await view.saveNow();
+  assert.ok(!view.dialog);
+  await view.requestSave();
+  clickDialog(view, 1);
+  await view.saveChain;
+  assert.notEqual(view.workbook, original);
+  assert.equal(view.currentSheet.cells["0,1"].value, 20);
+  assert.ok(view.dirty);
+  await view.requestSave();
+  assert.equal(view.dirty, false);
+  assert.match(await xml(state), /<f>SUM\(Rates\)<\/f><v>20<\/v>/);
+  await view.onClose();
+});
+
+for (const keepLocal of [true, false]) test(`CSV overlap keeps ${keepLocal ? 'local' : 'disk'} and independent changes`, async () => {
+  const { view, state } = await open('a,b,c', 'csv', ReloadableSpreadsheetView);
+  view.app.vault.modify = async (_, text) => { state.data = text; };
+  view.onCellEditFinished(0, 0, 'mine');
+  view.onCellEditFinished(0, 1, 'also');
+  state.data = 'disk,b,"changed"';
+  await view.requestSave();
+  clickDialog(view, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  clickDialog(view, keepLocal ? 2 : 1);
+  await view.saveChain;
+  await view.requestSave();
+  assert.equal(state.data, `${keepLocal ? 'mine' : 'disk'},also,"changed"`);
+  await view.onClose();
+});
+
+test('invalid replacement leaves the dirty spreadsheet open for retry', async () => {
+  const { view, state } = await open(await fixture(), 'xlsx', ReloadableSpreadsheetView);
+  const original = view.workbook, data = state.data;
+  view.onCellEditFinished(0, 0, '10');
+  state.data = new ArrayBuffer(10);
+  await view.requestSave();
+  clickDialog(view, 1);
+  await view.saveChain;
+  assert.equal(view.workbook, original);
+  assert.equal(view.dirty, true);
+  assert.equal(view.currentSheet.cells['0,0'].value, 10);
+  assert.ok(__notices.length);
+  state.data = data;
+  await view.onClose();
+});
+
+test('TSV reload can be undone to the new disk baseline and repeated conflicts can be cancelled', async () => {
+  const { view, state } = await open('a\tb', 'tsv', ReloadableSpreadsheetView);
+  view.app.vault.modify = async (_, text) => { state.data = text; };
+  view.onCellEditFinished(0, 0, 'mine');
+  state.data = 'a\tnew';
+  await view.requestSave();
+  clickDialog(view, 1);
+  await view.saveChain;
+  assert.equal(view.currentSheet.cells['0,0'].value, 'mine');
+  view.onUndo();
+  assert.equal(view.currentSheet.cells['0,0'].value, 'a');
+  assert.equal(view.currentSheet.cells['0,1'].value, 'new');
+  view.onRedo();
+  state.data = 'theirs\tnew';
+  await view.requestSave();
+  clickDialog(view, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  view.dialog.close();
+  await view.saveChain;
+  assert.equal(view.currentSheet.cells['0,0'].value, 'mine');
+  assert.equal(state.data, 'theirs\tnew');
+  assert.equal(view.dirty, true);
+  await view.requestSave();
+  clickDialog(view, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  clickDialog(view, 1);
+  await view.saveChain;
+  assert.equal(view.dirty, false);
+  assert.equal(view.currentSheet.cells['0,0'].value, 'theirs');
+  await view.onClose();
 });

@@ -1,11 +1,9 @@
 import type { TFile, WorkspaceLeaf } from "obsidian";
 import { DocxView, VIEW_TYPE_DOCX } from "../vendor/office-suite/src/presentation/docx/docx-view";
-import {
-  SpreadsheetView,
-  VIEW_TYPE_SHEET,
-} from "../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-view";
+import { VIEW_TYPE_SHEET } from "../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-view";
 import { PptxView, VIEW_TYPE_PPTX } from "../vendor/office-suite/src/presentation/pptx/pptx-view";
 import { PdfView, VIEW_TYPE_PDF } from "../vendor/office-suite/src/presentation/pdf/pdf-view";
+import { ReloadableSpreadsheetView } from "./core/sheet-reload";
 import type OmniOfficePlugin from "./main";
 
 export type EditorKind = "docx" | "sheet" | "pptx" | "pdf";
@@ -17,9 +15,8 @@ export interface HostedEditorView {
 }
 
 /**
- * Subclasses only add host decoration (appearance attributes + toolbar
- * appearance menu) and paper-toggle persistence on top of the Office Suite
- * views; the engine itself stays untouched.
+ * Host wrappers add appearance controls, paper preferences and spreadsheet
+ * conflict resolution without modifying the Office Suite engine.
  */
 export class OmniDocxView extends DocxView implements HostedEditorView {
   private readonly host: OmniOfficePlugin;
@@ -54,7 +51,7 @@ export class OmniDocxView extends DocxView implements HostedEditorView {
   }
 }
 
-export class OmniSpreadsheetView extends SpreadsheetView implements HostedEditorView {
+export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements HostedEditorView {
   private readonly host: OmniOfficePlugin;
   private ready = false;
 

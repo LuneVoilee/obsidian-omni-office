@@ -3,7 +3,7 @@ import { chromium } from "playwright-core";
 import { build } from "esbuild";
 import { existsSync } from "node:fs";
 import { fixture, plain, extra } from "./hf-fixture.mjs";
-const entry = "./vendor/office-suite/src/presentation/spreadsheet/spreadsheet-view.ts";
+const entry = "./src/core/sheet-reload.ts";
 const stub = `
 Object.assign(HTMLElement.prototype,{
  createEl(tag,opts={}){const el=document.createElement(tag);this.append(el);if(typeof opts==='string')opts={cls:opts};const {cls,text,attr,...other}=opts;el.className=cls||'';el.textContent=text??'';for(const key in attr)el.setAttribute(key,attr[key]);return Object.assign(el,other)},
@@ -12,11 +12,11 @@ export const moment={locale:()=> 'en'};
 export class FileView{constructor(leaf){this.app=leaf.app;this.contentEl=document.body.createDiv()}}
 export class TFile{}
 export class Notice{constructor(message){window.messages.push(message);document.body.createDiv({text:message,cls:'notice'})}}
-export class Modal{constructor(){this.root=document.createElement('dialog');this.titleEl=this.root.createEl('h2');this.contentEl=this.root.createDiv()}open(){document.body.append(this.root);this.root.showModal()}close(){this.root.remove()}}
+export class Modal{constructor(){this.root=document.createElement('dialog');this.titleEl=this.root.createEl('h2');this.contentEl=this.root.createDiv()}open(){document.body.append(this.root);this.root.showModal()}close(){this.root.remove();this.onClose?.()}}
 `;
 const source = await build({
   stdin: {
-    contents: `import {SpreadsheetView} from '${entry}';window.messages=[];window.openBook=async bytes=>{if(window.view)await view.onClose();if(bytes)window.data=new Uint8Array(bytes).buffer;window.view=new SpreadsheetView({app:{vault:{readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}}});view.file={extension:'xlsx',name:'test.xlsx'};await view.onLoadFile(view.file)}`,
+    contents: `import {ReloadableSpreadsheetView as SpreadsheetView} from '${entry}';window.messages=[];window.openBook=async bytes=>{if(window.view)await view.onClose();if(bytes)window.data=new Uint8Array(bytes).buffer;window.view=new SpreadsheetView({app:{vault:{readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}}});view.file={extension:'xlsx',name:'test.xlsx'};await view.onLoadFile(view.file)}`,
     resolveDir: process.cwd(),
   },
   plugins: [
@@ -232,6 +232,17 @@ try {
   assert.equal(await page.locator(".docx-save-indicator").last().textContent(), "Saved");
   await page.evaluate(() => openBook());
   assert.equal(await cell(6, 1).textContent(), "6");
+  await open(plain);
+  await page.evaluate(async bytes => {
+    view.onCellEditFinished(0, 0, "10");
+    window.data = new Uint8Array(bytes).buffer;
+    await view.requestSave();
+  }, Array.from(new Uint8Array(await fixture(plain.replace("<v>3</v>", "<v>8</v>")))));
+  await page.getByRole("button", { name: "Reload and restore edits" }).click();
+  await page.waitForFunction(() => !view.dialog && !view.dirty);
+  assert.equal(await cell(0, 1).textContent(), "20");
+  await page.evaluate(() => openBook());
+  assert.equal(await cell(0, 1).textContent(), "20");
   await page.evaluate(() => view.onClose());
   assert.deepEqual(errors, []);
   console.log("Chromium spreadsheet interaction checks passed");
