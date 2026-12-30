@@ -4,7 +4,7 @@
 
 保留完整子树，便于按提交同步上游。根构建从 `src/main.ts` 进入引擎源码，另行拼接上游样式。子树中的独立入口、设置页、预构建 `main.js` 和发布脚本用于上游项目，不进入宿主发布包。`view-fragment.ts` 等类型文件仍参与类型检查。
 
-用 `npm run build` 生成的 `.build-metafile.json` 核对 `outputs["main.js"].inputs`。XLSX 公式走 HyperFormula，CSV 仍需 `evaluateSheetWithWorkbook`，XLSX 也复用 `formatDisplayValue`。升级时分别验证这些路径。PDF 配色由引擎的 `normalizeSettings` 校验，宿主负责旧版迁移。
+用 `npm run build` 生成的 `.build-metafile.json` 核对 `outputs["main.js"].inputs`。XLSX、CSV 和 TSV 编辑器共用 HyperFormula。`src/core/sheet-csv.ts` 接管文本表格的编辑、重绘和保存，避免网格重绘再次调用旧求值器。同步时核对 `renderGrid`、`changed`、`refreshValues`、`performSave` 和 `releaseSession`，验证 `sheet-text-storage.ts` 导出的 XLSX 仍能重开。PDF 配色由引擎的 `normalizeSettings` 校验，宿主负责旧版迁移。
 
 ## 同步时逐项核对
 

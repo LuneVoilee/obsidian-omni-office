@@ -89,7 +89,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
     this.status?.classList.toggle("is-pending", dirty);
   }
 
-  override build(bar: HTMLElement, d: SpreadsheetToolbarDelegate) {
+  override build(bar: HTMLElement, d: SpreadsheetToolbarDelegate & { isCsv?: boolean; saveAsXlsx?(): Promise<void> }) {
     this.dispose();
     const actions = this.root.parentElement?.querySelector<HTMLElement>(":scope > .view-header .view-actions");
     const status = this.status = (actions ?? bar).createDiv({ cls: "omni-sheet-status" });
@@ -118,6 +118,9 @@ export class SheetToolbar extends SpreadsheetToolbar {
     const history = group();
     shortcutButton(history, "undo-2", t("sheetUndo"), "Ctrl+Z", () => d.onUndo());
     shortcutButton(history, "redo-2", t("sheetRedo"), "Ctrl+Y", () => d.onRedo());
+    if (d.isCsv && d.saveAsXlsx) {
+      sheetButton(history, "file-spreadsheet", t("csvExcel"), () => { void d.saveAsXlsx?.(); });
+    }
     const numbers = group();
     sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
     sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));

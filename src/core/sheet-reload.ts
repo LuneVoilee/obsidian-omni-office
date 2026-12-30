@@ -1,8 +1,8 @@
 import { Modal, Notice, type TFile } from "obsidian";
-import { SpreadsheetView } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-view";
+import { CsvSpreadsheetView } from "./sheet-csv";
 import { XlsxDocument } from "../../vendor/office-suite/src/infrastructure/spreadsheet/xlsx-document";
 import {
-  coordToA1, evaluateSheetFormulas, parseCSV, type CellData, type WorkbookData,
+  coordToA1, parseCSV, type CellData, type WorkbookData,
 } from "../../vendor/office-suite/src/domain/spreadsheet";
 import { t } from "../i18n";
 
@@ -67,15 +67,14 @@ function planRestore(base: WorkbookData, local: WorkbookData, disk: WorkbookData
 
 // Keep the engine's original session alive until parsing, merging and formula
 // evaluation succeed. The engine exposes no public reload-without-flush hook.
-export class ReloadableSpreadsheetView extends SpreadsheetView {
+export class ReloadableSpreadsheetView extends CsvSpreadsheetView {
   private dialog?: Modal;
   private deferredBaseline?: string | ArrayBuffer;
-  private leaving = false;
 
   protected onSheetRestored(): void { /* Host toolbar decoration hook. */ }
 
   private dismissConflict() {
-    this.leaving = true;
+    this.prepareToLeave();
     this.dialog?.close();
   }
 
@@ -101,7 +100,7 @@ export class ReloadableSpreadsheetView extends SpreadsheetView {
   }
 
   private bindConflict(file: TFile) {
-    this.leaving = false;
+    this.bindTextSheet();
     this.deferredBaseline = undefined;
     this["feedback"].onDiskChanged = () => {
       const baseline = this["session"]["baseline"];
@@ -164,15 +163,13 @@ export class ReloadableSpreadsheetView extends SpreadsheetView {
       disk.activeSheetIndex = local.activeSheetIndex;
       const snapshot = structuredClone(disk);
       const dirty = plan.apply(mine);
-      if (dirty) {
-        if (next) next.formulas?.rebuild();
-        else evaluateSheetFormulas(disk.sheets[0], disk);
-      }
+      if (dirty) next?.formulas?.rebuild();
       const previous = this.xlsxDoc;
       const grid = this["grid"], active = grid.activeCell, selection = grid.selectionRange;
       const top = this["gridContainerEl"]?.scrollTop ?? 0, left = this["gridContainerEl"]?.scrollLeft ?? 0;
       const render = () => {
         this["tools"]?.destroy();
+        this["tools"] = undefined;
         grid.destroy();
         grid.activeCell = active;
         grid.selectionRange = selection;

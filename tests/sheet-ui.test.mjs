@@ -32,13 +32,15 @@ const source = await build({
       import { renderSheetEmbed } from './src/embed/renderers/sheet';
       import { applyTabAppearance,applyEmbedAppearance } from './src/core/appearance';
       window.messages=[];
-      const app={workspace:{on:(_,fn)=>window.changeTheme=fn},vault:{readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}};
+      window.copies=[];
+      const app={workspace:{on:(_,fn)=>window.changeTheme=fn},vault:{getAbstractFileByPath:()=>null,createBinary:async(path,bytes)=>{copies.push(bytes);return {path}},read:async()=>data,modify:async(_,text)=>window.data=text,readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}};
       const host={app,settings:{appearance:{tabSkin:'office-native',embedSkin:'compact-flat',defaultPaper:'light',sheetFollowTheme:true,table:{cellOverride:'preserve'}},embeds:{maxRows:100,maxCols:30,embedMaxHeight:420}},
         decorateEditorView(view){applyTabAppearance(view.contentEl,this.settings);view.contentEl.dataset.omniEditorKind='sheet'}};
-      window.openBook=async bytes=>{
-        window.data=new Uint8Array(bytes).buffer;
+      window.openBook=async (bytes,extension="xlsx")=>{
+        window.data=typeof bytes==="string"?bytes:new Uint8Array(bytes).buffer;
         window.view=new OmniSpreadsheetView({app},host);
-        view.file={extension:'xlsx',name:'test.xlsx'};
+        view.leaf={openFile:async file=>{window.opened=file.path}};
+        view.file={extension,name:'test.'+extension,path:'test.'+extension};
         await view.onLoadFile(view.file);
         const root=document.body.createDiv({cls:'omni-embed'});
         root.dataset.omniEmbedKind='sheet';applyEmbedAppearance(root,host.settings);
@@ -287,6 +289,47 @@ try {
   assert.equal((await range()).endRow,0);
   await page.evaluate(async () => { disposeEmbed();await view.onClose(); });
   assert.equal(await get(".omni-sheet-status").count(),0);
+  for (const extension of ["csv", "tsv"]) {
+    const sep = extension === "csv" ? "," : "\t";
+    const original = ["2", "3", "=9+9"].join(sep);
+    await page.evaluate(async ([text, ext]) => {
+      document.body.innerHTML = '<div class="view-header"><div class="view-actions"></div></div>';
+      view.host.settings.sheetKeys = {};
+      await openBook(text, ext);
+    }, [original, extension]);
+    assert.equal(await get('[title="Save as XLSX"]').count(), 1);
+    const input = get(".sheet-formula-input"), inline = get(".sheet-cell-editor");
+    await checkSheetGestures(page, cell, input, inline);
+    await cell(0, 3).click();
+    await page.keyboard.type("=sum");
+    await inline.press("Enter");
+    await cell(0, 0).click();
+    await inline.press("F4");
+    assert.equal(await inline.inputValue(), "=SUM($A$1)");
+    await inline.press("Enter");
+    assert.equal(await page.evaluate(() => view.currentSheet.cells['0,3'].value), 2);
+    await page.evaluate(() => view.requestSave());
+    assert.equal(await page.evaluate(() => data), original);
+    await get('dialog button').first().click();
+    await grid.focus();
+    await page.keyboard.press('Control+s');
+    await get('dialog button').nth(1).click();
+    await page.evaluate(() => view.saveChain);
+    assert.equal(await page.evaluate(() => data), original + sep + "2");
+    assert.equal(await wheel(-100), true);
+    assert.equal(await scale.textContent(), "110%");
+    await get('[title="Save as XLSX"]').click();
+    await page.waitForFunction(() => window.opened === "test.xlsx");
+    assert.equal(await page.evaluate(() => data), original + sep + "2");
+    await page.evaluate(async () => {
+      disposeEmbed(); await view.onClose();
+      window.opened = undefined;
+      document.body.innerHTML = '<div class="view-header"><div class="view-actions"></div></div>';
+      await openBook(copies.at(-1));
+    });
+    assert.deepEqual(await page.evaluate(() => [view.readOnly,view.currentSheet.cells["0,3"].formula,view.currentSheet.cells["0,3"].value]), [false,"=SUM($A$1)",2]);
+    await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

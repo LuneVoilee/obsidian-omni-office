@@ -164,7 +164,6 @@ export class FormulaSession {
   }
   rebuild(expression?: string) {
     this.destroy();
-    if (this.book.csvSource !== undefined) return;
     const size = { r: 40, c: 26 },
       list: SimpleCellAddress[] = [];
     this.book.sheets.forEach((s, i) => {

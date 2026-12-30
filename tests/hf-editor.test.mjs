@@ -430,3 +430,144 @@ test('TSV reload can be undone to the new disk baseline and repeated conflicts c
   assert.equal(view.currentSheet.cells['0,0'].value, 'theirs');
   await view.onClose();
 });
+
+async function textView(ext) {
+  const sep = ext === "csv" ? "," : "\t";
+  const original = `2${sep}3${sep}"=4+5"${sep}0012\r\n7${sep}8\r\n`;
+  const { view, state } = await open(original, ext, ReloadableSpreadsheetView);
+  const copies = new Map();
+  view.app.vault.modify = async (_, text) => { state.data = text; };
+  view.app.vault.getAbstractFileByPath = path => path === "test.xlsx" || copies.has(path);
+  view.app.vault.createBinary = async (path, bytes) => {
+    assert.ok(!view.app.vault.getAbstractFileByPath(path));
+    copies.set(path, bytes);
+    return new stub.TFile(path);
+  };
+  view.leaf = { openFile: async file => { state.opened = file.path; } };
+  return { view, state, sep, original, copies };
+}
+const decide = (view, n) => view.lossDialog.contentEl.children.at(-1).children[n].onclick();
+for (const ext of ["csv", "tsv"]) {
+  test(`${ext} computes new formulas, keeps source literals and saves results only with consent`, async () => {
+    const { view: v, state, sep, original, copies } = await textView(ext);
+    const cell = key => v.currentSheet.cells[key];
+    assert.equal(cell("0,2").value, "=4+5");
+    assert.equal(cell("0,2").formula, undefined);
+    v.onCellEditFinished(1, 2, "=XLOOKUP(3,A1:B1,A1:B1)+A1");
+    v.onCellEditFinished(1, 3, '=CONCAT("a,b",C2)');
+    assert.equal(cell("1,3").value, "a,b5");
+    v.onCellEditFinished(0, 0, "4");
+    assert.equal(cell("1,2").value, 7);
+    v.onUndo();
+    assert.equal(cell("1,2").value, 5);
+    v.onRedo();
+    v.onAddressEnter({ row: 9, col: 5 });
+    v.onToggleStyle("bold");
+    await v.saveNow();
+    assert.equal(state.data, original);
+    decide(v, 0);
+    await v.saveNow();
+    assert.equal(v.lossDialog, undefined);
+    assert.equal(v.dirty, true);
+    assert.equal(state.data, original);
+    await v.requestSave();
+    decide(v, 1);
+    await v.saveChain;
+    assert.equal(state.data, `4${sep}3${sep}"=4+5"${sep}0012\r\n7${sep}8${sep}7${sep}${ext === "csv" ? '"a,b7"' : 'a,b7'}\r\n`);
+    assert.equal(cell("1,2").formula, "=XLOOKUP(3,A1:B1,A1:B1)+A1");
+    v.onCellEditFinished(0, 0, "10");
+    await v.saveNow();
+    assert.ok(state.data.includes(`8${sep}13${sep}`));
+    await v.onClose();
+    assert.equal(copies.size, 0);
+    assert.equal(lifecycle.created, lifecycle.destroyed);
+  });
+
+  test(`${ext} moves references and dimensions with source columns and rows, exports editable XLSX`, async () => {
+    const { view: v, state, original, copies } = await textView(ext);
+    v.onCellEditFinished(1, 2, "=A1+B2");
+    v.onColumnResized(1, 153);
+    v.onRowResized(1, 40);
+    v.onToggleStyle("bold");
+    v.onInsertColumn();
+    v.onInsertRow();
+    assert.equal(v.currentSheet.cells["2,3"].formula, "=A1+C3");
+    assert.equal(v.currentSheet.cells["2,3"].value, 10);
+    v.onUndo();
+    assert.equal(v.currentSheet.cells["1,3"].formula, "=A1+C2");
+    v.onRedo();
+    await v.requestSave();
+    decide(v, 2);
+    await v.saveChain;
+    assert.equal(state.data, original);
+    assert.equal(state.opened, "test (1).xlsx");
+    const bytes = copies.get(state.opened);
+    const zip = await JSZip.loadAsync(bytes);
+    assert.match(await zip.file("[Content_Types].xml").async("text"), /sheet1.xml/);
+    assert.match(await zip.file("xl/styles.xml").async("text"), /name="Normal"/);
+    const doc = await XlsxDocument.load(bytes, true);
+    const sheet = doc.getWorkbookData().sheets[0];
+    assert.deepEqual(doc.getReadOnlyReasons(), []);
+    assert.equal(sheet.cells["2,3"].formula, "=A1+C3");
+    assert.equal(sheet.cells["2,3"].value, 10);
+    assert.equal(sheet.cells["0,3"].value, "=4+5");
+    assert.equal(sheet.cells["0,4"].value, "0012");
+    assert.equal(sheet.cells["0,0"].style.bold, true);
+    assert.equal(sheet.colWidths[2], 153);
+    assert.equal(sheet.rowHeights[2], 40);
+    doc.destroy();
+    await v.onClose();
+  });
+
+  test(`${ext} closing a cancelled save preserves an XLSX recovery copy`, async () => {
+    const { view: v, state, original, copies } = await textView(ext);
+    v.onCellEditFinished(1, 2, "=A1+B2");
+    await v.requestSave();
+    decide(v, 0);
+    await v.onClose();
+    assert.equal(state.data, original);
+    assert.equal(copies.size, 1);
+    assert.match([...copies.keys()][0], /^test\.recovery-\d+\.xlsx$/);
+    assert.equal((await XlsxDocument.load([...copies.values()][0])).getWorkbookData().sheets[0].cells["1,2"].formula, "=A1+B2");
+  });
+}
+
+test("CSV conflicts keep local formulas and recalculate against the newer disk values", async () => {
+  const { view: v, state, original } = await textView("csv");
+  v.onCellEditFinished(1, 2, "=SUM(A1:B1)");
+  state.data = original.replace("2,3", "5,3");
+  await v.requestSave();
+  decide(v, 1);
+  await v.saveChain;
+  assert.ok(v.dialog);
+  clickDialog(v, 1);
+  await v.saveChain;
+  assert.equal(v.currentSheet.cells["1,2"].value, 8);
+  await v.requestSave();
+  assert.match(state.data, /7,8,8\r\n$/);
+  await v.onClose();
+});
+
+test("TSV failed export and edits during export never discard the live revision", async () => {
+  const { view: v, state, original, copies } = await textView("tsv");
+  v.onCellEditFinished(1, 2, "=A1+B1");
+  const create = v.app.vault.createBinary;
+  v.app.vault.createBinary = async () => { throw new Error("EACCES"); };
+  await v.saveAsXlsx();
+  assert.equal(v.dirty, true);
+  assert.equal(state.data, original);
+  v.app.vault.createBinary = (...args) => {
+    v.onCellEditFinished(0, 0, "12");
+    return create(...args);
+  };
+  await v.saveAsXlsx();
+  assert.equal(v.dirty, true);
+  assert.equal(state.opened, undefined);
+  assert.equal(copies.size, 1);
+  v.app.vault.createBinary = create;
+  await v.saveAsXlsx();
+  assert.equal(v.dirty, false);
+  assert.equal(state.opened, "test (2).xlsx");
+  assert.equal(state.data, original);
+  await v.onClose();
+});

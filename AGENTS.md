@@ -13,6 +13,7 @@
 3. **硬红线**：`main.js` 与 `package.json` 生产依赖不得出现 `docx-preview`、`exceljs`、`xlsx`/`SheetJS`、`pptx-preview`、`mammoth`、`turndown`；不得新增第二个渲染器或恢复 Any Viewer。
 4. **单一写入方**：扩展名映射只由 `ExtensionOwnership`（`src/core/extensions.ts`）写入；皮肤只通过 `--omni-*` + `data-omni-*` 生效，绝不在皮肤路径改写 `.xlsx` XML 样式。
 5. 命令统一 `Omni Office:` 前缀，设置只保留 `OmniOfficeSettingTab` 一个标签页。
+6. **表格编辑体验对标 WPS，存储能力遵循文件格式**。通用表格功能优先共享实现，并对 XLSX、CSV、TSV 三种格式做回归测试。CSV / TSV 原有文本不自动执行为公式。保存计算结果前说明格式限制，保留另存为 XLSX 的入口。
 
 ## 本地版本号
 

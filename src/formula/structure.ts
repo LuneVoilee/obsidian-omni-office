@@ -153,14 +153,8 @@ export function moveGrid(sheet: SheetData, op: Shift) {
     if (point[op.axis] >= 0) cells[cellKey(point.row, point.col)] = sheet.cells[key];
   }
   sheet.cells = cells;
-  const sizes = op.axis === "row" ? "rowHeights" : "colWidths",
-    count = op.axis === "row" ? "rowCount" : "colCount";
-  const next: Record<number, number> = {};
-  for (const [k, v] of Object.entries(sheet[sizes])) {
-    const n = shift(+k, op);
-    if (n >= 0) next[n] = v;
-  }
-  sheet[sizes] = next;
+  moveSizes(sheet, op);
+  const count = op.axis === "row" ? "rowCount" : "colCount";
   sheet[count] = Math.max(1, Math.min(op.axis === "row" ? 1048576 : 16384, sheet[count] + op.delta));
   sheet.merges = sheet.merges
     ?.flatMap((m) => moveRange(m, op))
@@ -174,17 +168,7 @@ export function restructure(book: WorkbookData, op: Shift) {
     book.activeSheetIndex = Math.min(index, book.sheets.length - 1);
     book.definedNames = book.definedNames?.filter((n) => n.localSheetId !== index);
   } else moveGrid(sheet, op);
-  for (const s of book.sheets)
-    for (const cell of Object.values(s.cells))
-      if (cell.formula) {
-        const next = migrate(cell.formula, sheet.name, s === sheet, op);
-        if (next !== cell.formula) {
-          delete cell.shared;
-          cell.formula = next;
-          delete cell.excelCache;
-        }
-        if (s === sheet) delete cell.shared;
-      }
+  moveFormulas(book, sheet, op);
   for (const n of book.definedNames ?? []) {
     const next = migrate(n.expression, sheet.name, n.localSheetId === index, op);
     if (next !== n.expression) {
@@ -232,4 +216,28 @@ export function shiftSource(doc: Document, op: Shift) {
           if (el.hasAttribute(attr))
             el.setAttribute(attr, migrate(el.getAttribute(attr)!, "", true, op).replace(/#REF!/g, "A1"));
     }
+}
+
+export function moveSizes(sheet: SheetData, op: Shift) {
+  const sizes = op.axis === "row" ? "rowHeights" : "colWidths";
+  const next: Record<number, number> = {};
+  for (const [k, v] of Object.entries(sheet[sizes])) {
+    const n = shift(+k, op);
+    if (n >= 0) next[n] = v;
+  }
+  sheet[sizes] = next;
+}
+
+export function moveFormulas(book: WorkbookData, sheet: SheetData, op: Shift) {
+  for (const s of book.sheets)
+    for (const cell of Object.values(s.cells))
+      if (cell.formula) {
+        const next = migrate(cell.formula, sheet.name, s === sheet, op);
+        if (next !== cell.formula) {
+          delete cell.shared;
+          cell.formula = next;
+          delete cell.excelCache;
+        }
+        if (s === sheet) delete cell.shared;
+      }
 }

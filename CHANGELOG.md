@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- CSV and TSV now share the XLSX formula editor and HyperFormula calculation engine. Existing fields that start with an equals sign open as text.
+- Save results to the original text format after confirmation, or save a new XLSX workbook with live formulas, formatting and dimensions. Closing a paused edit creates an XLSX recovery copy.
+
+## 1.2.2
+
+- Updated the English and Chinese guides and light and dark artwork.
+
 ## 1.2.1
 
 - Removed unused root dependencies, overrides, translations and styles. The build audit now checks that each direct runtime dependency contributes to the bundle.
