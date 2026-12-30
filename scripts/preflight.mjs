@@ -256,8 +256,15 @@ let deadImages = 0;
 for (const readme of ["README.md", "README.zh-CN.md"]) {
   if (!existsSync(join(root, readme))) continue;
   const text = readFileSync(join(root, readme), "utf8");
-  for (const match of text.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) {
-    const target = match[1].split(/\s+/)[0];
+  const images = [
+    ...text.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g),
+    ...text.matchAll(/<(?:img|source)\b[^>]*?\s(?:src|srcset)=["']([^"']+)["']/gi),
+  ];
+  for (const match of images) {
+    // Validate this repository's raw main-branch images against the checkout.
+    const target = match[1].split(/\s+/)[0].replace(
+      /^https:\/\/raw\.githubusercontent\.com\/LuneVoilee\/obsidian-omni-office\/main\//i, "",
+    );
     if (/^https?:\/\//i.test(target)) continue;
     checkedImages++;
     if (!existsSync(resolve(root, target))) {
