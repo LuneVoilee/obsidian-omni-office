@@ -119,30 +119,6 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         { name: t("sheetHeaders"), desc: "", render: setting => { setting.setHeading(); } },
         this.number("appearance.rowHeaderWidth", t("rowHeaderWidth"), t("rowHeaderWidthDesc"), 24, 96, 1),
         this.number("appearance.columnHeaderHeight", t("columnHeaderHeight"), t("columnHeaderHeightDesc"), 18, 60, 1),
-        { name: t("groupTable"), desc: "", render: (setting) => { setting.setHeading(); } },
-        this.dropdown("appearance.table.style", t("tableStyleName"), t("tableStyleDesc"), {
-          spreadsheet: t("tableStyleSpreadsheet"),
-          horizontal: t("tableStyleHorizontal"),
-          minimal: t("tableStyleMinimal"),
-        }),
-        this.dropdown("appearance.table.stripes", t("tableStripesName"), t("tableStripesDesc"), {
-          on: t("stripesOn"),
-          off: t("stripesOff"),
-        }),
-        this.dropdown("appearance.table.density", t("densityName"), t("densityDesc"), {
-          comfortable: t("densityComfortable"),
-          compact: t("densityCompact"),
-        }),
-        this.dropdown("appearance.table.radius", t("radiusName"), t("radiusDesc"), {
-          default: t("radiusDefault"),
-          rounded: t("radiusRounded"),
-          flat: t("radiusFlat"),
-          square: t("radiusSquare"),
-        }),
-        this.dropdown("appearance.table.cellOverride", t("cellOverrideName"), t("cellOverrideDesc"), {
-          preserve: t("overridePreserve"),
-          theme: t("overrideTheme"),
-        }),
       ],
     };
   }
@@ -291,16 +267,6 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         return settings.appearance.rowHeaderWidth;
       case "appearance.columnHeaderHeight":
         return settings.appearance.columnHeaderHeight;
-      case "appearance.table.style":
-        return settings.appearance.table.style;
-      case "appearance.table.stripes":
-        return settings.appearance.table.stripes;
-      case "appearance.table.density":
-        return settings.appearance.table.density;
-      case "appearance.table.radius":
-        return settings.appearance.table.radius;
-      case "appearance.table.cellOverride":
-        return settings.appearance.table.cellOverride;
       case "embeds.enableDocx":
         return settings.embeds.enableDocx;
       case "embeds.enableSheet":
@@ -367,29 +333,6 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
       case "appearance.columnHeaderHeight":
         settings.appearance.columnHeaderHeight = clamp(value, 18, 60, DEFAULT_SETTINGS.appearance.columnHeaderHeight);
         await this.host.applySettingsChanged({ appearance: true });
-        return;
-      case "appearance.table.style":
-        settings.appearance.table.style = value as typeof settings.appearance.table.style;
-        await this.host.applySettingsChanged({ appearance: true });
-        return;
-      case "appearance.table.stripes":
-        settings.appearance.table.stripes = value as typeof settings.appearance.table.stripes;
-        await this.host.applySettingsChanged({ appearance: true });
-        return;
-      case "appearance.table.density":
-        settings.appearance.table.density = value as typeof settings.appearance.table.density;
-        await this.host.applySettingsChanged({ appearance: true });
-        return;
-      case "appearance.table.radius":
-        settings.appearance.table.radius = value as typeof settings.appearance.table.radius;
-        await this.host.applySettingsChanged({ appearance: true });
-        return;
-      case "appearance.table.cellOverride":
-        settings.appearance.table.cellOverride = value as typeof settings.appearance.table.cellOverride;
-        await this.host.applySettingsChanged({ appearance: true });
-        if (settings.appearance.table.cellOverride === "theme") {
-          new Notice(t("cellOverrideThemeNotice"));
-        }
         return;
       case "embeds.enableDocx":
       case "embeds.enableSheet":

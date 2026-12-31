@@ -106,7 +106,8 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   ]);
   assert.ok(pages[5].items.some(item => item.desc.includes("Ctrl+Shift+ArrowDown")));
   assert.equal(tab.getControlValue("language"), "auto");
-  assert.equal(tab.getControlValue("appearance.table.style"), "spreadsheet");
+  assert.ok(pages[1].items.every(item => !item.control?.key.startsWith("appearance.table.")));
+  assert.equal(tab.getControlValue("appearance.table.style"), undefined);
   assert.equal(tab.getControlValue("appearance.rowHeaderWidth"), 36);
   assert.equal(tab.getControlValue("appearance.columnHeaderHeight"), 24);
   assert.equal(tab.getControlValue("embeds.maxRows"), 100);
@@ -140,6 +141,16 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   // Embed pipeline registered.
   assert.ok(app.postProcessors.length >= 1);
 
+  host.unload();
+});
+
+test("changing a skin preserves existing table display preferences", async () => {
+  const table = { style: "minimal", stripes: "on", density: "compact", radius: "square", cellOverride: "theme" };
+  const { app, host } = await boot({ seedData: { format: 2, appearance: { table } } });
+  await app.setting.tabs[0].setControlValue("appearance.tabSkin", "obsidian-native");
+  const saved = app.dataStore.get("omni-office").appearance;
+  assert.equal(saved.tabSkin, "obsidian-native");
+  assert.deepEqual(saved.table, table);
   host.unload();
 });
 
@@ -186,8 +197,8 @@ test("PDF ownership toggle and single extension writer restore native pdf on rel
   assert.equal(map.pdf, "pdf-editor-view");
 
   // Settings changes persist through saveSettings and apply immediately.
-  await tab.setControlValue("appearance.table.style", "minimal");
-  assert.equal(host.settings.appearance.table.style, "minimal");
+  await tab.setControlValue("appearance.embedSkin", "office-native");
+  assert.equal(host.settings.appearance.embedSkin, "office-native");
   await tab.setControlValue("appearance.rowHeaderWidth", 30);
   await tab.setControlValue("appearance.columnHeaderHeight", 99);
   assert.equal(app.dataStore.get("omni-office").appearance.rowHeaderWidth, 30);

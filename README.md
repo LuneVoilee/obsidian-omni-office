@@ -82,6 +82,7 @@ Prefer a plain link? Drop the leading `!` (e.g., `[[Design Review.pptx#slide=3]]
 - **Size** (placed after the fragment): `|480` for width, `|x240` for height, `|480x240` for both, or `|width:50%` for half the note width.
 - **Spreadsheet range**: Use a sheet name like `#Expenses` or a row range like `#5:20`. Inline previews show up to 100 rows × 30 columns by default, configurable under **Settings → Omni Office → Inline embeds**.
 - **Appearance & skins**: Configure tab and inline preview styles separately under **Settings → Omni Office → Appearance & skins**. Supports light and dark paper (plus sepia for PDFs) without modifying styles in your Excel files.
+- Use **Appearance & table display** in the spreadsheet editor or an embed to adjust borders, zebra stripes, density, corners and cell color display. These preferences leave the file unchanged. Use **Beautify** to format cells.
 
 </details>
 
