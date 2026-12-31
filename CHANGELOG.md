@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- The spreadsheet editor grew a full formatting suite: a formatting panel with ten table styles and typography options, font and fill color split buttons with palettes and custom color pickers, border presets for the selection or whole sheet, and row header width and column header height controls.
+- Added header filters, quick sort and multi-key sort, plus number format switching with a way back to General.
+- Replaced the formula shortcut menu with a searchable function dialog grouped by category and showing common functions first; the insert function dialog opens on common functions with two-column category navigation.
+- Unified context menus for cells, row and column headers and sheet tabs, and kept filter and sort ranges in sync after appending data.
+- Refined the settings home with light/dark theme banners and responsive icon navigation, simplified appearance settings, and fixed the blank General settings page after switching languages.
+- CSV and TSV files share the formula editor, with the option to save calculated results or save as a new XLSX workbook.
+
 ## 1.3.0
 
 - CSV and TSV now share the XLSX formula editor and HyperFormula calculation engine. Existing fields that start with an equals sign open as text.
