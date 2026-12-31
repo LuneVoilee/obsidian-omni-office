@@ -141,37 +141,49 @@ export function colorButton(parent: HTMLElement, app: App, fill: boolean, apply:
   let current: string | undefined = fill ? "#218542" : "#B1282D";
   const main = sheetButton(split, "", title, () => choose(current));
   drawColorIcon(main, fill ? "fill" : "text");
-  const panel = split.createDiv({ cls: "omni-palette", attr: { role: "group", "aria-label": title } });
-  panel.popover = "auto";
-  const arrow = sheetButton(split, "", t("colorChoose", title), () => {
+  function choose(color?: string) {
+    current = color;
+    main.setCssProps({ "--omni-swatch": current ?? "transparent" });
+    parent.closest<HTMLElement>(":popover-open")?.hidePopover();
+    apply(current);
+  }
+  main.setCssProps({ "--omni-swatch": current });
+  paletteButton(split, app, fill ? "fill" : "text", () => current, choose);
+}
+
+/** Share the palette and custom picker while leaving the selected color with its owner. */
+export function paletteButton(parent: HTMLElement, app: App, kind: "fill" | "text" | "style",
+  current: () => string | undefined, apply: (color?: string) => void) {
+  const style = kind === "style", fill = kind === "fill";
+  const title = style ? t("colorCustom") : t(fill ? "sheetFill" : "sheetText");
+  const trigger = sheetButton(parent, "", style ? title : t("colorChoose", title), () => {
     if (panel.matches(":popover-open")) { panel.hidePopover(); return; }
-    const rect = split.getBoundingClientRect();
+    for (const [button, value] of swatches) button.setAttribute("aria-pressed", String(value === current()));
+    const rect = (style ? trigger : parent).getBoundingClientRect();
     const { clientWidth, clientHeight } = parent.ownerDocument.documentElement;
     panel.showPopover();
-    const x = Math.max(4, Math.min(rect.left, clientWidth - panel.offsetWidth - 4));
-    const y = rect.bottom + panel.offsetHeight + 6 <= clientHeight ? rect.bottom + 3 : Math.max(4, rect.top - panel.offsetHeight - 3);
+    const width = panel.offsetWidth, height = panel.offsetHeight;
+    const left = style ? rect.right - width : rect.left;
+    const x = Math.max(4, Math.min(left, clientWidth - width - 4));
+    const below = rect.bottom + 3;
+    const y = below + height <= clientHeight - 4 ? below : Math.max(4, rect.top - height - 3);
     panel.setCssProps({ "--omni-left": `${x}px`, "--omni-top": `${y}px` });
   });
-  drawColorIcon(arrow, "arrow");
-  split.append(panel);
-  arrow.popoverTargetElement = panel;
-  arrow.setAttribute("aria-expanded", "false");
-  panel.ontoggle = () => arrow.setAttribute("aria-expanded", String(panel.matches(":popover-open")));
+  if (!style) drawColorIcon(trigger, "arrow");
+  const panel = parent.createDiv({ cls: "omni-palette", attr: { role: "group", "aria-label": title } });
+  panel.popover = "auto";
+  trigger.popoverTargetElement = panel;
+  trigger.setAttribute("aria-expanded", "false");
+  panel.ontoggle = () => trigger.setAttribute("aria-expanded", String(panel.matches(":popover-open")));
   const swatches = new Map<HTMLButtonElement, string>();
-  function mark() {
-    main.setCssProps({ "--omni-swatch": current ?? "transparent" });
-    for (const [button, value] of swatches) button.setAttribute("aria-pressed", String(value === current));
-  }
   function close() {
     if (panel.matches(":popover-open")) panel.hidePopover();
-    if (parent.parentElement?.matches(":popover-open")) parent.parentElement.hidePopover();
+    parent.closest<HTMLElement>(":popover-open")?.hidePopover();
   }
   function choose(color?: string) {
-    if (!main.isConnected) return;
+    if (!trigger.isConnected) return;
     close();
-    current = color?.toUpperCase();
-    mark();
-    apply(current);
+    apply(color?.toUpperCase());
   }
   function action(icon: string, label: string, run: () => void) {
     const button = sheetButton(panel, icon, label, run);
@@ -188,7 +200,7 @@ export function colorButton(parent: HTMLElement, app: App, fill: boolean, apply:
       swatches.set(button, color);
     }
   }
-  action("palette", t("colorCustom"), () => { close(); customColor(app, current ?? "#808080", choose); });
+  action("palette", t("colorCustom"), () => { close(); customColor(app, current() ?? "#808080", choose); });
   action("pipette", t("colorPick"), () => {
     close();
     const Picker = (parent.ownerDocument.defaultView as PickerWindow | null)?.EyeDropper;
@@ -197,5 +209,5 @@ export function colorButton(parent: HTMLElement, app: App, fill: boolean, apply:
       if ((error as Error).name !== "AbortError") new Notice(t("colorUnavailable"));
     });
   });
-  mark();
+  return trigger;
 }

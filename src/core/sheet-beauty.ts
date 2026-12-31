@@ -1,3 +1,5 @@
+import type { App } from "obsidian";
+import { paletteButton } from "./sheet-colors";
 import { getCurrentLanguage } from "../i18n";
 import { sheetButton } from "./sheet-ui";
 import type { CellStyle } from "../../vendor/office-suite/src/domain/spreadsheet";
@@ -46,7 +48,7 @@ function presetStyle([header, bands, edges]: typeof presets[number], color: stri
 export class BeautyPanel {
   private panel?: HTMLElement;
   private color = palette[1];
-  constructor(private readonly root: HTMLElement, private readonly apply: (action: BeautyAction) => void) {}
+  constructor(private readonly root: HTMLElement, private readonly app: App, private readonly apply: (action: BeautyAction) => void) {}
 
   private resizeObserver?: ResizeObserver;
   private sizes: { width?: number; height?: number } = {};
@@ -122,7 +124,7 @@ export class BeautyPanel {
       const panel = this.panel = this.root.createEl("aside", { cls: "omni-beauty", attr: { "aria-label": title } });
       this.installResize(panel, zh);
       panel.onkeydown = event => {
-        if (event.key === "Escape") close();
+        if (event.key === "Escape" && !panel.querySelector(":popover-open")) close();
       };
       const heading = panel.createDiv("omni-beauty-heading");
       heading.createEl("strong", { text: zh ? "表格排版方式" : "Table layout" });
@@ -147,7 +149,7 @@ export class BeautyPanel {
       const colors = body.createDiv("omni-beauty-colors");
       const gallery = body.createDiv("omni-beauty-gallery");
       const render = () => {
-        for (const button of Array.from(colors.querySelectorAll("button"))) {
+        for (const button of quickColors) {
           const active = button.title === this.color;
           button.setAttribute("aria-pressed", String(active));
           button.textContent = active ? "✓" : "";
@@ -165,13 +167,15 @@ export class BeautyPanel {
         }
       };
       filter.onchange = render;
-      for (const color of palette) {
-        sheetButton(colors, "", color, () => { this.color = custom.value = color; render(); }).setCssProps({ "--omni-tone": color });
-      }
-      const add = colors.createEl("label", { cls: "omni-beauty-custom", text: "+" });
-      const custom = add.createEl("input", { type: "color", attr: { "aria-label": zh ? "自定义颜色" : "Custom color" } });
-      custom.value = this.color;
-      custom.onchange = () => { this.color = custom.value.toUpperCase(); render(); };
+      const changeColor = (color = palette[1]) => { this.color = color; render(); };
+      const quickColors = palette.map(color => {
+        const button = sheetButton(colors, "", color, () => changeColor(color));
+        button.setCssProps({ "--omni-tone": color });
+        return button;
+      });
+      const add = paletteButton(colors, this.app, "style", () => this.color, changeColor);
+      add.classList.add("omni-beauty-custom");
+      add.textContent = "+";
       render();
       checkbox.focus({ preventScroll: true });
     });

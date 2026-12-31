@@ -131,7 +131,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
       sheetButton(history, "file-spreadsheet", t("csvExcel"), () => { void d.saveAsXlsx?.(); });
     }
     this.data.build(group());
-    this.beauty = new BeautyPanel(this.root, action => d.onBeautify(action));
+    this.beauty = new BeautyPanel(this.root, this.host.app, action => d.onBeautify(action));
     this.beauty.build(group(), !!d.isCsv);
     const numbers = group();
     sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));

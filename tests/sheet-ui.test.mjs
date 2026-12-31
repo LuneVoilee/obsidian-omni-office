@@ -523,6 +523,15 @@ try {
         assert.equal(dock.width, tabs.width);
         assert.ok(Math.abs(viewport.y + viewport.height - dock.y) < 1);
       }
+      const add = panel.locator(".omni-beauty-custom");
+      await add.click();
+      const palette = panel.locator(".omni-palette:popover-open");
+      const pos = await palette.boundingBox();
+      assert.ok(pos.x >= 0 && pos.y >= 0 && pos.x + pos.width <= page.viewportSize().width);
+      assert.equal(await palette.locator(".omni-swatches button").count(), 70);
+      await page.keyboard.press("Escape");
+      assert.equal(await palette.count(), 0);
+      assert.ok(await panel.isVisible());
       const grip = panel.getByRole("separator");
       const bounds = await grip.boundingBox();
       const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
@@ -549,6 +558,19 @@ try {
     await panel.locator("input[type=checkbox]").click();
     await panel.locator("select").selectOption("grid");
     assert.equal(await tiles.count(), 3);
+    const add = panel.locator(".omni-beauty-custom"), menu = panel.locator(".omni-palette:popover-open");
+    await add.click();
+    await menu.locator('[title="#00B050"]').click();
+    await add.click();
+    assert.equal(await menu.locator('[aria-pressed=true]').getAttribute("title"), "#00B050");
+    await menu.locator('[title="Custom color"]').click();
+    assert.equal(await get('.omni-custom-color input[type=text]').inputValue(), "00B050");
+    await get('.omni-custom-color button:not(.mod-cta)').click();
+    await add.click();
+    assert.equal(await menu.locator('[aria-pressed=true]').getAttribute("title"), "#00B050");
+    await menu.locator('[title="Automatic"]').click();
+    assert.equal(await panel.locator('.omni-beauty-colors > button[aria-pressed=true]').getAttribute("title"), "#4778B2");
+    assert.deepEqual(await snapshot(), before);
     await panel.locator(".omni-beauty-colors button").nth(2).click();
     await tiles.nth(1).click();
     const after = await snapshot();
@@ -633,7 +655,10 @@ try {
   await checkBeauty();
   await cell(0,0).click();
   await get(".omni-beautify").click();
-  await get('.omni-beauty input[type="color"]').fill("#225588");
+  await get(".omni-beauty-custom").click();
+  await get('.omni-palette:popover-open [title="Custom color"]').click();
+  await get('.omni-custom-color input[type=text]').fill("#225588");
+  await get('.omni-custom-color .mod-cta').click();
   await get(".omni-beauty-gallery button").first().click();
   await roundTrip();
   assert.equal(await page.evaluate(() => view.currentSheet.cells["0,2"].style.background), "#225588");
