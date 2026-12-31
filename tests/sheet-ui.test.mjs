@@ -21,7 +21,12 @@ export class FileView {
  registerEvent(){}
 }
 export function setIcon(el,name){el.dataset.icon=name}
+export class MarkdownRenderChild {
+ cleanups=[];load(){} register(fn){this.cleanups.push(fn)} unload(){this.cleanups.splice(0).reverse().forEach(fn=>fn())}
+ registerDomEvent(el,type,fn){el.addEventListener(type,fn);this.register(()=>el.removeEventListener(type,fn))}
+}
 export class Menu {
+ onHide(fn){this.close=fn} hide(){this.close?.()}
  items=[]; addSeparator(){}
  addItem(cb){const item={setTitle(name){this.title=name;return this},setIcon(){return this},setChecked(){return this},onClick(fn){this.click=fn;return this}};cb(item);this.items.push(item)}
  showAtPosition(){window.items=this.items} showAtMouseEvent(){window.items=this.items}
@@ -40,6 +45,22 @@ const source = await build({
       const app={workspace:{on:(_,fn)=>window.changeTheme=fn},vault:{getAbstractFileByPath:()=>null,createBinary:async(path,bytes)=>{copies.push(bytes);return {path}},read:async()=>data,modify:async(_,text)=>window.data=text,readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}};
       const host={app,settings:{appearance:{tabSkin:'office-native',embedSkin:'compact-flat',defaultPaper:'light',sheetFollowTheme:true,table:{cellOverride:'preserve'}},embeds:{maxRows:100,maxCols:30,embedMaxHeight:420}},
         decorateEditorView(view){applyTabAppearance(view.contentEl,this.settings);view.contentEl.dataset.omniEditorKind='sheet'}};
+      window.preview=async (container,extension,width,height)=>{
+        const wrap=document.body.createDiv({cls:container});
+        wrap.style.cssText='width:900px;padding-top:50px;overflow:visible';
+        const root=wrap.createDiv({cls:'internal-embed'}).createDiv({cls:'omni-embed'});
+        Object.assign(root.style,{width,height});
+        root.dataset.omniEmbedKind='sheet';applyEmbedAppearance(root,host.settings);
+        window.destinations=[];
+        const workspace={getLeaf:(...args)=>({setViewState:async()=>{},view:{applyFragment:f=>destinations.push([...args,f.type])}})};
+        const text=Array(40).fill(Array(7).fill('Example').join(extension==='csv'?',':'\\t')).join('\\n');
+        const cleanups=[];
+        window.closePreview=()=>{cleanups.reverse().forEach(fn=>fn());wrap.remove()};
+        const plugin={settings:host.settings,app:{workspace,vault:{read:async()=>text}}};
+        window.previewSettings=plugin.settings.embeds;
+        await renderSheetEmbed({root,stage:root.createDiv({cls:'omni-embed-stage'}),file:{extension,path:'data.'+extension},plugin,
+          isStale:()=>!root.isConnected,registerDispose:fn=>cleanups.push(fn)});
+      };
       window.openBook=async (bytes,extension="xlsx")=>{
         window.data=typeof bytes==="string"?bytes:new Uint8Array(bytes).buffer;
         window.view=new OmniSpreadsheetView({app},host);
@@ -88,6 +109,7 @@ try {
     <div class="view-header"><div class="view-actions"></div></div>`);
   await page.addStyleTag({ path: "styles.css" });
   await page.addScriptTag({ content: source.outputFiles[0].text });
+  await checkPreviews(page);
   await page.evaluate(bytes => openBook(bytes), Array.from(new Uint8Array(await fixture(plain))));
   const get = sel => page.locator(sel);
   async function checkFunctions() {
@@ -324,7 +346,7 @@ try {
   }), ["rgb(17, 34, 51)","rgb(255, 255, 255)","text"]);
   const capsule=get(".omni-embed > .omni-sheet-capsule");
   assert.equal(await get(".omni-embed th, .omni-embed .sheet-toolbar, .omni-embed .sheet-formula-bar").count(),0);
-  assert.deepEqual(await capsule.evaluate(el => {const c=getComputedStyle(el);return [c.position,c.top,c.right,c.opacity]}),["absolute","8px","8px","0"]);
+  assert.deepEqual(await capsule.evaluate(el => {const c=getComputedStyle(el);return [c.position,el.getBoundingClientRect().bottom<=el.parentElement.getBoundingClientRect().top-4,c.right,c.opacity]}),["absolute",true,"0px","0"]);
   await get(".omni-sheet-directory").focus();
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".omni-sheet-capsule")).opacity==="1");
   await get(".omni-sheet-directory").click();
@@ -900,3 +922,64 @@ try {
   await browser.close();
 }
 });
+
+async function checkPreviews(page) {
+  const stage = page.locator(".omni-embed-stage");
+  const table = stage.locator("table");
+  const fold = page.locator(".omni-sheet-fold");
+  const capsule = page.locator(".omni-sheet-capsule");
+  for (const [container, extension] of [["markdown-preview-view", "csv"], ["cm-embed-block", "tsv"]]) {
+    await page.evaluate(args => preview(...args), [container, extension, "50%", ""]);
+    assert.deepEqual(await stage.evaluate(el => {
+      const table = el.querySelector("table"), box = table.parentElement;
+      const scale = el.clientWidth / table.offsetWidth;
+      return [scale > 0.7 && scale < 1, el.clientWidth === box.offsetWidth,
+        box.offsetHeight === Math.ceil(table.offsetHeight * scale), el.scrollWidth === el.clientWidth,
+        el.offsetHeight, getComputedStyle(el).overflowY];
+    }), [true, true, true, true, 420, "hidden"]);
+    const rect = await stage.boundingBox();
+    const bar = await capsule.boundingBox();
+    assert.ok(bar.y + bar.height <= rect.y - 4);
+    if (container === "cm-embed-block") assert.ok(bar.x + bar.width <= rect.x + rect.width - 36);
+    await page.mouse.move(bar.x + 20, rect.y + 10);
+    await page.mouse.move(bar.x + 20, rect.y - 2);
+    await page.waitForTimeout(250);
+    assert.equal(await capsule.evaluate(el => getComputedStyle(el).opacity), "1");
+    await capsule.locator('[title="More actions"]').click();
+    await page.evaluate(() => items.find(i => i.title === "Original size").click());
+    await page.waitForFunction(() => document.querySelector("table").style.transform === "scale(1)");
+    await page.evaluate(() => items.find(i => i.title === "Fit to width").click());
+    await page.locator(`.${container}`).evaluate(el => el.style.width = "500px");
+    await page.waitForFunction(() => document.querySelector("table").style.transform === "scale(0.7)");
+    assert.ok(await stage.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === "auto"));
+    assert.equal(await fold.textContent(), "Show all 40 rows");
+    await fold.click();
+    assert.equal(await fold.textContent(), "Collapse");
+    assert.ok(await stage.evaluate(el => el.scrollHeight === el.clientHeight));
+    await fold.click();
+    const cell = table.locator("td").first();
+    await cell.click();
+    const pos = await cell.boundingBox();
+    await page.mouse.move(pos.x + 3, pos.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(pos.x + 34, pos.y + 6, { steps: 6 });
+    await page.mouse.up();
+    assert.ok(await page.evaluate(() => getSelection().toString().length));
+    assert.deepEqual(await page.evaluate(() => destinations), []);
+    await cell.dblclick();
+    const open = capsule.locator(".omni-sheet-open");
+    await open.click({ modifiers: ["Control"] });
+    await page.evaluate(() => previewSettings.openMode = "current");
+    await open.click();
+    await open.click({ button: "middle" });
+    await open.click({ modifiers: ["Control", "Alt"] });
+    assert.deepEqual(await page.evaluate(() => destinations), [
+      ["tab", "sheet"], ["split", "vertical", "sheet"], [false, "sheet"], ["tab", "sheet"], ["split", "vertical", "sheet"],
+    ]);
+    await page.evaluate(() => { previewSettings.openMode = "tab"; closePreview(); });
+    await page.evaluate(args => preview(...args), [container, extension, "480px", "240px"]);
+    assert.deepEqual(await stage.evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).overflowY]), [480,240,"auto"]);
+    assert.equal(await fold.isVisible(), false);
+    await page.evaluate(() => closePreview());
+  }
+}

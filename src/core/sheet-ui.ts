@@ -30,11 +30,14 @@ export function sheetMenu(event: MouseEvent, populate: (menu: Menu) => void) {
   menu.showAtPosition({ x: rect.left, y: rect.bottom });
 }
 
-export function embedDirectory(parent: HTMLElement, names: string[], active: number, select: (index: number) => void) {
+export function embedDirectory(parent: HTMLElement, names: string[], active: number, select: (index: number) => void, track: (menu: Menu) => void) {
   const button = sheetButton(parent, "", t("sheetDirectory"), event => {
-    sheetMenu(event, menu => names.forEach((name, i) => {
-      menu.addItem(item => item.setTitle(name).setChecked(active === i).onClick(() => select(i)));
-    }));
+    sheetMenu(event, menu => {
+      track(menu);
+      names.forEach((name, i) => {
+        menu.addItem(item => item.setTitle(name).setChecked(active === i).onClick(() => select(i)));
+      });
+    });
   });
   button.classList.add("omni-sheet-directory");
   button.createSpan({ text: names[active] });

@@ -142,6 +142,12 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         this.toggle("embeds.enablePptx", t("embedPptxName"), t("embedFormatDesc")),
         this.toggle("embeds.enablePdf", t("embedPdfName"), t("embedFormatDesc")),
         this.toggle("embeds.showHeader", t("showHeaderName"), t("showHeaderDesc")),
+        this.dropdown("embeds.tableFitMode", t("tableFitName"), t("tableFitDesc"), {
+          fit: t("tableFitDefault"), original: t("tableOriginal"),
+        }),
+        this.dropdown("embeds.openMode", t("sheetOpenName"), t("sheetOpenDesc"), {
+          tab: t("sheetNewTab"), split: t("sheetSplit"), current: t("sheetCurrent"),
+        }),
         this.number("embeds.embedMaxHeight", t("embedMaxHeightName"), t("embedMaxHeightDesc"), 100, 2000, 20),
         this.number("embeds.maxRows", t("maxRowsName"), t("maxRowsDesc"), 10, 500, 1),
         this.number("embeds.maxCols", t("maxColsName"), t("maxColsDesc"), 5, 100, 1),
@@ -288,6 +294,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         return settings.embeds.enablePdf;
       case "embeds.showHeader":
         return settings.embeds.showHeader;
+      case "embeds.tableFitMode":
+        return settings.embeds.tableFitMode;
+      case "embeds.openMode":
+        return settings.embeds.openMode;
       case "embeds.embedMaxHeight":
         return settings.embeds.embedMaxHeight;
       case "embeds.maxRows":
@@ -360,6 +370,14 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         await this.host.applySettingsChanged({ embeds: true });
         return;
       }
+      case "embeds.tableFitMode":
+        settings.embeds.tableFitMode = value === "original" ? value : "fit";
+        await this.host.applySettingsChanged({ embeds: true });
+        return;
+      case "embeds.openMode":
+        settings.embeds.openMode = value === "split" || value === "current" ? value : "tab";
+        await this.host.applySettingsChanged({});
+        return;
       case "embeds.embedMaxHeight":
         settings.embeds.embedMaxHeight = clamp(value, 100, 2000, DEFAULT_SETTINGS.embeds.embedMaxHeight);
         await this.host.applySettingsChanged({ embeds: true });

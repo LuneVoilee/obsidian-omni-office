@@ -1,3 +1,5 @@
+import { MarkdownRenderChild, type Menu } from "obsidian";
+import type { EmbedSettings } from "../../settings";
 import { colToLetter } from "../../core/sheet-columns";
 import { showAppearanceMenu } from "../../core/appearance";
 import { embedDirectory, mountGridChrome, sheetButton, sheetMenu } from "../../core/sheet-ui";
@@ -279,21 +281,10 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
   let showName = false;
   const capsule = ctx.root.createDiv({ cls: "omni-sheet-capsule" });
   const stage = ctx.stage;
-  const updateFade = () => {
-    ctx.root.classList.toggle("omni-more-rows", stage.scrollTop + stage.clientHeight < stage.scrollHeight - 1);
-  };
-  const observer = new ResizeObserver(updateFade);
-  let idle: number | undefined;
-  stage.onscroll = () => {
-    updateFade();
-    stage.classList.add("is-scrolling");
-    window.clearTimeout(idle);
-    idle = window.setTimeout(() => stage.classList.remove("is-scrolling"), 600);
-  };
+  const view = { mode: ctx.plugin.settings.embeds.tableFitMode ?? "fit", expanded: false };
+  let child: MarkdownRenderChild | undefined;
   ctx.registerDispose(() => {
-    observer.disconnect();
-    stage.onscroll = null;
-    window.clearTimeout(idle);
+    child?.unload();
     capsule.remove();
   });
 
@@ -301,8 +292,13 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     if (ctx.isStale()) return;
     const book = wb;
     if (!book) return;
-    observer.disconnect();
-    observer.observe(stage);
+    child?.unload();
+    const life = new MarkdownRenderChild(stage);
+    child = life;
+    life.load();
+    life.register(() => {
+      for (const button of Array.from(capsule.querySelectorAll("button"))) button.onclick = null;
+    });
     stage.replaceChildren();
     capsule.replaceChildren();
     const { axes } = mountGridChrome({ mode: "embed", showAxes });
@@ -321,7 +317,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const fragmentApplies =
       !rangeSheet ||
       rangeSheet.trim().toLowerCase() === sheet.name.trim().toLowerCase();
-    const window = computeSheetWindow(
+    const bounds = computeSheetWindow(
       sheet,
       fragmentApplies ? ctx.fragment : undefined,
       maxRows,
@@ -337,14 +333,49 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const target: ParsedFragment = fragmentApplies && ctx.fragment?.type === "sheetRange"
       ? { ...ctx.fragment, sheet: sheet.name }
       : { type: "sheet", name: sheet.name, raw: sheet.name };
-    const open = () => void openOfficeFile(ctx.plugin, ctx.file, target);
-    embedDirectory(capsule, book.sheets.map(s => s.name), activeIndex, index => {
-      activeIndex = index;
-      renderInto();
-      stage.scrollTo(0, 0);
+    const open = (event?: MouseEvent) => {
+      const destination = sheetOpenDestination(ctx.plugin.settings.embeds.openMode ?? "tab", event);
+      void openOfficeFile(ctx.plugin, ctx.file, target, destination);
+    };
+    let currentMenu: Menu | undefined;
+    const trackMenu = (menu: Menu) => {
+      currentMenu = menu;
+      capsule.classList.add("is-open");
+      menu.onHide(() => {
+        if (menu !== currentMenu) return;
+        currentMenu = undefined;
+        capsule.classList.remove("is-open");
+      });
+    };
+    life.register(() => currentMenu?.hide());
+    let resize: (() => void) | undefined;
+    if (book.sheets.length > 1) {
+      embedDirectory(capsule, book.sheets.map(s => s.name), activeIndex, index => {
+        activeIndex = index;
+        view.expanded = false;
+        renderInto();
+        stage.scrollTo(0, 0);
+      }, trackMenu);
+    }
+    const openButton = sheetButton(capsule, "", t("sheetEmbedOpen"), open);
+    openButton.textContent = t("sheetEmbedOpen");
+    openButton.classList.add("omni-sheet-open");
+    life.registerDomEvent(openButton, "mousedown", event => {
+      if (event.button === 1) event.preventDefault();
     });
-    sheetButton(capsule, "file-output", t("embedOpenInTab"), open);
+    life.registerDomEvent(openButton, "auxclick", event => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open(event);
+    });
     sheetButton(capsule, "more-horizontal", t("sheetMore"), event => sheetMenu(event, menu => {
+      trackMenu(menu);
+      for (const option of ["fit", "original"] as const) {
+        menu.addItem(item => item.setTitle(t(option === "fit" ? "tableFit" : "tableOriginal"))
+          .setChecked(view.mode === option).onClick(() => { view.mode = option; resize?.(); }));
+      }
+      menu.addSeparator();
       menu.addItem(item => item.setTitle(t("embedOpenExternally")).setIcon("external-link")
         .onClick(() => openFileExternally(ctx.plugin.app, ctx.file)));
       menu.addItem(item => item.setTitle(t("appearanceMenuButton")).setIcon("palette")
@@ -363,23 +394,21 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     if (missingSheet && requestedSheet) {
       ctx.stage.appendChild(createNote(t("embedSheetMissing", requestedSheet, sheet.name)));
     }
-    if (window.empty) {
+    if (bounds.empty) {
       ctx.stage.appendChild(createNote(t("embedSheetNoData")));
       return;
     }
 
-    const scroll = document.createElement("div");
-    scroll.className = "omni-sheet-scroll";
-    const table = document.createElement("table");
-    table.className = "sheet-table omni-table omni-embed-table";
+    const scroll = stage.createDiv({ cls: "omni-sheet-scaled" });
+    const table = scroll.createEl("table", { cls: "sheet-table omni-table omni-embed-table" });
 
     const rowHeaderWidth = axes ? 44 : 0;
     const widths: Record<number, number> = {};
     let tableWidth = rowHeaderWidth;
-    for (let c = window.c0; c <= window.c1; c++) {
-      const title = cellText(sheet.cells[cellKey(window.r0, c)]);
+    for (let c = bounds.c0; c <= bounds.c1; c++) {
+      const title = cellText(sheet.cells[cellKey(bounds.r0, c)]);
       const units = Array.from(title.slice(0, 48)).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
-      widths[c] = Math.min(280, Math.max(80, sheet.colWidths[c] || 85, units * 7 + 20));
+      widths[c] = Math.min(280, Math.max(68, sheet.colWidths[c] || 76, units * 7 + 12));
       tableWidth += widths[c];
     }
     // Sizes travel as custom properties so density/compact CSS can rescale
@@ -392,7 +421,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       cornerCol.style.setProperty("--omni-col-w", `${rowHeaderWidth}px`);
       colgroup.appendChild(cornerCol);
     }
-    for (let c = window.c0; c <= window.c1; c++) {
+    for (let c = bounds.c0; c <= bounds.c1; c++) {
       const col = document.createElement("col");
       col.style.setProperty("--omni-col-w", `${widths[c]}px`);
       colgroup.appendChild(col);
@@ -405,7 +434,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       const corner = document.createElement("th");
       corner.className = "sheet-corner-header";
       headRow.appendChild(corner);
-      for (let c = window.c0; c <= window.c1; c++) {
+      for (let c = bounds.c0; c <= bounds.c1; c++) {
         const th = document.createElement("th");
         th.className = "sheet-col-header";
         th.textContent = colToLetter(c + 1);
@@ -414,9 +443,9 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       thead.appendChild(headRow);
       table.appendChild(thead);
     }
-    const layout = computeWindowMerges(sheet.merges, window.r0, window.c0, window.r1, window.c1);
+    const layout = computeWindowMerges(sheet.merges, bounds.r0, bounds.c0, bounds.r1, bounds.c1);
     const tbody = document.createElement("tbody");
-    for (let r = window.r0; r <= window.r1; r++) {
+    for (let r = bounds.r0; r <= bounds.r1; r++) {
       const tr = document.createElement("tr");
       const height = sheet.rowHeights[r] || 24;
       tr.style.setProperty("--omni-row-h", `${height}px`);
@@ -426,7 +455,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         rowHead.textContent = String(r + 1);
         tr.appendChild(rowHead);
       }
-      for (let c = window.c0; c <= window.c1; c++) {
+      for (let c = bounds.c0; c <= bounds.c1; c++) {
         const key = `${r},${c}`;
         if (layout.covered.has(key)) continue;
         const td = document.createElement("td");
@@ -448,36 +477,21 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
-    scroll.appendChild(table);
-    ctx.stage.appendChild(scroll);
-    observer.observe(table);
-
-    if (window.truncated) {
-      const note = document.createElement("div");
-      note.className = "omni-embed-note";
-      const text = document.createElement("span");
+    bindTableGestures(life, table, open);
+    if (bounds.truncated) {
+      const note = stage.createDiv({ cls: "omni-embed-note" });
+      const text = note.createSpan();
       // Report the real occupied size, not the editor's 40x26 padding.
       const total = effectiveSheetSize(sheet);
       text.textContent = t(
         "embedTruncated",
-        window.r1 - window.r0 + 1,
-        window.c1 - window.c0 + 1,
+        bounds.r1 - bounds.r0 + 1,
+        bounds.c1 - bounds.c0 + 1,
         total.rows,
         total.cols,
       );
-      note.appendChild(text);
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.className = "omni-embed-note-btn";
-      openBtn.textContent = t("embedOpenFullTable");
-      openBtn.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        open();
-      });
-      note.appendChild(openBtn);
-      ctx.stage.appendChild(note);
     }
+    resize = bindSheetLayout(ctx, life, scroll, table, bounds.r1 - bounds.r0 + 1, view);
   };
 
   renderInto();
@@ -495,4 +509,104 @@ function createNote(text: string): HTMLElement {
   note.className = "omni-embed-note";
   note.textContent = text;
   return note;
+}
+
+export function sheetOpenDestination(mode: EmbedSettings["openMode"], event?: MouseEvent): EmbedSettings["openMode"] {
+  if (event?.button === 1) return "tab";
+  if (!event?.ctrlKey && !event?.metaKey) return mode;
+  return event.altKey || mode !== "current" ? "split" : "tab";
+}
+
+function bindTableGestures(life: MarkdownRenderChild, table: HTMLTableElement, open: () => void): void {
+  let start: { x: number; y: number } | undefined;
+  let dragged = false;
+  // Keep the native text selection and the surrounding Live Preview block intact.
+  life.registerDomEvent(table, "click", event => event.stopPropagation());
+  life.registerDomEvent(table, "mousedown", event => {
+    if (event.button !== 0) return;
+    // The second press selects a word natively. Check for an existing selection
+    // before that happens, so a normal double-click still opens the sheet.
+    if (event.detail === 1) dragged = false;
+    const selection = table.ownerDocument.getSelection();
+    if (event.detail === 2 && selection && !selection.isCollapsed && selection.containsNode(table, true)) dragged = true;
+    start = { x: event.clientX, y: event.clientY };
+  });
+  life.registerDomEvent(table, "mousemove", event => {
+    if (start && (event.buttons & 1) && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) dragged = true;
+  });
+  life.registerDomEvent(table, "dblclick", event => {
+    const target = event.target as HTMLElement;
+    if (event.button !== 0 || dragged || !target.closest("tbody td") || target.closest("button, a, input")) return;
+    event.stopPropagation();
+    open();
+  });
+}
+
+function bindSheetLayout(
+  ctx: EmbedRenderContext,
+  life: MarkdownRenderChild,
+  scroll: HTMLElement,
+  table: HTMLTableElement,
+  rows: number,
+  view: { mode: EmbedSettings["tableFitMode"]; expanded: boolean },
+): () => void {
+  const { stage } = ctx;
+  const toggle = ctx.root.createEl("button", { cls: "omni-sheet-fold", type: "button" });
+  toggle.hidden = true;
+  life.register(() => {
+    toggle.remove();
+    ctx.root.classList.remove("omni-more-rows");
+  });
+  const fixed = Boolean(ctx.root.style.height || ctx.root.style.maxHeight);
+  ctx.root.classList.toggle("omni-sheet-fixed", fixed);
+  const limit = ctx.plugin.settings.embeds.embedMaxHeight || 420;
+  const updateLayout = () => {
+    const available = stage.clientWidth;
+    const width = table.offsetWidth;
+    if (!available || !width) return;
+    const scale = view.mode === "fit" ? Math.max(0.7, Math.min(1, available / width)) : 1;
+    const height = Math.ceil(table.offsetHeight * scale);
+    // Avoid an extra pixel when dividing and multiplying back to the viewport width.
+    const layoutWidth = scale === available / width ? available : Math.ceil(width * scale);
+    const wide = layoutWidth > available;
+    table.style.transform = `scale(${scale})`;
+    scroll.style.width = `${layoutWidth}px`;
+    scroll.style.height = `${height}px`;
+    stage.classList.toggle("omni-sheet-wide", wide);
+    stage.style.overflowX = wide ? "auto" : "hidden";
+    const foldable = !fixed && height > limit;
+    const folded = foldable && !view.expanded;
+    ctx.root.classList.toggle("omni-more-rows", folded);
+    stage.style.maxHeight = folded ? `${limit}px` : "inherit";
+    toggle.hidden = !foldable;
+    if (foldable) {
+      toggle.setAttribute("aria-expanded", String(view.expanded));
+      toggle.textContent = view.expanded ? t("sheetCollapse") : t("sheetExpand", rows);
+    }
+  };
+  life.registerDomEvent(toggle, "click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    view.expanded = !view.expanded;
+    updateLayout();
+    if (!view.expanded) ctx.root.scrollIntoView({ block: "nearest" });
+  });
+  const win = stage.ownerDocument.defaultView;
+  let frame = 0;
+  const resize = () => {
+    if (!win || frame) return;
+    frame = win.requestAnimationFrame(() => {
+      frame = 0;
+      if (!ctx.isStale()) updateLayout();
+    });
+  };
+  const observer = new ResizeObserver(resize);
+  observer.observe(stage);
+  observer.observe(table);
+  life.register(() => {
+    observer.disconnect();
+    if (frame) win?.cancelAnimationFrame(frame);
+  });
+  updateLayout();
+  return resize;
 }

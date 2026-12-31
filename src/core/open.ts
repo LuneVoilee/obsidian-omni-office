@@ -1,7 +1,7 @@
 import { Notice, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ViewFragment } from "../../vendor/office-suite/src/presentation/view-fragment";
 import { formatCellRange, type ParsedFragment } from "../embed/fragment";
-import type { OmniOfficeSettings } from "../settings";
+import type { EmbedSettings, OmniOfficeSettings } from "../settings";
 import { t } from "../i18n";
 import { NATIVE_PDF_VIEW_TYPE, OFFICE_EXTENSION_VIEW } from "./views";
 
@@ -82,6 +82,7 @@ export async function openOfficeFile(
   host: OpenHost,
   file: TFile,
   fragment?: ParsedFragment | null,
+  sheetDestination?: EmbedSettings["openMode"],
 ): Promise<void> {
   const ext = (file.extension ?? "").toLowerCase();
   const viewType = OFFICE_EXTENSION_VIEW[ext];
@@ -90,7 +91,9 @@ export async function openOfficeFile(
     return;
   }
 
-  const key = `${file.path}\n${fragment?.raw ?? ""}`;
+  const key = sheetDestination
+    ? JSON.stringify([file.path, sheetDestination, fragment && toSubpath(fragment)])
+    : `${file.path}\n${fragment?.raw ?? ""}`;
   const now = Date.now();
   if (lastOpenRequest && lastOpenRequest.key === key && now - lastOpenRequest.at < OPEN_DEDUP_WINDOW_MS) {
     return;
@@ -100,12 +103,14 @@ export async function openOfficeFile(
   // Handed-back PDFs live in Obsidian's native `pdf` view, not in our editor
   // view, so an existing tab must be looked up under the native view type.
   const nativePdf = ext === "pdf" && !(host.ownsPdf?.() ?? host.settings.pdfOwned);
-  const existing = findOpenLeaf(
+  const existing = sheetDestination ? null : findOpenLeaf(
     host.app,
     nativePdf ? NATIVE_PDF_VIEW_TYPE : viewType,
     file,
   );
-  const leaf = existing ?? host.app.workspace.getLeaf("tab");
+  const leaf = existing ?? (sheetDestination === "split"
+    ? host.app.workspace.getLeaf("split", "vertical")
+    : host.app.workspace.getLeaf(sheetDestination === "current" ? false : "tab"));
 
   // PDF handed back to Obsidian: let the native reader open it, but still
   // carry a `#page=N` fragment.

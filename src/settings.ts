@@ -41,9 +41,11 @@ export interface EmbedSettings {
   enablePptx: boolean;
   enablePdf: boolean;
   showHeader: boolean;
-  /** Max height (px) of an inline embed before it scrolls internally. */
+  /** Height (px) before tables fold or other previews scroll. */
   embedMaxHeight: number;
-  /** Read-only embed grid cap; larger sheets show a hint + open-in-tab button. */
+  tableFitMode: "fit" | "original";
+  openMode: "tab" | "split" | "current";
+  /** Read-only embed grid cap; larger sheets show a truncation notice. */
   maxRows: number;
   maxCols: number;
 }
@@ -90,6 +92,8 @@ export const DEFAULT_SETTINGS: OmniOfficeSettings = {
     enablePdf: true,
     showHeader: true,
     embedMaxHeight: 420,
+    tableFitMode: "fit",
+    openMode: "tab",
     maxRows: 100,
     maxCols: 30,
   },
@@ -193,6 +197,8 @@ function normalizeEmbeds(raw: unknown, legacy: Record<string, unknown>, outerHei
     enablePdf: bool("enablePdf", "enablePdf", DEFAULT_SETTINGS.embeds.enablePdf),
     showHeader: bool("showHeader", "showEmbedHeader", DEFAULT_SETTINGS.embeds.showHeader),
     embedMaxHeight,
+    tableFitMode: pick(rec.tableFitMode, ["fit", "original"] as const, DEFAULT_SETTINGS.embeds.tableFitMode),
+    openMode: pick(rec.openMode, ["tab", "split", "current"] as const, DEFAULT_SETTINGS.embeds.openMode),
     maxRows,
     maxCols,
   };

@@ -350,7 +350,7 @@ async function requestUrl() { return { text: "", status: 200, json: {} }; }
 async function loadPdfJs() { return globalThis.pdfjsLib || { getDocument: () => ({ promise: Promise.resolve({}) }) }; }
 
 module.exports = {
-  Component, Plugin, PluginSettingTab, SettingTab, Setting, Notice, Menu, Modal,
+  MarkdownRenderChild: Component, Component, Plugin, PluginSettingTab, SettingTab, Setting, Notice, Menu, Modal,
   FileView, ItemView, WorkspaceLeaf, TAbstractFile, TFile, TFolder, Vault, App, Editor, MarkdownView,
   MarkdownFileInfo, MarkdownPostProcessorContext, FileSystemAdapter, Tasks, Platform,
   requireApiVersion: () => true,

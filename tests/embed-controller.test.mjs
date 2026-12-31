@@ -117,7 +117,7 @@ test("controller claims an Office embed lazily and renders a read-only tsv table
   assert.equal(table.querySelector("th"), null);
   assert.equal(root.querySelector(".omni-embed-sheet-tabs"), null);
   assert.equal(root.querySelector(".omni-sheet-capsule").parentNode, root);
-  assert.equal(root.querySelectorAll(".omni-sheet-button").length, 3);
+  assert.equal(root.querySelectorAll(".omni-sheet-button").length, 2);
   assert.equal(root.querySelector(".sheet-toolbar"), null);
   assert.equal(root.querySelector(".sheet-formula-bar"), null);
   assert.equal(table.classList.contains("omni-table"), true);
@@ -359,7 +359,8 @@ test("sheet window caps huge tables with a truncation note", async () => {
   assert.equal(root.querySelectorAll("td.sheet-cell").length, 4);
   const note = root.querySelector(".omni-embed-note");
   assert.ok(note, "truncation note shown");
-  assert.ok(note.querySelector(".omni-embed-note-btn"));
+  assert.equal(note.querySelector("button"), null);
+  assert.ok(root.querySelector(".omni-sheet-open"));
   controller.dispose();
 });
 
@@ -629,4 +630,22 @@ test("delete and rename release all old-path embeds and create or late link edit
     assert.equal(controller.sweepTimer, null);
   } finally { controller.dispose(); }
   assert.equal(callbacks.size, 0);
+});
+
+
+test("sheet preview defaults, settings validation and modifier overrides", async () => {
+  const { sheetOpenDestination } = await loadSource("src/embed/renderers/sheet.ts");
+  for (const embeds of [{}, { openMode: "unknown", tableFitMode: 1 }]) {
+    const normalized = normalizeSettings({ format: 2, embeds }).embeds;
+    assert.equal(normalized.tableFitMode, "fit");
+    assert.equal(normalized.openMode, "tab");
+  }
+  for (const openMode of ["current", "tab", "split"]) {
+    const settings = normalizeSettings({ format: 2, embeds: { openMode, tableFitMode: "original" } }).embeds;
+    assert.equal(settings.tableFitMode, "original");
+    assert.equal(sheetOpenDestination(settings.openMode), openMode);
+    assert.equal(sheetOpenDestination(openMode, { metaKey: true }), openMode === "current" ? "tab" : "split");
+    assert.equal(sheetOpenDestination(openMode, { ctrlKey: true, altKey: true }), "split");
+    assert.equal(sheetOpenDestination(openMode, { button: 1, metaKey: true, altKey: true }), "tab");
+  }
 });
