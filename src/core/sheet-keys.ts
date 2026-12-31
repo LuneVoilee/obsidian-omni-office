@@ -14,6 +14,7 @@ for (const [key, en, zh] of [["ArrowUp", "up", "上"], ["ArrowDown", "down", "�
   );
 }
 bindings.push(
+  { chord: "Ctrl+Shift+L", en: "Toggle filter", zh: "开启或关闭筛选" },
   { chord: "Ctrl+F", en: "Find in sheet", zh: "在工作表中查找" },
   { chord: "Ctrl+S", en: "Save workbook", zh: "保存工作簿" },
   { chord: "Ctrl+G", en: "Go to cell", zh: "定位单元格" },
@@ -115,7 +116,7 @@ function findInSheet(root: HTMLElement, target: HTMLElement, sheet: SheetData, s
 
 /** Translate a rebound key once, so the existing edit, formula and history handlers stay authoritative. */
 export function bindSheetKeys(root: HTMLElement, grid: SelectionGrid, delegate: SpreadsheetGridDelegate & { requestSave(): Promise<void> },
-  sheet: () => SheetData, overrides: () => Overrides, switchSheet: (step: number) => void) {
+  sheet: () => SheetData, overrides: () => Overrides, switchSheet: (step: number) => void, toggleFilter: () => void) {
   const forwarded = new WeakSet<KeyboardEvent>();
   root.addEventListener("keydown", e => {
     if ((!e.bubbles && !e.isTrusted) || forwarded.has(e) || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
@@ -136,6 +137,7 @@ export function bindSheetKeys(root: HTMLElement, grid: SelectionGrid, delegate: 
     const chord = action.chord;
     const key = chord.split("+").pop()!;
     const shiftKey = chord.includes("Shift+"), ctrlKey = chord.includes("Ctrl+");
+    if (!editing && chord === "Ctrl+Shift+L") { stop(); toggleFilter(); return; }
     if (!editing && chord === "Ctrl+F") {
       stop();
       const current = sheet();

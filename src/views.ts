@@ -1,3 +1,7 @@
+import { DataTools } from "./core/sheet-data-ui";
+import { sortedCells, type Area, type Level } from "./core/sheet-data";
+import { Notice } from "obsidian";
+import { getCurrentLanguage } from "./i18n";
 import { borderChanges, borderRange, type BorderChoice } from "./core/sheet-borders";
 import { SelectionGrid } from "./core/sheet-selection";
 import { bindSheetKeys } from "./core/sheet-keys";
@@ -64,6 +68,11 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
   constructor(leaf: WorkspaceLeaf, private readonly host: OmniOfficePlugin) {
     super(leaf);
     this["grid"] = this.selection;
+    this.selection.refreshFilter = () => this["renderGrid"]();
+    const data = new DataTools(this.app, this.selection, () => this.currentSheet, () => {
+      this["renderGrid"]();
+      this["gridContainerEl"]?.focus({ preventScroll: true });
+    }, (area, levels, header) => this.sortRows(area, levels, header));
     bindSheetKeys(this.contentEl, this.selection, this, () => this.currentSheet, () => host.settings.sheetKeys, step => {
       const book = this.workbook;
       if (!book) return;
@@ -73,9 +82,9 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
         this.onSelectSheet(i);
         break;
       }
-    });
+    }, () => { if (!this.readOnly) data.toggleFilter(); });
     // Use the engine's existing delegates, including on conflict recovery rebuilds.
-    this.controls = new SheetToolbar(this.contentEl, host, choice => this.applyBorder(choice));
+    this.controls = new SheetToolbar(this.contentEl, host, choice => this.applyBorder(choice), data);
     this.sheetTabs = new SheetTabs(this.app, this.selection.zoom);
     mountGridChrome({ mode: "editor", install: () => {
       this["toolbar"] = this.controls;
@@ -89,6 +98,83 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
   async onLoadFile(file: TFile): Promise<void> {
     await super.onLoadFile(file);
     if (this.workbook) this.onSheetRestored();
+  }
+
+  override canEdit(row = this.selection.activeCell.row, col = this.selection.activeCell.col, r2 = row, c2 = col) {
+    const hidden = this.selection.hiddenRows;
+    if (hidden?.size) {
+      for (let r = Math.min(row,r2); r <= Math.max(row,r2); r++) if (hidden.has(r)) {
+        new Notice(getCurrentLanguage() === "zh" ? "选区包含筛选隐藏的行，请先清除筛选。" : "Clear the filter before editing hidden rows.");
+        return false;
+      }
+    }
+    return super.canEdit(row,col,r2,c2);
+  }
+
+  override onCopy() {
+    const hidden = this.selection.hiddenRows;
+    if (!hidden?.size) return super.onCopy();
+    const { startRow, endRow, startCol, endCol } = this.selection.selectionRange;
+    if (this["tooLarge"](startRow,endRow,startCol,endCol)) return;
+    const rows: string[] = [];
+    for (let r = Math.min(startRow,endRow); r <= Math.max(startRow,endRow); r++) {
+      if (hidden.has(r)) continue;
+      const values: string[] = [];
+      for (let c = Math.min(startCol,endCol); c <= Math.max(startCol,endCol); c++) {
+        const cell = this.currentSheet.cells[`${r},${c}`];
+        values.push(cell?.formula ?? String(cell?.value ?? ""));
+      }
+      rows.push(values.join("\t"));
+    }
+    void navigator.clipboard.writeText(rows.join("\n"));
+  }
+
+  override onClear() {
+    const hidden = this.selection.hiddenRows;
+    if (!hidden?.size) return super.onClear();
+    if (!this.workbook) return;
+    const { startRow, endRow, startCol, endCol } = this.selection.selectionRange;
+    if (!super.canEdit(startRow,startCol,endRow,endCol)) return;
+    const cells = this.currentSheet.cells;
+    const keys = Object.keys(cells).filter(key => {
+      const [r,c] = key.split(",").map(Number);
+      return !hidden.has(r) && r >= Math.min(startRow,endRow) && r <= Math.max(startRow,endRow)
+        && c >= Math.min(startCol,endCol) && c <= Math.max(startCol,endCol);
+    });
+    if (!keys.length) return;
+    this["history"].capture(this.workbook,"cells",keys);
+    for (const key of keys) delete cells[key];
+    this["changed"](keys);
+    this["renderGrid"]();
+    this["scheduleSave"]();
+  }
+
+  private sortRows(area: Area, levels: Level[], header: boolean) {
+    if (this.readOnly || !this.workbook) return false;
+    const sheet = this.currentSheet;
+    const { top, bottom, left, right } = area;
+    const first = top + Number(header);
+    if (this["tooLarge"](first,bottom,left,right) || !super.canEdit(first,left,bottom,right)) return false;
+    if (sheet.merges?.some(m => m.startRow <= bottom && m.endRow >= first && m.startCol <= right && m.endCol >= left)) {
+      new Notice(getCurrentLanguage() === "zh" ? "请先取消排序区域内的合并单元格。" : "Unmerge the cells in the sort range first.");
+      return false;
+    }
+    const changes = sortedCells(sheet,area,levels,header);
+    if (!changes.size) {
+      const zh = getCurrentLanguage() === "zh";
+      new Notice(first >= bottom ? (zh ? "可排序的数据不足两行，请检查标题和选区。" : "Check the header and range. Fewer than two data rows.")
+        : (zh ? "数据已符合所选顺序，相同值保留原顺序。" : "Already in order. Equal values keep their positions."));
+      return true;
+    }
+    const keys = [...changes.keys()];
+    this["history"].capture(this.workbook, "cells", keys);
+    for (const [key, cell] of changes) {
+      if (cell) sheet.cells[key] = cell;
+      else delete sheet.cells[key];
+    }
+    this["changed"](keys);
+    this["scheduleSave"]();
+    return true;
   }
 
   private applyBorder(choice: BorderChoice) {

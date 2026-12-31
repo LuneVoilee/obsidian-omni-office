@@ -1519,3 +1519,81 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
   .omni-color-preview { display: flex; align-items: center; justify-content: center; gap: 8px; }
   .omni-color-preview div { margin: 0; height: 28px; background: linear-gradient(90deg,var(--omni-new) 50%,var(--omni-old) 50%); }
 }
+
+/* Spreadsheet data controls */
+button.omni-filter-toggle[aria-pressed=true], button.omni-filter-arrow[aria-pressed=true] {
+  color: var(--text-on-accent, white);
+  background: var(--interactive-accent);
+}
+.sheet-editor-root .sheet-table td.sheet-cell:has(.omni-filter-arrow) { position: relative; padding-inline-end: 21px; }
+button.omni-sheet-button.omni-filter-arrow {
+  position: absolute; right: 1px; bottom: 1px; z-index: 3;
+  width: 18px; height: 18px; padding: 0; border-radius: 3px;
+  border: 2px solid color-mix(in srgb, var(--text-normal) 35%, var(--background-primary));
+  background: var(--background-primary); color: var(--text-normal); box-shadow: none;
+}
+button.omni-sheet-button.omni-filter-arrow:is(:hover,:focus-visible,[aria-pressed=true]) {
+  border-color: var(--interactive-accent); color: var(--text-on-accent, white); background: var(--interactive-accent);
+}
+button.omni-filter-arrow svg { width: 13px; height: 13px; }
+.omni-filter-panel[popover] {
+  position: fixed; inset: auto; margin: 0; width: min(286px, calc(100vw - 8px)); box-sizing: border-box;
+  max-height: calc(100vh - 8px); overflow: auto; padding: 12px; color: var(--text-normal);
+  border: 0; border-radius: 8px; background: var(--background-primary); font-size: 13px;
+  box-shadow: 0 0 0 1px var(--background-modifier-border), 0 5px 20px rgb(0 0 0 / 16%);
+  --input-shadow: none; --input-shadow-hover: none; --input-radius: 4px;
+}
+.omni-filter-panel:popover-open { display: block; }
+.omni-filter-title, .omni-filter-mode, .omni-filter-sort, .omni-filter-search, .omni-data-actions,
+:is(.omni-filter-panel,.omni-sort-dialog) label { display: flex; align-items: center; gap: 6px; }
+.omni-filter-title, .omni-filter-mode { justify-content: space-between; }
+.omni-filter-title { padding: 1px 4px 6px; font-weight: 600; }
+.omni-filter-title span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.omni-filter-title span:last-child, .omni-filter-frequency { flex: none; color: var(--text-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.omni-filter-panel[popover] :is(button,select,input[type=search]):is(:enabled,:disabled) {
+  appearance: none; font: inherit; color: inherit; min-width: 0; height: 30px; padding: 0 6px;
+  background: transparent; border: 0; box-shadow: none; border-radius: 4px;
+}
+.omni-filter-panel[popover] :is(button,select):enabled { cursor: pointer; }
+.omni-filter-panel[popover] :is(button,select):enabled:hover, .omni-filter-panel label:hover { background: var(--background-modifier-hover, var(--background-secondary)); }
+.omni-filter-panel[popover] :is(button,select):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.omni-filter-sort { gap: 2px; padding-bottom: 7px; border-bottom: 1px solid var(--background-modifier-border); }
+.omni-filter-sort .omni-sheet-button:has(span) { flex: 1; gap: 7px; }
+.omni-filter-sort button:last-child { width: 32px; }
+.omni-filter-panel[popover] .omni-filter-sort button[aria-pressed=true]:enabled { color: var(--interactive-accent); background: color-mix(in srgb,var(--interactive-accent) 12%,transparent); }
+.omni-filter-mode { margin-block: 5px; }
+.omni-filter-mode > div { position: relative; min-width: 0; }
+.omni-filter-mode > div span { position: absolute; right: 4px; top: 7px; pointer-events: none; }
+.omni-filter-panel[popover] .omni-filter-mode select:enabled { field-sizing: content; max-width: 100%; padding: 0 24px 0 4px; font-weight: 500; }
+.omni-filter-panel[popover] :is(.omni-clear-filter,.omni-reset-filter):enabled { color: var(--text-accent, var(--interactive-accent)); font-size: 12px; white-space: nowrap; }
+.omni-filter-search { background: var(--background-secondary); padding-inline: 8px; border-radius: 4px; gap: 2px; color: var(--text-muted); }
+.omni-filter-search:focus-within { box-shadow: inset 0 0 0 1px var(--interactive-accent); }
+.omni-filter-search span { display: flex; }
+.omni-filter-panel[popover] .omni-filter-search input[type=search]:enabled { flex: 1; outline: none; color: var(--text-normal); }
+.omni-filter-panel svg { width: 15px; height: 15px; }
+.omni-filter-checks { margin-top: 7px; }
+.omni-filter-panel label { min-height: 28px; padding: 0 7px; gap: 9px; cursor: pointer; border-radius: 4px; }
+.omni-filter-panel label input[type=checkbox] { margin: 0; width: 15px; height: 15px; accent-color: var(--interactive-accent); flex: none; }
+.omni-filter-panel label span { overflow-wrap: anywhere; }
+.omni-filter-frequency { margin-inline-start: auto; }
+.omni-filter-values { max-height: min(240px, 32vh); overflow: auto; overscroll-behavior: contain; }
+.omni-filter-values > div { text-align: center; color: var(--text-muted); padding: 10px; }
+.omni-data-actions { justify-content: end; padding-top: 9px; border-top: 1px solid var(--background-modifier-border); }
+.omni-data-actions button { min-width: 64px; }
+.omni-filter-panel .omni-data-actions { margin-top: 8px; }
+.omni-filter-panel[popover] .omni-data-actions button:enabled { min-width: 58px; }
+.omni-filter-panel[popover] .omni-data-actions .mod-cta:is(:enabled,:disabled) { background: var(--interactive-accent); color: var(--text-on-accent, white); min-width: 68px; }
+.omni-filter-panel[popover] .omni-data-actions .mod-cta:enabled:hover { background: var(--interactive-accent-hover, var(--interactive-accent)); }
+.omni-data-actions button.omni-reset-filter { order: -1; margin-right: auto; }
+.omni-sort-dialog { display: grid; }
+.omni-sort-dialog { gap: 14px; font-size: 13px; }
+.omni-sort-levels { border: 1px solid var(--background-modifier-border); border-radius: 6px; max-height: 48vh; overflow: auto; min-width: 0; }
+.omni-sort-range { background: var(--background-secondary); padding: 8px 12px; font-variant-numeric: tabular-nums; }
+.omni-sort-row { display: grid; grid-template-columns: 5.5em minmax(70px,1fr) minmax(78px, 30%) repeat(3,26px); align-items: center; gap: 4px; padding: 7px; }
+.omni-sort-row select { min-width: 0; width: 100%; }
+.omni-sort-dialog > button { justify-self: start; }
+.omni-sort-row button:disabled { opacity: .35; }
+.omni-data-tools button.omni-sheet-button { width: auto; gap: 4px; padding-inline: 6px; }
+.omni-data-tools button[aria-haspopup=menu]::after { content: ""; border: 4px solid transparent; border-top-color: currentColor; margin-top: 5px; }
+.omni-filter-panel > * { min-width: 0; }
+.omni-filter-panel .omni-filter-values input { flex: none; }

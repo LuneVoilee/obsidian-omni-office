@@ -1,3 +1,4 @@
+import { VisibleRows, type Filter } from "./sheet-data";
 import { colToIndex } from "./sheet-columns";
 import { GridAxis } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-axis";
 import { bindResizePreview } from "./sheet-resize";
@@ -33,13 +34,86 @@ export function dataEdge(sheet: SheetData, row: number, col: number, axis: Axis,
 export class SelectionGrid extends SpreadsheetGrid {
   readonly zoom = new SheetZoom();
 
+  readonly filters = new WeakMap<SheetData, Filter>();
+  onFilter?: (filter?: Filter) => void;
+  decorate?: (td: HTMLTableCellElement, filter: Filter) => void;
+  private original?: SheetData;
+  private visibleRows?: VisibleRows;
+  get hiddenRows() { return this.visibleRows?.hidden; }
+  private painted?: HTMLTableElement;
   private stopResize?: () => void;
 
   override render(...args: Parameters<SpreadsheetGrid["render"]>) {
     this.stopResize?.();
     this.zoom.attach(args[0], args[1]);
-    super.render(...args);
+    const [container, sheet, delegate, book] = args;
+    this.original = sheet;
+    let filter = this.filters.get(sheet);
+    if (filter && (filter.rows !== sheet.rowCount || filter.cols !== sheet.colCount)) {
+      this.filters.delete(sheet);
+      filter = undefined;
+    }
+    this.onFilter?.(filter);
+    const rows = this.visibleRows = filter?.rules.size ? new VisibleRows(sheet, filter) : undefined;
+    if (!rows?.hidden.size) super.render(...args);
+    else {
+      // Project the engine's viewport only. Restore absolute coordinates before
+      // it handles selection, editing, formula references or row resizing.
+      const rowHeights: SheetData["rowHeights"] = {};
+      for (const [r,h] of Object.entries(sheet.rowHeights)) if (!rows.hidden.has(+r)) rowHeights[rows.index(+r)] = h;
+      const cells = new Proxy(sheet.cells, { get(target, key) {
+        if (typeof key !== "string") return undefined;
+        const comma = key.indexOf(",");
+        return target[comma < 0 ? key : rows.source(Number(key.slice(0,comma))) + key.slice(comma)];
+      } });
+      const merges = sheet.merges?.filter(m => !rows.hidden.has(m.startRow)).map(m => ({ ...m,
+        startRow: rows.index(m.startRow), endRow: rows.index(m.endRow + 1) - 1 }));
+      const top = container.scrollTop, left = container.scrollLeft;
+      if (rows.hidden.has(this.activeCell.row)) this.selectHeaderCell(filter!.top, this.activeCell.col);
+      super.render(container, { ...sheet, cells, merges, rowHeights, rowCount: sheet.rowCount - rows.hidden.size }, delegate, book);
+      const reveal = this["reveal"];
+      if (reveal) this["reveal"] = (r,c) => reveal(rows.index(r),c);
+      container.scrollTop = top;
+      container.scrollLeft = left;
+    }
     if (!this.readOnly) this.stopResize = bindResizePreview(args[0], args[1], args[2], headerIndex);
+  }
+
+  selectHeaderCell(row: number, col: number) {
+    this.activeCell = { row, col };
+    this.selectionRange = { startRow: row, endRow: row, startCol: col, endCol: col };
+  }
+
+  override startInCellEdit(...args: Parameters<SpreadsheetGrid["startInCellEdit"]>) {
+    args[3] = this.original ?? args[3];
+    super.startInCellEdit(...args);
+  }
+
+  override refreshValues(sheet: SheetData, dirty: Set<string>) {
+    const filter = this.filters.get(sheet);
+    if (filter?.rules.size) {
+      for (const key of dirty) {
+        const [r,c] = key.split(",").map(Number);
+        if (r > filter.top && r <= filter.bottom && filter.rules.has(c)) {
+          this.refreshFilter?.();
+          return;
+        }
+      }
+    }
+    super.refreshValues(sheet,dirty);
+  }
+
+  refreshFilter?: () => void;
+
+  override selectAll(sheet: SheetData) { super.selectAll(this.original ?? sheet); }
+
+  override renderCellContent(...args: Parameters<SpreadsheetGrid["renderCellContent"]>) {
+    super.renderCellContent(...args);
+    const filter = this.original && this.filters.get(this.original);
+    const td = args[0];
+    if (filter && Number(td.dataset.row) === filter.top && Number(td.dataset.col) >= filter.left && Number(td.dataset.col) <= filter.right) {
+      this.decorate?.(td, filter);
+    }
   }
 
   override applyCellStylesToDOM(td: HTMLTableCellElement, cell?: SheetData["cells"][string]) {
@@ -72,6 +146,7 @@ export class SelectionGrid extends SpreadsheetGrid {
     this.stopResize?.();
     this.stopResize = undefined;
     this.zoom.dispose();
+    this.original = this.visibleRows = this.painted = undefined;
     super.destroy();
   }
 
@@ -103,6 +178,13 @@ export class SelectionGrid extends SpreadsheetGrid {
   }
 
   override selectCell(row: number, col: number, sheet: SheetData, extend = false) {
+    sheet = this.original ?? sheet;
+    const rows = this.visibleRows;
+    if (rows?.hidden.has(row)) {
+      const previous = extend ? this.selectionRange.endRow : this.activeCell.row;
+      row = rows.source(rows.index(row) - Number(row < previous));
+      if (row >= sheet.rowCount) row = previous;
+    }
     super.selectCell(row, col, sheet, extend);
     if (sheet.rowCount * sheet.colCount <= 5000) {
       this.tableEl?.querySelector("td.sheet-cell-active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -158,6 +240,16 @@ export class SelectionGrid extends SpreadsheetGrid {
   }
 
   override updateSelectionHighlights() {
+    if (this.tableEl && this.tableEl !== this.painted) {
+      this.painted = this.tableEl;
+      const rows = this.visibleRows;
+      if (rows?.hidden.size) for (const tr of Array.from(this.tableEl.tBodies[0].rows)) {
+        const header = tr.cells[0];
+        const r = rows.source(Number(header.textContent) - 1);
+        if (header.firstChild) header.firstChild.nodeValue = String(r + 1);
+        for (const td of Array.from(tr.cells).slice(1)) td.dataset.row = String(r);
+      }
+    }
     super.updateSelectionHighlights();
     const table = this.tableEl;
     if (!table) return;

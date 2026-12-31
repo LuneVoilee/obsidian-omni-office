@@ -361,6 +361,116 @@ try {
       return Array.from(new Uint8Array(data));
     }));
   }
+  for (const ext of ["xlsx", "csv", "tsv"]) {
+    const sep = ext === "csv" ? "," : "\t";
+    const records = [["Name","Score"],["Blue",10],["Red",2],["Blue",3]];
+    if (ext === "xlsx") {
+      const xml = records.map(([name,score],i) => `<row r="${i+1}"><c r="A${i+1}" t="str"><v>${name}</v></c><c r="B${i+1}"${i ? "" : ' t="str"'}><v>${score}</v></c>${i ? `<c r="C${i+1}"><f>B${i+1}*2</f><v>${score*2}</v></c>` : ""}</row>`).join("");
+      await reopen(Array.from(new Uint8Array(await fixture(xml,""))));
+    } else {
+      await page.evaluate(async ([ext,text]) => {
+        document.body.innerHTML = '<div class="view-header"><div class="view-actions"></div></div>';
+        await openBook(text,ext);
+      },[ext,records.map(row => row.join(sep)).join("\n")]);
+    }
+    if (ext !== "csv") await page.evaluate(() => { view.currentSheet.rowCount = 600; view.renderGrid(); });
+    await cell(2,1).click();
+    await get(".omni-filter-toggle").click();
+    assert.equal(await page.evaluate(() => view.grid.activeCell.col),1);
+    await cell(0,0).locator("button").click();
+    const panel = get(".omni-filter-panel");
+    const box = await panel.boundingBox(), header = await cell(0,0).boundingBox();
+    assert.ok(box.x >= header.x + header.width);
+    const boxes = await panel.locator('input[type=checkbox]').evaluateAll(items => items.map(i => i.getBoundingClientRect().left));
+    assert.equal(new Set(boxes).size,1);
+    assert.equal(await panel.locator('.omni-clear-filter,.omni-reset-filter').count(),0);
+    await panel.locator('.omni-filter-values input').first().uncheck();
+    await panel.locator('.mod-cta').click();
+    assert.equal(await cell(1,0).count(),0);
+    assert.equal(await cell(2,0).innerText(),"Red");
+    await cell(0,0).locator("button").click();
+    await panel.locator('.omni-clear-filter').click();
+    await cell(0,0).locator("button").click();
+    await panel.locator("input[type=search]").fill("blu");
+    await panel.locator(".mod-cta").click();
+    assert.equal(await cell(2,0).count(),0);
+    assert.equal(await cell(3,1).innerText(),"3");
+    await cell(1,1).click();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.evaluate(() => view.grid.activeCell.row),3);
+    await cell(3,1).dblclick();
+    assert.equal(await get(".sheet-cell-editor").inputValue(),"3");
+    await page.keyboard.press("Escape");
+    await cell(0,1).locator("button").click();
+    await panel.locator("select").selectOption("gt");
+    await panel.locator("input[type=search]").fill("4");
+    await panel.locator(".mod-cta").click();
+    assert.equal(await cell(3,1).count(),0);
+    assert.equal(await page.evaluate(() => !!view.dirty),false);
+    await page.evaluate(() => view.onCellEditFinished(1,1,"1"));
+    assert.equal(await cell(1,1).count(),0);
+    await page.evaluate(() => view.onUndo());
+    assert.equal(await cell(1,1).innerText(),"10");
+    await cell(0,1).locator("button").click();
+    await panel.locator(".omni-clear-filter").click();
+    await cell(1,1).click();
+    await cell(3,1).click({modifiers:["Shift"]});
+    await page.keyboard.press("Delete");
+    assert.equal(await page.evaluate(() => view.currentSheet.cells["2,1"].value),2);
+    assert.equal(await cell(3,1).innerText(),"");
+    await page.evaluate(() => view.onUndo());
+    await cell(0,1).locator("button").click();
+    await panel.locator('[title="Ascending"]').click();
+    assert.equal(await cell(1,0).count(),0);
+    await page.evaluate(() => view.onUndo());
+    await get(".sheet-grid-container").focus();
+    await page.keyboard.press("Control+Shift+L");
+    assert.equal(await cell(2,0).innerText(),"Red");
+    await cell(1,1).click();
+    await get('[title="Sort"]').click(); await choose("Ascending");
+    assert.equal(await cell(1,0).innerText(),"Red");
+    assert.equal(await cell(3,1).innerText(),"10");
+    await page.evaluate(() => view.onUndo());
+    assert.equal(await cell(1,1).innerText(),"10");
+    await cell(0,0).click();
+    await get('[title="Sort"]').click(); await choose("Custom sort");
+    await get(".omni-sort-dialog > button").click();
+    await get(".omni-sort-dialog .mod-cta").click();
+    assert.equal(await cell(1,1).innerText(),"3");
+    assert.equal(await cell(2,1).innerText(),"10");
+    if (ext === "xlsx") {
+      await roundTrip();
+      assert.equal(await cell(1,2).innerText(),"6");
+      assert.equal(await page.evaluate(() => view.currentSheet.cells["1,2"].formula),"=B2*2");
+    } else {
+      const saved = await page.evaluate(async () => { await view.requestSave(); await view.saveChain; return data; });
+      assert.deepEqual(saved.trim().split(/\r?\n/).slice(1), ["Blue"+sep+"3","Blue"+sep+"10","Red"+sep+"2"]);
+    }
+    await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
+  }
+  await page.evaluate(async () => {
+    document.body.innerHTML = '<div class="view-header"><div class="view-actions"></div></div>';
+    await openBook("1,Score\n1,2\n1,10\n1,3", "csv");
+  });
+  await cell(1,1).click();
+  await get(".omni-filter-toggle").click();
+  await get('[title="Sort"]').click(); await choose("Descending");
+  assert.equal(await cell(1,1).innerText(),"10");
+  await cell(0,0).locator("button").click();
+  const single = get('.omni-filter-panel');
+  assert.ok((await single.locator('.omni-filter-values').boundingBox()).height < 40);
+  assert.equal(await single.locator('.omni-filter-values label').count(),1);
+  await single.locator('.omni-filter-values input').uncheck();
+  assert.match(await single.locator('.omni-filter-title').innerText(),/0 \/ 3/);
+  await single.locator('.mod-cta').click();
+  assert.equal(await cell(1,0).count(),0);
+  await cell(0,0).locator("button").click();
+  await single.locator('.omni-clear-filter').click();
+  assert.equal(await cell(1,1).innerText(),"10");
+  await cell(0,0).locator("button").click();
+  await single.locator('[title="Ascending"]').click();
+  assert.match(await page.evaluate(() => messages.at(-1)),/Already in order/);
+  await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
   const cellColors = key => page.evaluate(key => {
     const style = view.currentSheet.cells[key]?.style;
     return [style?.color?.toUpperCase(), style?.background?.toUpperCase()];

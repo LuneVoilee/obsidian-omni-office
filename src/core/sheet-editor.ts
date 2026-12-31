@@ -1,3 +1,4 @@
+import type { DataTools } from "./sheet-data-ui";
 import { colorButton } from "./sheet-colors";
 import { borderChoices, type BorderChoice } from "./sheet-borders";
 import type { SheetZoom } from "./sheet-zoom";
@@ -81,11 +82,12 @@ export class SheetToolbar extends SpreadsheetToolbar {
   private observer?: ResizeObserver;
   private status?: HTMLElement;
   constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost & { app: App },
-    private readonly applyBorder: (choice: BorderChoice) => void) { super(); }
+    private readonly applyBorder: (choice: BorderChoice) => void, private readonly data: DataTools) { super(); }
 
   dispose() {
     this.observer?.disconnect();
     this.status?.remove();
+    this.data.dispose();
   }
 
   override updateSaveStatus(dirty: boolean) {
@@ -125,6 +127,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
     if (d.isCsv && d.saveAsXlsx) {
       sheetButton(history, "file-spreadsheet", t("csvExcel"), () => { void d.saveAsXlsx?.(); });
     }
+    this.data.build(group());
     const numbers = group();
     sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
     sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
