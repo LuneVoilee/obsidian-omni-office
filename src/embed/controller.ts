@@ -483,6 +483,13 @@ export class EmbedController {
     timer = window.setTimeout(finish, this.nativePdfReadyTimeoutMs);
   }
 
+  /** Keep the current page, expansion and scroll position intact. */
+  refreshHoverBars(): void {
+    for (const record of this.records.values()) {
+      record.root.classList.toggle("omni-sheet-hover-bars", this.plugin.settings.embeds.hoverBars);
+    }
+  }
+
   /** Re-apply appearance attributes to every live embed. */
   refreshAppearance(): void {
     for (const record of this.records.values()) {
@@ -616,6 +623,7 @@ export class EmbedController {
     const ownerDoc: Document = span.ownerDocument ?? document;
     const root = ownerDoc.createElement("div");
     root.className = "omni-embed";
+    root.classList.toggle("omni-sheet-hover-bars", Boolean(settings.embeds.hoverBars));
     root.dataset.omniEmbedKind = kind;
     root.dataset.omniState = degradeMessage ? "degraded" : "loading";
     applyEmbedAppearance(root, settings);

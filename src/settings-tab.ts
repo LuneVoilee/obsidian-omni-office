@@ -142,6 +142,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         this.toggle("embeds.enablePptx", t("embedPptxName"), t("embedFormatDesc")),
         this.toggle("embeds.enablePdf", t("embedPdfName"), t("embedFormatDesc")),
         this.toggle("embeds.showHeader", t("showHeaderName"), t("showHeaderDesc")),
+        this.toggle("embeds.hoverBars", t("hoverBarsName"), t("hoverBarsDesc")),
         this.dropdown("embeds.tableFitMode", t("tableFitName"), t("tableFitDesc"), {
           fit: t("tableFitDefault"), original: t("tableOriginal"),
         }),
@@ -294,6 +295,8 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         return settings.embeds.enablePdf;
       case "embeds.showHeader":
         return settings.embeds.showHeader;
+      case "embeds.hoverBars":
+        return settings.embeds.hoverBars;
       case "embeds.tableFitMode":
         return settings.embeds.tableFitMode;
       case "embeds.openMode":
@@ -373,6 +376,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
       case "embeds.tableFitMode":
         settings.embeds.tableFitMode = value === "original" ? value : "fit";
         await this.host.applySettingsChanged({ embeds: true });
+        return;
+      case "embeds.hoverBars":
+        settings.embeds.hoverBars = Boolean(value);
+        await this.host.applySettingsChanged({ hoverBars: true });
         return;
       case "embeds.openMode":
         settings.embeds.openMode = value === "split" || value === "current" ? value : "tab";

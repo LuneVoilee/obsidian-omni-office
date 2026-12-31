@@ -226,6 +226,7 @@ export default class OmniOfficePlugin extends Plugin {
     extensions?: boolean;
     appearance?: boolean;
     embeds?: boolean;
+    hoverBars?: boolean;
     cmap?: boolean;
     pptx?: boolean;
   }): Promise<void> {
@@ -233,6 +234,7 @@ export default class OmniOfficePlugin extends Plugin {
     if (changed.extensions) this.syncExtensions();
     if (changed.appearance) this.refreshAppearance();
     if (changed.embeds) this.embedController?.refreshSettings();
+    if (changed.hoverBars) this.embedController?.refreshHoverBars();
     if (changed.cmap) this.reloadPdfDocuments();
     if (changed.pptx) this.refreshPptxSettings();
     await this.saveSettings();

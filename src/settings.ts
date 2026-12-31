@@ -41,6 +41,7 @@ export interface EmbedSettings {
   enablePptx: boolean;
   enablePdf: boolean;
   showHeader: boolean;
+  hoverBars: boolean;
   /** Height (px) before tables fold or other previews scroll. */
   embedMaxHeight: number;
   tableFitMode: "fit" | "original";
@@ -91,6 +92,7 @@ export const DEFAULT_SETTINGS: OmniOfficeSettings = {
     enablePptx: true,
     enablePdf: true,
     showHeader: true,
+    hoverBars: false,
     embedMaxHeight: 420,
     tableFitMode: "fit",
     openMode: "tab",
@@ -196,6 +198,7 @@ function normalizeEmbeds(raw: unknown, legacy: Record<string, unknown>, outerHei
     enablePptx: bool("enablePptx", "enablePptx", DEFAULT_SETTINGS.embeds.enablePptx),
     enablePdf: bool("enablePdf", "enablePdf", DEFAULT_SETTINGS.embeds.enablePdf),
     showHeader: bool("showHeader", "showEmbedHeader", DEFAULT_SETTINGS.embeds.showHeader),
+    hoverBars: typeof rec.hoverBars === "boolean" ? rec.hoverBars : DEFAULT_SETTINGS.embeds.hoverBars,
     embedMaxHeight,
     tableFitMode: pick(rec.tableFitMode, ["fit", "original"] as const, DEFAULT_SETTINGS.embeds.tableFitMode),
     openMode: pick(rec.openMode, ["tab", "split", "current"] as const, DEFAULT_SETTINGS.embeds.openMode),

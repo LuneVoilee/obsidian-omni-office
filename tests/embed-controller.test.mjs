@@ -661,6 +661,38 @@ test("delete and rename release all old-path embeds and create or late link edit
 });
 
 
+test("global hover bars update existing previews in place and apply to new cards", () => {
+  const dom = installFakeDom();
+  for (const hoverBars of [undefined, false, "true", 1, true]) {
+    assert.equal(normalizeSettings({ format: 2, embeds: { hoverBars } }).embeds.hoverBars, hoverBars === true);
+  }
+  const files = ["a.docx", "b.pptx", "c.pdf", "d.xlsx", "e.csv", "f.tsv"].map(name => makeFile(name));
+  const { plugin } = makePlugin(files);
+  plugin.settings.pdfOwned = true;
+  const controller = new EmbedController(plugin);
+  const spans = files.map(file => makeSpan(file.path));
+  dom.body.appendChild(spans[0]);
+  controller.sweep(dom.body, "note.md");
+  const first = spans[0].querySelector(".omni-embed");
+  const hover = root => root.classList.contains("omni-sheet-hover-bars");
+  assert.equal(hover(first), false);
+  plugin.settings.embeds.hoverBars = true;
+  controller.refreshHoverBars();
+  assert.equal(hover(first), true);
+  for (const span of spans.slice(1)) dom.body.appendChild(span);
+  controller.sweep(dom.body, "note.md");
+  const roots = spans.map(span => span.querySelector(".omni-embed"));
+  assert.ok(roots.every(hover));
+  first.classList.remove("omni-sheet-hover-bars");
+  controller.refreshAppearance();
+  assert.equal(hover(first), false);
+  assert.ok(roots.slice(1).every(hover));
+  plugin.settings.embeds.hoverBars = false;
+  controller.refreshHoverBars();
+  assert.ok(roots.every((root, i) => !hover(root) && spans[i].firstChild === root));
+  controller.dispose();
+});
+
 test("sheet preview defaults, settings validation and modifier overrides", async () => {
   const { sheetOpenDestination } = await loadSource("src/embed/renderers/sheet.ts");
   for (const embeds of [{}, { openMode: "unknown", tableFitMode: 1 }]) {
