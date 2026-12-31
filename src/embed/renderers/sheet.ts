@@ -1,3 +1,4 @@
+import { joinCellBorder } from "../../core/sheet-borders";
 import { MarkdownRenderChild, type Menu } from "obsidian";
 import type { EmbedSettings } from "../../settings";
 import { colToLetter } from "../../core/sheet-columns";
@@ -402,8 +403,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         stage.scrollTo(0, 0);
       }, trackMenu);
     }
-    const openButton = sheetButton(capsule, "", t("sheetEmbedOpen"), open);
-    openButton.textContent = t("sheetEmbedOpen");
+    const openButton = sheetButton(capsule, "arrow-up-right", t("sheetEmbedOpen"), open);
     openButton.classList.add("omni-sheet-open");
     life.registerDomEvent(openButton, "mousedown", event => {
       if (event.button === 1) event.preventDefault();
@@ -490,6 +490,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       table.appendChild(thead);
     }
     const tbody = document.createElement("tbody");
+    const above: (HTMLTableCellElement | undefined)[] = Array.from(table.tHead?.rows[0]?.cells ?? []).slice(1);
     for (const [ri, r] of rows.entries()) {
       const tr = document.createElement("tr");
       const height = sheet.rowHeights[r] || 24;
@@ -500,6 +501,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         rowHead.textContent = String(r + 1);
         tr.appendChild(rowHead);
       }
+      let nextColumn = 0;
       for (const [ci, c] of cols.entries()) {
         const key = cellKey(ri, ci);
         if (layout.covered.has(key)) continue;
@@ -513,8 +515,22 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
           if (span.colSpan > 1) td.colSpan = span.colSpan;
           if (span.rowSpan > 1) td.rowSpan = span.rowSpan;
         }
+        if (ci + (span?.colSpan ?? 1) === cols.length) td.classList.add("omni-sheet-end");
+        if (ri + (span?.rowSpan ?? 1) === rows.length) td.classList.add("omni-sheet-bottom");
         const cell = sheet.cells[cellKey(r, c)];
         styleCell(td, cell);
+        // Only join edges with matching spans. A partial edge must not erase
+        // a full stroke on an adjacent merged cell.
+        if (td.dataset.hasBorder) {
+          const left = tr.lastElementChild as HTMLTableCellElement | null;
+          if (left?.rowSpan === td.rowSpan && ci === nextColumn) {
+            joinCellBorder(td, left, "left");
+          }
+          if (above[ci]?.colSpan === td.colSpan) joinCellBorder(td, above[ci], "top");
+        }
+        nextColumn = ci + td.colSpan;
+        above[ci] = td;
+        if (td.colSpan > 1) above.fill(undefined, ci + 1, ci + td.colSpan);
         td.textContent = cellText(cell);
         td.title = td.textContent;
         tr.appendChild(td);

@@ -85,3 +85,17 @@ export function borderChanges(sheet: SheetData, range: NonNullable<ReturnType<ty
   }
   return changes;
 }
+
+/** An explicit leading edge replaces the preceding gridline. Keep the wider
+ * source stroke when both cells define the shared edge. */
+export function joinCellBorder(cell: HTMLElement, neighbor: HTMLElement | null | undefined, side: "left" | "top") {
+  if (!neighbor) return;
+  const opposite = side === "left" ? "right" : "bottom";
+  const prop = `--omni-cell-border-${side}`;
+  const otherProp = `--omni-cell-border-${opposite}`;
+  const line = cell.style.getPropertyValue(prop);
+  if (!line) return;
+  const other = neighbor.style.getPropertyValue(otherProp);
+  if (other && parseFloat(other) >= parseFloat(line)) cell.setCssProps({ [prop]: "none" });
+  else neighbor.setCssProps({ [otherProp]: "none" });
+}

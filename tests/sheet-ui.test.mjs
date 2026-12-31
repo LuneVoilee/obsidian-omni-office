@@ -226,6 +226,9 @@ try {
     await cell(0,0).click();
     await cell(2,1).click({ modifiers: ["Shift"] });
     assert.equal(await cell(0,0).evaluate(el => getComputedStyle(el).borderRightWidth), "3px");
+    assert.deepEqual(await cell(0,0).evaluate(el => [getComputedStyle(el.closest("table")).borderCollapse,
+      el.getBoundingClientRect().left === el.parentElement.nextElementSibling.cells[el.cellIndex].getBoundingClientRect().left,
+      getComputedStyle(el.previousElementSibling).borderRightWidth]), ["separate", true, "0px"]);
     assert.equal(await cell(2,1).getAttribute("data-omni-border"), "bottom right");
     await checkFrame(cell(2,1));
   }
@@ -356,6 +359,14 @@ try {
   const capsule=get(".omni-embed > .omni-sheet-capsule");
   assert.equal(await get(".omni-embed th, .omni-embed .sheet-toolbar, .omni-embed .sheet-formula-bar").count(),0);
   assert.deepEqual(await capsule.evaluate(el => {const c=getComputedStyle(el);return [c.position,el.getBoundingClientRect().bottom<=el.parentElement.querySelector(".omni-embed-stage").getBoundingClientRect().top-4,c.right,c.opacity]}),["absolute",true,"0px","0"]);
+  await page.addStyleTag({ content: `.internal-embed button, .omni-embed button[type=button] {
+    border: 1px solid gray; box-shadow: 0 0 2px black; background: white;
+  }` });
+  assert.ok(await capsule.evaluate(el => [el, ...el.querySelectorAll("button")].every(node => {
+    const css = getComputedStyle(node);
+    return css.boxShadow === "none" && css.borderWidth === "0px" && css.backgroundColor === "rgba(0, 0, 0, 0)";
+  })));
+  assert.equal(await capsule.locator(".omni-sheet-open").getAttribute("data-icon"), "arrow-up-right");
   await get(".omni-sheet-directory").focus();
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".omni-sheet-capsule")).opacity==="1");
   await get(".omni-sheet-directory").click();
@@ -1006,6 +1017,12 @@ async function checkPreviews(page) {
       [cell.dataset.row, cell.dataset.col, cell.textContent])), [
       ["1","1","Name"], ["1","3","Score"], ["3","1","Alice"], ["3","3","0"],
     ]);
+    assert.deepEqual(await table.evaluate(el => {
+      const frame = getComputedStyle(el.closest(".omni-embed-stage"));
+      const first = getComputedStyle(el.rows[0].cells[0]), last = getComputedStyle(el.rows[1].cells[1]);
+      return [frame.borderWidth, getComputedStyle(el).borderCollapse, first.borderWidth, last.borderWidth,
+        el.rows[0].cells[0].getBoundingClientRect().left === el.rows[1].cells[0].getBoundingClientRect().left];
+    }), ["1px", "separate", "0px 1px 1px 0px", "0px", true]);
     assert.ok(await stage.evaluate(el => el.scrollWidth === el.clientWidth &&
       Math.abs(el.clientWidth - el.querySelector("table").offsetWidth) <= 1));
     await page.evaluate(() => closePreview());

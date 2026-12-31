@@ -1,3 +1,4 @@
+import { joinCellBorder } from "./sheet-borders";
 import { refreshArea, VisibleRows, type Filter } from "./sheet-data";
 import { colToIndex } from "./sheet-columns";
 import { ROW_HEADER_WIDTH } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-layout";
@@ -138,23 +139,15 @@ export class SelectionGrid extends SpreadsheetGrid {
     const above = (row.previousElementSibling as HTMLTableRowElement | null)?.cells[td.cellIndex]
       ?? this.tableEl?.tHead?.rows[0]?.cells[td.cellIndex];
     const before = td.previousElementSibling as HTMLElement | null;
-    const separate = this.tableEl?.parentElement?.classList.contains("sheet-virtual-canvas");
     for (const side of ["top", "left", "bottom", "right"]) {
       const prop = `--omni-cell-border-${side}`;
       const source = td.style.getPropertyValue(prop);
       if (!source) continue;
       const line = source.replace(/#000000$/i, "var(--omni-frame-ink, #000000)");
       td.style.setProperty(prop, line);
-      if (side !== "top" && side !== "left") continue;
-      const neighbor = side === "top" ? above : before;
-      if (!neighbor) continue;
-      const opposite = `--omni-cell-border-${side === "top" ? "bottom" : "right"}`;
-      const other = neighbor.style.getPropertyValue(opposite);
-      // Separate borders double a shared stroke. In collapsed tables the earlier
-      // cell's default gridline otherwise wins a tie against a thin source line.
-      if (separate && other === line) td.setCssProps({ [prop]: "none" });
-      else if (!separate && !other) neighbor.style.setProperty(opposite, line);
     }
+    joinCellBorder(td, above, "top");
+    joinCellBorder(td, before, "left");
   }
 
   override destroy() {
