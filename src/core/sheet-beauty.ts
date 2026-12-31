@@ -48,7 +48,61 @@ export class BeautyPanel {
   private color = palette[1];
   constructor(private readonly root: HTMLElement, private readonly apply: (action: BeautyAction) => void) {}
 
+  private resizeObserver?: ResizeObserver;
+  private sizes: { width?: number; height?: number } = {};
+
+  private installResize(panel: HTMLElement, zh: boolean) {
+    const grip = panel.createDiv({ cls: "omni-beauty-grip", attr: {
+      role: "separator", tabindex: "0", "aria-label": zh ? "调整美化面板大小" : "Resize style panel",
+      title: zh ? "拖动调整大小，双击恢复默认" : "Drag to resize, double-click to reset",
+    } });
+    const axis = () => grip.offsetWidth > grip.offsetHeight ? "height" : "width";
+    const setSize = (key: "width" | "height", value?: number) => {
+      const property = `--omni-beauty-${key}`;
+      if (value === undefined) panel.style.removeProperty(property);
+      else panel.setCssProps({ [property]: `${value}px` });
+    };
+    setSize("width", this.sizes.width);
+    setSize("height", this.sizes.height);
+    this.resizeObserver = new ResizeObserver(() => {
+      const key = axis(), horizontal = key === "height";
+      grip.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
+      grip.setAttribute("aria-valuenow", String(Math.round(100 * panel.getBoundingClientRect()[key] / this.root.getBoundingClientRect()[key])));
+    });
+    this.resizeObserver.observe(panel);
+    const save = () => { this.sizes[axis()] = panel.getBoundingClientRect()[axis()]; };
+    grip.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      const key = axis(), coord = key === "width" ? "clientX" : "clientY";
+      const start = panel.getBoundingClientRect()[key] + event[coord];
+      grip.setPointerCapture(event.pointerId);
+      grip.onpointermove = move => {
+        if (move.pointerId === event.pointerId) setSize(key, start - move[coord]);
+      };
+      grip.onlostpointercapture = () => {
+        grip.onpointermove = null;
+        save();
+        setSize(key, this.sizes[key]);
+      };
+    };
+    grip.ondblclick = () => {
+      delete this.sizes[axis()];
+      setSize(axis());
+    };
+    grip.onkeydown = event => {
+      const key = axis();
+      const [grow, shrink] = key === "width" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+      if (event.key !== grow && event.key !== shrink) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSize(key, panel.getBoundingClientRect()[key] + (event.key === grow ? 16 : -16));
+      save();
+    };
+  }
+
   dispose() {
+    this.resizeObserver?.disconnect();
     this.panel?.remove();
     this.panel = undefined;
   }
@@ -66,6 +120,7 @@ export class BeautyPanel {
       parent.closest<HTMLElement>(":popover-open")?.hidePopover();
       toggle.setAttribute("aria-expanded", "true");
       const panel = this.panel = this.root.createEl("aside", { cls: "omni-beauty", attr: { "aria-label": title } });
+      this.installResize(panel, zh);
       panel.onkeydown = event => {
         if (event.key === "Escape") close();
       };
@@ -77,19 +132,20 @@ export class BeautyPanel {
       checkbox.onchange = () => { this.root.dataset.omniGridlines = checkbox.checked ? "on" : "off"; };
       label.createSpan({ text: zh ? "网格线" : "Gridlines" });
       sheetButton(heading, "x", zh ? "关闭" : "Close", close);
-      const layout = panel.createDiv("omni-beauty-layout");
+      const body = panel.createDiv("omni-beauty-body");
+      const layout = body.createDiv("omni-beauty-layout");
       for (const [mode, icon, cn, en] of layouts) {
         const name = zh ? cn : en;
         sheetButton(layout, icon, name, () => this.apply(mode)).createSpan({ text: name });
       }
-      panel.createDiv({ cls: "omni-beauty-note", text: zh ? "应用于选区。单选时应用于全表数据区域。" : "Select a range or click one cell for all data." });
-      if (textFile) panel.createDiv({ cls: "omni-beauty-note", text: zh ? "另存为 XLSX 可保留样式。" : "Save as XLSX to keep styles." });
-      const filter = panel.createEl("select", { attr: { "aria-label": zh ? "筛选样式" : "Filter styles" } });
+      body.createDiv({ cls: "omni-beauty-note", text: zh ? "应用于选区。单选时应用于全表数据区域。" : "Select a range or click one cell for all data." });
+      if (textFile) body.createDiv({ cls: "omni-beauty-note", text: zh ? "另存为 XLSX 可保留样式。" : "Save as XLSX to keep styles." });
+      const filter = body.createEl("select", { attr: { "aria-label": zh ? "筛选样式" : "Filter styles" } });
       for (const [value, cn, en] of [["all", "全部样式", "All styles"], ["rows", "隔行底纹", "Banded rows"], ["cols", "隔列底纹", "Banded columns"], ["grid", "网格框线", "Grid borders"], ["open", "无左右框线", "Open sides"]]) {
         filter.createEl("option", { value, text: zh ? cn : en });
       }
-      const colors = panel.createDiv("omni-beauty-colors");
-      const gallery = panel.createDiv("omni-beauty-gallery");
+      const colors = body.createDiv("omni-beauty-colors");
+      const gallery = body.createDiv("omni-beauty-gallery");
       const render = () => {
         for (const button of Array.from(colors.querySelectorAll("button"))) {
           const active = button.title === this.color;

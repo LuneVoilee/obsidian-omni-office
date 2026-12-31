@@ -499,6 +499,49 @@ try {
     const before = await snapshot();
     await get(".omni-beautify").click();
     const panel = get(".omni-beauty");
+    const root = get(".sheet-editor-root");
+    for (const width of [980, 480]) {
+      await root.evaluate((el, width) => {
+        el.style.width = `${width}px`;
+        el.style.height = "440px";
+        el.style.padding = "8px 12px";
+        el.style.boxSizing = "border-box";
+      }, width);
+      const [bar, formula, viewport, dock, tabs] = await Promise.all(
+        [".sheet-toolbar", ".sheet-formula-bar", ".sheet-grid-container", ".omni-beauty", ".sheet-tab-bar"]
+          .map(sel => root.locator(sel).boundingBox()));
+      assert.equal(bar.width, width - 24);
+      assert.equal(formula.width, bar.width);
+      assert.equal(tabs.width, bar.width);
+      assert.ok(viewport.height > 0 && dock.height > 0);
+      assert.ok(dock.y >= formula.y + formula.height);
+      assert.ok(Math.abs(dock.y + dock.height - tabs.y) < 1);
+      if (width === 980) {
+        assert.ok(Math.abs(viewport.x + viewport.width - dock.x) < 1);
+        assert.equal(viewport.y, dock.y);
+      } else {
+        assert.equal(dock.width, tabs.width);
+        assert.ok(Math.abs(viewport.y + viewport.height - dock.y) < 1);
+      }
+      const grip = panel.getByRole("separator");
+      const bounds = await grip.boundingBox();
+      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+      const wide = width === 980, dimension = wide ? "width" : "height";
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x - (wide ? 48 : 0), y - (wide ? 0 : 48), { steps: 4 });
+      await page.mouse.up();
+      assert.ok(Math.abs((await panel.boundingBox())[dimension] - dock[dimension] - 48) < 1);
+      await grip.press(wide ? "ArrowRight" : "ArrowDown");
+      assert.ok(Math.abs((await panel.boundingBox())[dimension] - dock[dimension] - 32) < 1);
+      await grip.dblclick();
+      assert.ok(Math.abs((await panel.boundingBox())[dimension] - dock[dimension]) < 1);
+      const close = panel.locator('[title="Close"]');
+      const initial = await close.boundingBox();
+      await panel.locator(".omni-beauty-gallery button").last().scrollIntoViewIfNeeded();
+      assert.deepEqual(await close.boundingBox(), initial);
+    }
+    await root.evaluate(el => { el.style.height = el.style.width = el.style.padding = el.style.boxSizing = ""; });
     const tiles = panel.locator(".omni-beauty-gallery button");
     assert.equal(await tiles.count(), 10);
     await panel.locator("input[type=checkbox]").click();
