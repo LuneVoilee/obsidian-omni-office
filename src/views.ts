@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from "./settings";
+import { bindSheetMenu } from "./core/sheet-context-menu";
 import { DataTools } from "./core/sheet-data-ui";
 import { sortedCells, type Area, type Level } from "./core/sheet-data";
 import { Notice } from "obsidian";
@@ -7,7 +8,7 @@ import type { BeautyAction } from "./core/sheet-beauty";
 import { borderChanges, borderRange, type BorderChoice } from "./core/sheet-borders";
 import { SelectionGrid } from "./core/sheet-selection";
 import { bindSheetKeys } from "./core/sheet-keys";
-import { SheetToolbar, SheetTabs, headerActions } from "./core/sheet-editor";
+import { SheetToolbar, SheetTabs } from "./core/sheet-editor";
 import { mountGridChrome } from "./core/sheet-ui";
 import type { TFile, WorkspaceLeaf } from "obsidian";
 import { DocxView, VIEW_TYPE_DOCX } from "../vendor/office-suite/src/presentation/docx/docx-view";
@@ -64,6 +65,7 @@ export class OmniDocxView extends DocxView implements HostedEditorView {
 
 export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements HostedEditorView {
   private readonly selection = new SelectionGrid();
+  private readonly data: DataTools;
   private readonly controls: SheetToolbar;
   private readonly sheetTabs: SheetTabs;
 
@@ -71,7 +73,7 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
     super(leaf);
     this["grid"] = this.selection;
     this.selection.refreshFilter = () => this["renderGrid"]();
-    const data = new DataTools(this.app, this.selection, () => this.currentSheet, () => {
+    const data = this.data = new DataTools(this.app, this.selection, () => this.currentSheet, () => {
       this["renderGrid"]();
       this["gridContainerEl"]?.focus({ preventScroll: true });
     }, (area, levels, header) => this.sortRows(area, levels, header));
@@ -248,10 +250,7 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
     this.applyHostAppearance();
     const grid = this["gridContainerEl"];
     if (grid) this.selection.bindHeaders(grid, () => this.currentSheet, this);
-    if (grid && !this.readOnly) headerActions(grid, this, (axis, index) => {
-      this.selection.selectHeader(this.currentSheet, axis, index);
-      this.onSelectionChange(this.selection.activeCell, this.selection.selectionRange);
-    });
+    if (grid && !this.readOnly) bindSheetMenu(grid, this.app, this.selection, this, this.data);
   }
 
   applyHostAppearance(): void {

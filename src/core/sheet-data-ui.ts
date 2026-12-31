@@ -55,12 +55,15 @@ export class DataTools {
     this.toggle = sheetButton(group, "filter", tr("筛选", "Filter"), () => this.toggleFilter());
     this.toggle.classList.add("omni-filter-toggle");
     const sort = sheetButton(group, "arrow-up-down", tr("排序", "Sort"), e => sheetMenu(e, menu => {
-      for (const desc of [false,true]) menu.addItem(i => i.setTitle(direction(desc)).setIcon(desc ? "arrow-down" : "arrow-up").onClick(() => this.choose(desc)));
-      menu.addSeparator();
-      menu.addItem(i => i.setTitle(custom()).setIcon("list-ordered").onClick(() => this.choose()));
+      this.addSortItems((label, icon, run) => menu.addItem(i => i.setTitle(label).setIcon(icon).onClick(run)));
     }));
     sort.setAttribute("aria-haspopup", "menu");
     for (const button of [this.toggle, sort]) button.createSpan({ text: button.title });
+  }
+
+  addSortItems(add: (label: string, icon: string, run: () => void) => void) {
+    for (const desc of [false,true]) add(direction(desc), desc ? "arrow-down" : "arrow-up", () => this.choose(desc));
+    add(custom(), "list-ordered", () => this.choose());
   }
 
   private range() {

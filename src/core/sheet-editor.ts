@@ -3,8 +3,8 @@ import { BeautyPanel, type BeautyAction } from "./sheet-beauty";
 import { colorButton } from "./sheet-colors";
 import { borderChoices, type BorderChoice } from "./sheet-borders";
 import type { SheetZoom } from "./sheet-zoom";
-import { headerIndex } from "./sheet-selection";
-import { Menu, Modal, type App } from "obsidian";
+import { contextMenu } from "./sheet-context-menu";
+import { Modal, type App } from "obsidian";
 import { SpreadsheetToolbar, type SpreadsheetToolbarDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-toolbar";
 import { SpreadsheetTabs, type SpreadsheetTabsDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-tabs";
 import { FONT_FAMILIES, FONT_SIZES, ToolbarBuilder } from "../../vendor/office-suite/src/presentation/common/toolbar-builder";
@@ -13,34 +13,6 @@ import { showFunctionPicker } from "../formula/picker";
 import { t } from "../i18n";
 import { showAppearanceMenu, type AppearanceMenuHost } from "./appearance";
 import { sheetButton, sheetMenu } from "./sheet-ui";
-
-function structure(menu: Menu, d: SpreadsheetToolbarDelegate, axis: "row" | "col") {
-  if (axis === "row") {
-    menu.addItem(i => i.setTitle(t("sheetRowAdd")).setIcon("plus").onClick(() => d.onInsertRow()));
-    menu.addItem(i => i.setTitle(t("sheetRowRemove")).setIcon("minus").onClick(() => d.onDeleteRow()));
-  } else {
-    menu.addItem(i => i.setTitle(t("sheetColAdd")).setIcon("plus").onClick(() => d.onInsertColumn()));
-    menu.addItem(i => i.setTitle(t("sheetColRemove")).setIcon("minus").onClick(() => d.onDeleteColumn()));
-  }
-}
-
-export function headerActions(grid: HTMLElement, delegate: SpreadsheetToolbarDelegate,
-  select: (axis: "row" | "col", index: number) => void) {
-  grid.oncontextmenu = event => {
-    const header = (event.target as HTMLElement).closest(".sheet-row-header, .sheet-col-header");
-    if (!header) return;
-    // Virtual windows start at arbitrary rows and columns. Use the absolute label.
-    const axis = header.classList.contains("sheet-row-header") ? "row" : "col";
-    const index = headerIndex(header, axis);
-    if (!(index >= 0)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    select(axis, index);
-    const menu = new Menu();
-    structure(menu, delegate, axis);
-    menu.showAtMouseEvent(event);
-  };
-}
 
 /** Move complete groups, keeping the native font and color controls alive. */
 function fitGroups(bar: HTMLElement, groups: HTMLElement[], status: HTMLElement, actions?: HTMLElement | null) {
@@ -227,13 +199,11 @@ export class SheetTabs extends SpreadsheetTabs {
       tab.classList.toggle("is-active", index === book.activeSheetIndex);
       tab.onclick = () => d.onSelectSheet(index);
       tab.ondblclick = event => { event.stopPropagation(); d.onRenameSheet(index, sheet.name); };
-      if (multi && d.onDeleteSheet) tab.oncontextmenu = event => {
-        event.preventDefault();
-        event.stopPropagation();
-        const menu = new Menu();
-        menu.addItem(item => item.setTitle(`${t("sheetDelete")} · ${sheet.name}`).setIcon("trash-2")
-          .onClick(() => { if (tab.isConnected && book.sheets[index] === sheet) d.onDeleteSheet?.(index); }));
-        menu.showAtMouseEvent(event);
+      if (multi) tab.oncontextmenu = event => {
+        contextMenu(event, () => tab.isConnected && book.sheets[index] === sheet, add => {
+          add(t("sheetAdd"), "plus", () => d.onAddSheet());
+          if (d.onDeleteSheet) add(`${t("sheetDelete")} · ${sheet.name}`, "trash-2", () => d.onDeleteSheet?.(index));
+        });
       };
     });
     const scroll = (dir: number) => list.scrollBy({ left: dir * Math.max(80, list.clientWidth * .8), behavior: "smooth" });
