@@ -1,3 +1,4 @@
+import { borderChanges, borderRange, type BorderChoice } from "./core/sheet-borders";
 import { SelectionGrid } from "./core/sheet-selection";
 import { bindSheetKeys } from "./core/sheet-keys";
 import { SheetToolbar, SheetTabs, headerActions } from "./core/sheet-editor";
@@ -74,7 +75,7 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
       }
     });
     // Use the engine's existing delegates, including on conflict recovery rebuilds.
-    this.controls = new SheetToolbar(this.contentEl, host);
+    this.controls = new SheetToolbar(this.contentEl, host, choice => this.applyBorder(choice));
     this.sheetTabs = new SheetTabs(this.app, this.selection.zoom);
     mountGridChrome({ mode: "editor", install: () => {
       this["toolbar"] = this.controls;
@@ -88,6 +89,27 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
   async onLoadFile(file: TFile): Promise<void> {
     await super.onLoadFile(file);
     if (this.workbook) this.onSheetRestored();
+  }
+
+  private applyBorder(choice: BorderChoice) {
+    if (!this.workbook || this.readOnly) return;
+    const sheet = this.currentSheet;
+    const range = borderRange(sheet, this.selection.selectionRange, choice);
+    if (!range) return;
+    const { top, bottom, left, right } = range;
+    if (this["tooLarge"](top, bottom, left, right) || !this.canEdit(top, left, bottom, right)) return;
+    const changes = borderChanges(sheet, range, choice);
+    if (!changes.size) return;
+    if (sheet.arrays?.length) {
+      for (const key of changes.keys()) {
+        const [r, c] = key.split(",").map(Number);
+        if ((r < top || r > bottom || c < left || c > right) && !this.canEdit(r, c)) return;
+      }
+    }
+    this["history"].capture(this.workbook, "cells", [...changes.keys()]);
+    for (const [key, cell] of changes) sheet.cells[key] = cell;
+    this["renderGrid"]();
+    this["scheduleSave"]();
   }
 
   private disposeControls() {

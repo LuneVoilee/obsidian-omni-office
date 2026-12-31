@@ -42,6 +42,32 @@ export class SelectionGrid extends SpreadsheetGrid {
     if (!this.readOnly) this.stopResize = bindResizePreview(args[0], args[1], args[2], headerIndex);
   }
 
+  override applyCellStylesToDOM(td: HTMLTableCellElement, cell?: SheetData["cells"][string]) {
+    super.applyCellStylesToDOM(td, cell);
+    if (!td.dataset.hasBorder) return;
+    const row = td.parentElement as HTMLTableRowElement;
+    const above = (row.previousElementSibling as HTMLTableRowElement | null)?.cells[td.cellIndex]
+      ?? this.tableEl?.tHead?.rows[0]?.cells[td.cellIndex];
+    const before = td.previousElementSibling as HTMLElement | null;
+    const separate = this.tableEl?.parentElement?.classList.contains("sheet-virtual-canvas");
+    for (const side of ["top", "left", "bottom", "right"]) {
+      const prop = `--omni-cell-border-${side}`;
+      const source = td.style.getPropertyValue(prop);
+      if (!source) continue;
+      const line = source.replace(/#000000$/i, "var(--omni-frame-ink, #000000)");
+      td.style.setProperty(prop, line);
+      if (side !== "top" && side !== "left") continue;
+      const neighbor = side === "top" ? above : before;
+      if (!neighbor) continue;
+      const opposite = `--omni-cell-border-${side === "top" ? "bottom" : "right"}`;
+      const other = neighbor.style.getPropertyValue(opposite);
+      // Separate borders double a shared stroke. In collapsed tables the earlier
+      // cell's default gridline otherwise wins a tie against a thin source line.
+      if (separate && other === line) td.setCssProps({ [prop]: "none" });
+      else if (!separate && !other) neighbor.style.setProperty(opposite, line);
+    }
+  }
+
   override destroy() {
     this.stopResize?.();
     this.stopResize = undefined;

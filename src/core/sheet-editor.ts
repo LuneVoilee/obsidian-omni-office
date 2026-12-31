@@ -1,3 +1,4 @@
+import { borderChoices, type BorderChoice } from "./sheet-borders";
 import type { SheetZoom } from "./sheet-zoom";
 import { headerIndex } from "./sheet-selection";
 import { Menu, Modal, type App } from "obsidian";
@@ -77,7 +78,8 @@ function fitGroups(bar: HTMLElement, groups: HTMLElement[], status: HTMLElement,
 export class SheetToolbar extends SpreadsheetToolbar {
   private observer?: ResizeObserver;
   private status?: HTMLElement;
-  constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost) { super(); }
+  constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost,
+    private readonly applyBorder: (choice: BorderChoice) => void) { super(); }
 
   dispose() {
     this.observer?.disconnect();
@@ -155,7 +157,17 @@ export class SheetToolbar extends SpreadsheetToolbar {
         d.onApplyStyle(fill ? { background: input.value } : { color: input.value });
       };
     }
-    sheetButton(colors, "grid-2x2", t("sheetBorder"), () => d.onToggleBorders());
+    const borders = sheetButton(colors, "", t("sheetBorder"), event => sheetMenu(event, menu => {
+      for (const [choice, key, icon] of borderChoices) {
+        menu.addItem(item => item.setTitle(t(key)).setIcon(icon).onClick(() => this.applyBorder(choice)));
+      }
+    }));
+    borders.setAttribute("aria-haspopup", "menu");
+    const svg = borders.createSvg("svg", { attr: { viewBox: "0 0 20 20", "aria-hidden": "true" } });
+    svg.createSvg("path", { attr: {
+      d: "M1 3H14V17H1Z M7.5 3V17 M1 10H14 M15.5 9L17.5 11L19.5 9",
+      fill: "none", stroke: "currentColor", "stroke-width": "1.5",
+    } });
     const tools = group();
     sheetButton(tools, "align-left", t("sheetAlign"), e => sheetMenu(e, menu => {
       for (const [align, key] of [["left", "sheetLeft"], ["center", "sheetCenter"], ["right", "sheetRight"]] as const) {

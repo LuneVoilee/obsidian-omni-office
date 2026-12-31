@@ -46,7 +46,7 @@ Obsidian is built for Markdown, which often leaves everyday Word, Excel, PowerPo
 | Format | Core Capabilities |
 | --- | --- |
 | **Word** · `.docx` | Format paragraphs, tables, and images · Embed specific sections by heading |
-| **Excel** · `.xlsx` | Formulas and cross-sheet range selection · Embed ranges and jump back to source cells |
+| **Excel** · `.xlsx` | Formulas and cross-sheet range selection · Borders for a selection or the entire data range · Embed ranges and jump back to source cells |
 | **PowerPoint** · `.pptx` | Edit slides, speaker notes, and present full screen · Embed single slides · Export to Markdown |
 | **PDF** · `.pdf` | Multi-color and labeled annotations · Embed page ranges · Export annotations with backlinks to pages |
 | **CSV / TSV** · `.csv` `.tsv` | Edit in place with formula and style support · Save as original format or Save as XLSX |

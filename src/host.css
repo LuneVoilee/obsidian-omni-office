@@ -535,10 +535,21 @@
   border-color: var(--omni-table-border);
 }
 
+/* A collapsed header shares its last edge with the first data row or column. */
+[data-omni-surface].sheet-editor-root .sheet-table th.sheet-col-header {
+  border-bottom: var(--omni-cell-border-bottom, 1px solid var(--omni-table-border));
+}
+[data-omni-surface].sheet-editor-root .sheet-table th.sheet-row-header {
+  border-right: var(--omni-cell-border-right, 1px solid var(--omni-table-border));
+}
+
 [data-omni-surface].sheet-editor-root .sheet-table .sheet-cell {
   background-color: var(--omni-table-bg);
   color: var(--omni-table-fg);
-  border-color: var(--omni-table-border);
+}
+
+[data-omni-paper="dark"].sheet-editor-root .sheet-table {
+  --omni-frame-ink: var(--omni-table-fg);
 }
 
 /* Editor cells keep their source font color unless theme override is active. */

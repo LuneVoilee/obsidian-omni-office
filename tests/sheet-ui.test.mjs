@@ -8,6 +8,10 @@ test("host spreadsheet controls, selection contrast and read-only embeds in Chro
   const { fixture, plain } = await import("./hf-fixture.mjs");
   const { chromium } = await import("playwright-core");
 const stub = `
+Element.prototype.createSvg=function(tag,{attr}){
+ const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const key in attr)el.setAttribute(key,attr[key]);this.append(el);return el;
+};
 Object.assign(HTMLElement.prototype,{
  createEl(tag,opts={}){const el=document.createElement(tag);this.append(el);if(typeof opts==='string')opts={cls:opts};const {cls,text,attr,...other}=opts;el.className=cls||'';el.textContent=text??'';for(const key in attr)el.setAttribute(key,attr[key]);return Object.assign(el,other)},
  createDiv(o){return this.createEl('div',o)},createSpan(o){return this.createEl('span',o)},empty(){this.replaceChildren()},setText(t){this.textContent=t},addClass(...names){this.classList.add(...names)},removeClass(...names){this.classList.remove(...names)},toggleClass(n,b){this.classList.toggle(n,b)},setCssStyles(o){Object.assign(this.style,o)},setCssProps(o){for(const k in o)this.style.setProperty(k,o[k])},setAttr(k,v){this.setAttribute(k,v)}});
@@ -309,6 +313,65 @@ try {
   assert.equal((await range()).endRow,0);
   await page.evaluate(async () => { disposeEmbed();await view.onClose(); });
   assert.equal(await get(".omni-sheet-status").count(),0);
+  async function reopen(bytes) {
+    await page.evaluate(async bytes => {
+      document.body.innerHTML = '<div class="view-header"><div class="view-actions"></div></div>';
+      await openBook(bytes);
+    }, bytes);
+  }
+  async function roundTrip() {
+    await reopen(await page.evaluate(async () => {
+      await view.requestSave(); await view.saveChain;
+      disposeEmbed(); await view.onClose();
+      return Array.from(new Uint8Array(data));
+    }));
+  }
+  async function border(name) {
+    const button = get('.sheet-toolbar [title="Borders"]');
+    assert.equal(await button.locator('svg path').count(), 1);
+    await button.click();
+    assert.deepEqual(await page.evaluate(() => items.map(i => i.title)),
+      ["No borders", "All borders", "Outside borders", "Thick box border", "Entire table borders"]);
+    await choose(name);
+  }
+  const edges = key => page.evaluate(key => {
+    const style = view.currentSheet.cells[key]?.style;
+    return ["Top", "Right", "Bottom", "Left"].map(side => parseInt(style?.["border" + side]) || 0);
+  }, key);
+  await reopen(Array.from(new Uint8Array(await fixture(plain))));
+  await cell(2,2).click();
+  await cell(0,0).click({modifiers:["Shift"]});
+  await border("All borders");
+  assert.deepEqual(await edges("1,1"), [1,1,1,1]);
+  assert.equal(await cell(1,1).evaluate(el => getComputedStyle(el).borderRightColor), "rgb(0, 0, 0)");
+  await border("Outside borders");
+  assert.deepEqual(await edges("1,1"), [0,0,0,0]);
+  assert.deepEqual(await edges("0,1"), [1,0,0,0]);
+  await border("Thick box border");
+  assert.deepEqual(await edges("2,2"), [0,3,3,0]);
+  await page.evaluate(() => view.onUndo());
+  assert.deepEqual(await edges("2,2"), [0,1,1,0]);
+  await page.evaluate(() => view.onRedo());
+  await roundTrip();
+  assert.deepEqual(await edges("2,2"), [0,3,3,0]);
+  await page.evaluate(() => { view.currentSheet.rowCount = 500; view.renderGrid(); });
+  await border("Entire table borders");
+  assert.deepEqual(await cell(1,1).evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth, css.borderLeftWidth];
+  }), ["0px", "1px", "1px", "0px"]);
+  assert.deepEqual(await edges("2,3"), [1,1,1,1]);
+  assert.deepEqual(await edges("3,3"), [0,0,0,0]);
+  await cell(1,1).click();
+  await border("No borders");
+  assert.deepEqual(await edges("1,0"), [1,0,1,1]);
+  await cell(0,0).click();
+  await cell(2,3).click({modifiers:["Shift"]});
+  await border("No borders");
+  await roundTrip();
+  assert.deepEqual(await edges("0,0"), [0,0,0,0]);
+  assert.deepEqual(await edges("2,2"), [0,0,0,0]);
+  await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
   for (const extension of ["csv", "tsv"]) {
     const sep = extension === "csv" ? "," : "\t";
     const original = ["2", "3", "=9+9"].join(sep);
@@ -338,6 +401,8 @@ try {
     assert.equal(await page.evaluate(() => data), original + sep + "2");
     assert.equal(await wheel(-100), true);
     assert.equal(await scale.textContent(), "110%");
+    await border("Entire table borders");
+    assert.deepEqual(await edges("0,3"), [1,1,1,1]);
     await get('[title="Save as XLSX"]').click();
     await page.waitForFunction(() => window.opened === "test.xlsx");
     assert.equal(await page.evaluate(() => data), original + sep + "2");
@@ -347,6 +412,7 @@ try {
       document.body.innerHTML = '<div class="view-header"><div class="view-actions"></div></div>';
       await openBook(copies.at(-1));
     });
+    assert.deepEqual(await edges("0,3"), [1,1,1,1]);
     assert.deepEqual(await page.evaluate(() => [view.readOnly,view.currentSheet.cells["0,3"].formula,view.currentSheet.cells["0,3"].value]), [false,"=SUM($A$1)",2]);
     await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
   }
