@@ -850,6 +850,12 @@
 }
 [data-omni-embed-kind="sheet"].omni-embed {
   position: relative;
+  /* Keep the toolbar inside clipping note blocks, above the entire viewport.
+     Explicit link heights still size the content box alone. */
+  box-sizing: content-box;
+  padding-top: 38px;
+  margin-top: 0;
+  width: calc(var(--omni-table-w, 100%) * var(--omni-embed-density-scale, 1) + 2px);
   overflow: visible;
   border: 0;
   box-shadow: none;
@@ -865,6 +871,8 @@
   border-radius: var(--omni-table-radius);
   background: var(--omni-table-bg);
   overflow: hidden;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
   user-select: text;
   cursor: text;
 }
@@ -897,7 +905,9 @@
 }
 .omni-sheet-capsule {
   position: absolute;
-  bottom: calc(100% + 4px);
+  top: 4px;
+  box-sizing: border-box;
+  height: 30px;
   right: 0;
   z-index: 30;
   display: flex;

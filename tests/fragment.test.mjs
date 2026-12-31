@@ -358,3 +358,32 @@ test("RenderGate invalidates stale tokens and TakeoverBudget trips after 2 takeo
   budget.reset(node);
   assert.equal(budget.allow(node), true);
 });
+
+
+test("sheet previews filter blank axes before caps and keep sparse source coordinates", () => {
+  const { previewGrid } = sheetRenderer;
+  const sheet = {
+    cells: {
+      "0,0": { value: "  " }, "1,1": { style: { background: "red" } },
+      "2,3": { value: "Title" }, "2,8": { value: false },
+      "4,8": { value: 0 }, "9,5": { formula: "=1+1" },
+      "999999,300": { formatted: "Later" }, "1000000,400": { value: "" },
+    },
+    merges: [{ startRow: 2, startCol: 3, endRow: 4, endCol: 5 }],
+  };
+  const grid = previewGrid(sheet, undefined, 3, 3);
+  assert.deepEqual(grid.rows, [2,4,9]);
+  assert.deepEqual(grid.cols, [3,5,8]);
+  assert.deepEqual(grid.total, { rows: 4, cols: 4 });
+  assert.equal(grid.truncated, true);
+  assert.deepEqual(grid.layout.spans.get("0,0"), { rowSpan: 2, colSpan: 2 });
+  assert.ok(grid.layout.covered.has("1,1"));
+  const range = previewGrid(sheet, {type:"sheetRange",range:{sr:3,er:5,sc:9,ec:9}}, 10, 10);
+  assert.deepEqual(range.rows, [2,4]);
+  assert.deepEqual(range.cols, [8]);
+  assert.equal(range.layout.spans.size, 0);
+  assert.equal(range.truncated, false);
+  const blank = previewGrid(sheet, {type:"sheetRange",range:{sr:1,er:2,sc:1,ec:2}}, 10, 10);
+  assert.deepEqual(blank.rows, []);
+  assert.deepEqual(blank.cols, []);
+});

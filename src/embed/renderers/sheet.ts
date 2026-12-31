@@ -201,6 +201,51 @@ function cellText(cell?: CellData): string {
   return "";
 }
 
+/** Project the requested range onto populated source coordinates before applying
+ * the preview limits. Never iterate the empty rectangle between sparse cells. */
+export function previewGrid(
+  sheet: Pick<SheetData, "cells" | "merges">,
+  fragment: ParsedFragment | undefined,
+  maxRows: number,
+  maxCols: number,
+) {
+  const range = fragment?.type === "sheetRange" ? fragment.range : undefined;
+  const rowSet = new Set<number>();
+  const colSet = new Set<number>();
+  for (const key of Object.keys(sheet.cells)) {
+    const cell = sheet.cells[key];
+    if (!cellText(cell).trim() && !cell?.formula?.trim()) continue;
+    const comma = key.indexOf(",");
+    const row = Number(key.slice(0, comma));
+    const col = Number(key.slice(comma + 1));
+    if (range && (row < range.sr - 1 || row >= range.er || col < range.sc - 1 || (range.ec && col >= range.ec))) continue;
+    rowSet.add(row);
+    colSet.add(col);
+  }
+  const total = { rows: rowSet.size, cols: colSet.size };
+  const bounds = computeSheetWindow({ rowCount: total.rows, colCount: total.cols }, undefined, maxRows, maxCols);
+  const rows = [...rowSet].sort((a, b) => a - b).slice(0, bounds.r1 + 1);
+  const cols = [...colSet].sort((a, b) => a - b).slice(0, bounds.c1 + 1);
+
+  // HTML spans count visible cells. Keep original coordinates for axes, styles
+  // and navigation, and translate only the merges into the compact grid.
+  const rowIndex = new Map(rows.map((row, index) => [row, index]));
+  const colIndex = new Map(cols.map((col, index) => [col, index]));
+  const merges: MergeRange[] = [];
+  for (const merge of sheet.merges ?? []) {
+    const startRow = rowIndex.get(merge.startRow);
+    const startCol = colIndex.get(merge.startCol);
+    if (startRow === undefined || startCol === undefined) continue;
+    let endRow = startRow;
+    let endCol = startCol;
+    while (rows[endRow + 1] <= merge.endRow) endRow++;
+    while (cols[endCol + 1] <= merge.endCol) endCol++;
+    merges.push({ startRow, startCol, endRow, endCol });
+  }
+  const layout = computeWindowMerges(merges, 0, 0, bounds.r1, bounds.c1);
+  return { rows, cols, layout, total, truncated: bounds.truncated };
+}
+
 function styleCell(td: HTMLTableCellElement, cell?: CellData): void {
   const style = cell?.style;
   if (!style) return;
@@ -317,7 +362,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const fragmentApplies =
       !rangeSheet ||
       rangeSheet.trim().toLowerCase() === sheet.name.trim().toLowerCase();
-    const bounds = computeSheetWindow(
+    const { rows, cols, layout, total, truncated } = previewGrid(
       sheet,
       fragmentApplies ? ctx.fragment : undefined,
       maxRows,
@@ -394,7 +439,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     if (missingSheet && requestedSheet) {
       ctx.stage.appendChild(createNote(t("embedSheetMissing", requestedSheet, sheet.name)));
     }
-    if (bounds.empty) {
+    if (!rows.length) {
       ctx.stage.appendChild(createNote(t("embedSheetNoData")));
       return;
     }
@@ -405,15 +450,16 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const rowHeaderWidth = axes ? 44 : 0;
     const widths: Record<number, number> = {};
     let tableWidth = rowHeaderWidth;
-    for (let c = bounds.c0; c <= bounds.c1; c++) {
-      const title = cellText(sheet.cells[cellKey(bounds.r0, c)]);
+    for (const c of cols) {
+      const title = cellText(sheet.cells[cellKey(rows[0], c)]);
       const units = Array.from(title.slice(0, 48)).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
       widths[c] = Math.min(280, Math.max(68, sheet.colWidths[c] || 76, units * 7 + 12));
       tableWidth += widths[c];
     }
     // Sizes travel as custom properties so density/compact CSS can rescale
     // rows and columns without fighting inline layout values.
-    table.style.setProperty("--omni-table-w", `${tableWidth}px`);
+    ctx.root.style.setProperty("--omni-table-w", `${tableWidth}px`);
+    life.register(() => ctx.root.style.removeProperty("--omni-table-w"));
 
     const colgroup = document.createElement("colgroup");
     if (axes) {
@@ -421,7 +467,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       cornerCol.style.setProperty("--omni-col-w", `${rowHeaderWidth}px`);
       colgroup.appendChild(cornerCol);
     }
-    for (let c = bounds.c0; c <= bounds.c1; c++) {
+    for (const c of cols) {
       const col = document.createElement("col");
       col.style.setProperty("--omni-col-w", `${widths[c]}px`);
       colgroup.appendChild(col);
@@ -434,7 +480,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       const corner = document.createElement("th");
       corner.className = "sheet-corner-header";
       headRow.appendChild(corner);
-      for (let c = bounds.c0; c <= bounds.c1; c++) {
+      for (const c of cols) {
         const th = document.createElement("th");
         th.className = "sheet-col-header";
         th.textContent = colToLetter(c + 1);
@@ -443,9 +489,8 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       thead.appendChild(headRow);
       table.appendChild(thead);
     }
-    const layout = computeWindowMerges(sheet.merges, bounds.r0, bounds.c0, bounds.r1, bounds.c1);
     const tbody = document.createElement("tbody");
-    for (let r = bounds.r0; r <= bounds.r1; r++) {
+    for (const [ri, r] of rows.entries()) {
       const tr = document.createElement("tr");
       const height = sheet.rowHeights[r] || 24;
       tr.style.setProperty("--omni-row-h", `${height}px`);
@@ -455,8 +500,8 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         rowHead.textContent = String(r + 1);
         tr.appendChild(rowHead);
       }
-      for (let c = bounds.c0; c <= bounds.c1; c++) {
-        const key = `${r},${c}`;
+      for (const [ci, c] of cols.entries()) {
+        const key = cellKey(ri, ci);
         if (layout.covered.has(key)) continue;
         const td = document.createElement("td");
         td.className = "sheet-cell";
@@ -478,20 +523,18 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     }
     table.appendChild(tbody);
     bindTableGestures(life, table, open);
-    if (bounds.truncated) {
+    if (truncated) {
       const note = stage.createDiv({ cls: "omni-embed-note" });
       const text = note.createSpan();
-      // Report the real occupied size, not the editor's 40x26 padding.
-      const total = effectiveSheetSize(sheet);
       text.textContent = t(
         "embedTruncated",
-        bounds.r1 - bounds.r0 + 1,
-        bounds.c1 - bounds.c0 + 1,
+        rows.length,
+        cols.length,
         total.rows,
         total.cols,
       );
     }
-    resize = bindSheetLayout(ctx, life, scroll, table, bounds.r1 - bounds.r0 + 1, view);
+    resize = bindSheetLayout(ctx, life, scroll, table, rows.length, view);
   };
 
   renderInto();
