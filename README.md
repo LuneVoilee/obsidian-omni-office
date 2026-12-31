@@ -98,6 +98,8 @@ Omni Office is not yet listed in the Community Plugins directory. Please install
 2. Create `.obsidian/plugins/omni-office/` inside your vault and place all three files there.
 3. Restart Obsidian and enable **Omni Office** under **Settings → Community plugins**.
 
+In **Settings → Omni Office**, each of the six sections has an icon and a short description. The banner follows the Obsidian theme and works offline.
+
 **Getting started**: Right-click any Office document in the file explorer and choose **Open in Omni Office**. If you prefer Obsidian's built-in PDF viewer, turn off PDF handling under **Settings → Omni Office → File ownership & PDF**.
 
 ## FAQ & Known Limits

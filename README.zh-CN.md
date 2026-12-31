@@ -98,6 +98,8 @@ Obsidian 专为 Markdown 而生，日常高频使用的 Word、Excel、PPT 与 P
 2. 在知识库中新建目录 `.obsidian/plugins/omni-office/`，将三个文件放入其中。
 3. 重启 Obsidian，在 **设置 → 第三方插件** 中启用 **Omni Office**。
 
+在 **设置 → Omni Office** 中，可通过图标和简短说明找到六个设置分区。顶部横幅随 Obsidian 主题切换，离线也可显示。
+
 **初次使用**：在文件列表中右键点击任意 Office 文档，选择 **在 Omni Office 中打开** 即可体验。如果你习惯继续使用 Obsidian 自带的 PDF 阅读器，可以在 **设置 → Omni Office → 格式接管与 PDF** 中关闭 PDF 接管。
 
 ## 常见问题与当前限制

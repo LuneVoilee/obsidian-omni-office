@@ -24,11 +24,13 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
   constructor(app: App, host: OmniOfficePlugin) {
     super(app, host);
     this.host = host;
+    this.icon = "files";
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
     return [{
       type: "group",
+      cls: "omni-settings-home",
       items: [
         this.generalPage(),
         this.appearancePage(),
@@ -45,6 +47,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     return {
       type: "page",
       name: localized("Spreadsheet shortcuts", "表格快捷键"),
+      desc: t("summaryShortcuts"),
       items: bindings.map(({ chord, en, zh }) => ({
         name: localized(en, zh),
         desc: localized(`Default ${chord}`, `默认 ${chord}`),
@@ -86,6 +89,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     return {
       type: "page",
       name: t("groupGeneral"),
+      desc: t("summaryGeneral"),
       items: [
         this.dropdown("language", t("langName"), t("langDesc"), {
           auto: t("langAuto"),
@@ -100,6 +104,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     return {
       type: "page",
       name: t("groupAppearance"),
+      desc: t("summaryAppearance"),
       items: [
         this.dropdown("appearance.tabSkin", t("tabSkinName"), t("tabSkinDesc"), {
           "office-native": t("skinOfficeNative"),
@@ -127,6 +132,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     return {
       type: "page",
       name: t("groupEmbeds"),
+      desc: t("summaryEmbeds"),
       items: [
         this.toggle("embeds.enableDocx", t("embedDocxName"), t("embedFormatDesc")),
         this.toggle("embeds.enableSheet", t("embedSheetName"), t("embedFormatDesc")),
@@ -148,6 +154,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     return {
       type: "page",
       name: t("groupFormats"),
+      desc: t("summaryFormats"),
       items: [
         this.toggle("pdfOwned", t("pdfOwnedName"), t("pdfOwnedDesc")),
         this.toggle("office.pdfAutoSave", t("pdfAutoSaveName"), t("pdfAutoSaveDesc")),
@@ -166,6 +173,7 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     return {
       type: "page",
       name: t("groupPptx"),
+      desc: t("summaryPptx"),
       items: [
         this.dropdown("office.pptxDefaultViewMode", t("pptxViewModeName"), t("pptxViewModeDesc"), {
           single: t("pptxModeSingle"),

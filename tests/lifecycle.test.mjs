@@ -93,12 +93,14 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   const defs = tab.getSettingDefinitions();
   assert.equal(defs.length, 1);
   assert.equal(defs[0].type, "group");
+  assert.equal(defs[0].cls, "omni-settings-home");
   const pages = defs[0].items;
   assert.equal(pages.length, 6);
   assert.equal(new Set(pages.map(page => page.name)).size, 6);
   for (const page of pages) {
     assert.equal(page.type, "page");
     assert.ok(page.name);
+    assert.ok(page.desc?.trim());
     assert.ok(page.items.length > 0);
   }
   assert.deepEqual(pages.slice(0, 5).map(page => page.items[0].control.key), [
