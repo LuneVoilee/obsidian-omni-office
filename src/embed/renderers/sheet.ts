@@ -389,9 +389,11 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     let currentMenu: Menu | undefined;
     const trackMenu = (menu: Menu) => {
       currentMenu = menu;
+      ctx.root.classList.add("omni-sheet-menu-open");
       menu.onHide(() => {
         if (menu !== currentMenu) return;
         currentMenu = undefined;
+        ctx.root.classList.remove("omni-sheet-menu-open");
       });
     };
     life.register(() => currentMenu?.hide());
@@ -428,6 +430,9 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       menu.addSeparator();
       menu.addItem(item => item.setTitle(t("appearanceMenuButton")).setIcon("palette")
         .onClick(() => showAppearanceMenu({ host: ctx.plugin, surface: "embed", event })));
+      menu.addItem(item => item.setTitle(t("sheetHoverBars"))
+        .setChecked(ctx.root.classList.contains("omni-sheet-hover-bars"))
+        .onClick(() => { ctx.root.classList.toggle("omni-sheet-hover-bars"); }));
       menu.addItem(item => item.setTitle(t("sheetSource")).setChecked(showSource)
         .onClick(() => { showSource = !showSource; renderInto(); }));
     }));

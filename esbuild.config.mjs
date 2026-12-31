@@ -54,6 +54,7 @@ const mainOptions = {
   bundle: true,
   external: [
     "obsidian",
+    "@codemirror/view",
     "electron",
     ...nodeBuiltins,
     ...nodeBuiltins.map((b) => `node:${b}`),

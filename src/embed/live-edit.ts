@@ -1,25 +1,25 @@
-// Only the toolbar's own event may reach the widget's native click handler.
-const editClicks = new WeakSet<Event>();
+import { EditorView } from "@codemirror/view";
 
 export function guardFrameClick(this: HTMLElement, event: MouseEvent): void {
-  if (event.target === this && !editClicks.has(event)) event.stopImmediatePropagation();
+  if (event.target === this) event.stopImmediatePropagation();
 }
 
-/** Capture the action before the controller replaces the native embed contents. */
-export function captureLiveEdit(span: HTMLElement): (() => void) | undefined {
-  const block = span.closest(".cm-embed-block");
-  const action = ":scope > .embed-actions > .edit-block-button, :scope > .edit-block-button";
-  const button = span.querySelector<HTMLElement>(action) ?? block?.querySelector<HTMLElement>(action);
-  if (button) return () => button.click();
+/** Resolve at click time, since edits above the widget can move its source. */
+export function selectEmbedLink(span: HTMLElement): void {
+  const editor = span.closest<HTMLElement>(".cm-editor");
+  const view = editor && EditorView.findFromDOM(editor);
+  if (!view?.contentDOM.contains(span)) return;
 
-  // Ordinary attachment widgets in Live Preview bind selection directly to the
-  // internal-embed element. A non-bubbling click keeps this local to that widget.
-  const win = span.ownerDocument.defaultView;
-  if (!win || !span.closest(".cm-content, .markdown-source-view, .cm-embed-block")) return;
-  return () => {
-    span.focus({ preventScroll: true });
-    const event = new win.MouseEvent("click", { view: win, cancelable: true });
-    editClicks.add(event);
-    span.dispatchEvent(event);
-  };
+  const pos = view.posAtDOM(span);
+  const line = view.state.doc.lineAt(pos);
+  // Select only the link belonging to this widget, even for adjacent duplicates.
+  for (const match of line.text.matchAll(/!\[\[(.+?)\]\]|!\[[^\]]*\]\(([^)]+)\)/g)) {
+    const start = line.from + match.index;
+    if (pos < start || pos >= start + match[0].length) continue;
+    const anchor = start + (match[1] !== undefined ? 3 : match[0].indexOf("](") + 2);
+    const head = start + match[0].length - (match[1] !== undefined ? 2 : 1);
+    view.dispatch({ selection: { anchor, head }, scrollIntoView: true });
+    view.focus();
+    return;
+  }
 }

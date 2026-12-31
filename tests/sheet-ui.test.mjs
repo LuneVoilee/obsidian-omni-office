@@ -28,8 +28,8 @@ export class MarkdownRenderChild {
 export class Menu {
  onHide(fn){this.close=fn} hide(){this.close?.()}
  items=[]; addSeparator(){}
- addItem(cb){const item={setTitle(name){this.title=name;return this},setIcon(){return this},setChecked(){return this},onClick(fn){this.click=fn;return this}};cb(item);this.items.push(item)}
- showAtPosition(){window.items=this.items} showAtMouseEvent(){window.items=this.items}
+ addItem(cb){const item={setTitle(name){this.title=name;return this},setIcon(){return this},setChecked(value){this.checked=value;return this},onClick(fn){this.click=fn;return this}};cb(item);this.items.push(item)}
+ showAtPosition(){window.menu=this;window.items=this.items} showAtMouseEvent(){window.items=this.items}
 }
 export class TFile{} export const Platform={},normalizePath=p=>p;
 export class Notice{constructor(message){window.messages.push(message);document.body.createDiv({text:message,cls:'notice'})}}
@@ -38,7 +38,8 @@ export class Modal{constructor(){this.root=document.createElement('dialog');this
 const source = await build({
   stdin: {
     contents: `import { OmniSpreadsheetView } from './src/views';
-      import { captureLiveEdit, guardFrameClick } from "./src/embed/live-edit";
+      import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+      import { selectEmbedLink, guardFrameClick } from "./src/embed/live-edit";
       import { renderSheetEmbed } from './src/embed/renderers/sheet';
       import { applyTabAppearance,applyEmbedAppearance } from './src/core/appearance';
       window.messages=[];
@@ -51,8 +52,7 @@ const source = await build({
         wrap.style.cssText='width:900px;padding-top:0;overflow:hidden';
         wrap.createDiv({cls:'preceding-text',text:'记录在工作室全局存档中，按积木独立累计（每次包含该积木的游戏完成发售即推进熟练度）：'});
         if(container==="cm-embed-block") {
-          const edit=wrap.createDiv('embed-actions').createDiv('edit-block-button');
-          edit.onclick=()=>window.edited=true;
+          wrap.createDiv('embed-actions').createDiv('edit-block-button');
         }
         const block=wrap.createDiv({cls:'internal-embed'});
         block.style.overflow='hidden';
@@ -60,9 +60,18 @@ const source = await build({
         window.widgetClicks=0;
         block.addEventListener('click',()=>{if(document.activeElement===block)window.widgetClicks++});
         block.addEventListener('click',guardFrameClick,true);
-        if(container==='cm-content native')block.createDiv('embed-actions').createDiv('edit-block-button').onclick=()=>window.nativeEdited=true;
-        const editLink=captureLiveEdit(block);
-        block.replaceChildren();
+        let editLink, editor;
+        if(container==='cm-embed-block')editLink=()=>selectEmbedLink(block);
+        if(container==='live-note') {
+          const link='![[游戏类型与游戏积木.xlsx#游戏类型建模]]';
+          const doc='正文 '+link+link;
+          class Embed extends WidgetType { toDOM(){return block} }
+          const from=doc.lastIndexOf(link);
+          editor=new EditorView({doc,parent:wrap,extensions:[EditorView.decorations.of(view=>
+            view.state.selection.main.empty ? Decoration.set([Decoration.replace({widget:new Embed()}).range(from,doc.length)]) : Decoration.none)]});
+          window.noteEditor=editor;
+          editLink=()=>selectEmbedLink(block);
+        }
         const root=block.createDiv({cls:'omni-embed'});
         Object.assign(root.style,{width,height});
         root.dataset.omniEmbedKind='sheet';applyEmbedAppearance(root,host.settings);
@@ -70,7 +79,7 @@ const source = await build({
         const workspace={getLeaf:(...args)=>({setViewState:async()=>{},view:{applyFragment:f=>destinations.push([...args,f.type])}})};
         const text=source ?? Array(40).fill(Array(7).fill('Example').join(extension==='csv'?',':'\\t')).join('\\n');
         const cleanups=[];
-        window.closePreview=()=>{cleanups.reverse().forEach(fn=>fn());wrap.remove()};
+        window.closePreview=()=>{cleanups.reverse().forEach(fn=>fn());editor?.destroy();wrap.remove()};
         const plugin={settings:host.settings,app:{workspace,vault:{read:async()=>text,readBinary:async()=>new Uint8Array(source).buffer}}};
         window.previewSettings=plugin.settings.embeds;
         await renderSheetEmbed({root,editLink,stage:root.createDiv({cls:'omni-embed-stage'}),file:{extension,name:'data.'+extension,path:'data.'+extension},plugin,
@@ -124,7 +133,7 @@ try {
     <div class="view-header"><div class="view-actions"></div></div>`);
   await page.addStyleTag({ path: "styles.css" });
   await page.addScriptTag({ content: source.outputFiles[0].text });
-  await checkPreviews(page);
+  await checkPreviews(page, Array.from(new Uint8Array(await fixture(plain))));
   const padded = await fixture(`<row r="1"><c r="A1" t="inlineStr"><is><t>Header</t></is></c><c r="D1"><v>0</v></c></row>
     <row r="8"><c r="D8"><v>42</v></c></row><row r="500"><c r="Z500" s="1"/></row>`);
   await page.evaluate(bytes => preview("cm-embed-block", "xlsx", "", "", bytes), Array.from(new Uint8Array(padded)));
@@ -955,20 +964,20 @@ try {
 }
 });
 
-async function checkPreviews(page) {
+async function checkPreviews(page, workbook) {
   const stage = page.locator(".omni-embed-stage");
   const table = stage.locator("table");
   const fold = page.locator(".omni-sheet-fold");
   const capsule = page.locator(".omni-sheet-capsule");
-  for (const container of ["cm-content", "cm-content native"]) {
-    await page.evaluate(name => preview(name, "csv", "400px", ""), container);
-    await page.locator(".internal-embed").evaluate(el => { el.focus(); el.click(); });
-    assert.equal(await page.evaluate(() => widgetClicks), 0);
-    await capsule.locator(".omni-sheet-edit").click();
-    if (container === "cm-content") assert.equal(await page.evaluate(() => widgetClicks), 1);
-    else assert.ok(await page.evaluate(() => nativeEdited));
-    await page.evaluate(() => closePreview());
-  }
+  await page.evaluate(bytes => preview("live-note", "xlsx", "400px", "", bytes), workbook);
+  await page.locator(".internal-embed").evaluate(el => { el.focus(); el.click(); });
+  assert.equal(await page.evaluate(() => widgetClicks), 0);
+  await capsule.locator(".omni-sheet-edit").click();
+  assert.deepEqual(await page.evaluate(() => {
+    const {doc,selection:{main}}=noteEditor.state;
+    return [noteEditor.hasFocus, doc.sliceString(main.from,main.to), main.to===doc.length-2, widgetClicks];
+  }), [true, "游戏类型与游戏积木.xlsx#游戏类型建模", true, 0]);
+  await page.evaluate(() => closePreview());
   for (const [container, extension] of [["markdown-preview-view", "csv"], ["cm-embed-block", "tsv"]]) {
     await page.evaluate(args => preview(...args), [container, extension, "50%", ""]);
     assert.deepEqual(await stage.evaluate(el => {
@@ -989,8 +998,7 @@ async function checkPreviews(page) {
       ["file-output", "external-link", ...(live ? ["lucide-code-2"] : []), "more-horizontal"]);
     if (live) {
       assert.equal(await page.locator(".edit-block-button").isVisible(), false);
-      await capsule.locator(".omni-sheet-edit").click();
-      assert.ok(await page.evaluate(() => window.edited));
+      assert.equal(await capsule.locator(".omni-sheet-edit").isVisible(), true);
     }
     await page.mouse.move(bar.x + 20, rect.y + 10);
     await page.mouse.move(bar.x + 20, rect.y - 2);
@@ -1004,6 +1012,18 @@ async function checkPreviews(page) {
       return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 2));
     }), "the top edge of the toolbar must be clickable inside a clipped block");
     await capsule.locator('[title="More actions"]').click();
+    const toggleBars = () => page.evaluate(() => {
+      const option = items.find(i => i.title === "Show header and footer on hover");
+      option.click(); menu.hide(); return option.checked;
+    });
+    assert.equal(await toggleBars(), false);
+    await page.mouse.move(1000, 600);
+    await page.waitForFunction(() => [...document.querySelectorAll(".omni-sheet-capsule,.omni-sheet-fold")].every(el => getComputedStyle(el).opacity === "0"));
+    assert.deepEqual(await stage.boundingBox(), rect);
+    await stage.hover();
+    await page.waitForFunction(() => [...document.querySelectorAll(".omni-sheet-capsule,.omni-sheet-fold")].every(el => getComputedStyle(el).opacity === "1"));
+    await capsule.locator('[title="More actions"]').click();
+    assert.equal(await toggleBars(), true);
     await page.evaluate(() => items.find(i => i.title === "Original size").click());
     await page.waitForFunction(() => document.querySelector("table").style.transform === "scale(1)");
     await page.evaluate(() => items.find(i => i.title === "Fit to width").click());

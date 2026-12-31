@@ -1000,6 +1000,21 @@
   .omni-sheet-capsule > button:first-of-type { margin-inline-start: auto; }
   .omni-sheet-count { display: none; }
 }
+/* Keep the grid stable and both controls reachable by keyboard and touch. */
+@media (hover: hover) {
+  .omni-sheet-hover-bars > :is(.omni-sheet-capsule, .omni-sheet-fold) {
+    transition: opacity 100ms ease;
+  }
+  .omni-sheet-hover-bars:not(:hover, :has(:focus-visible), .omni-sheet-menu-open)
+    > :is(.omni-sheet-capsule, .omni-sheet-fold) {
+    opacity: 0;
+    pointer-events: none;
+    transition-delay: 120ms;
+  }
+  .omni-sheet-hover-bars:not(:hover, :has(:focus-visible), .omni-sheet-menu-open) .omni-embed-stage {
+    border-radius: var(--omni-table-radius);
+  }
+}
 /* One shared frame for the viewport and the disclosure row. */
 [data-omni-embed-kind="sheet"]:has(> .omni-sheet-fold:not([hidden])) .omni-embed-stage {
   border-end-start-radius: 0;

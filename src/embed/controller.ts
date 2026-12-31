@@ -1,4 +1,4 @@
-import { captureLiveEdit, guardFrameClick } from "./live-edit";
+import { guardFrameClick, selectEmbedLink } from "./live-edit";
 import { rebuildNativeEmbeds } from "./native-rebuild";
 import { EmbedRegistry } from "./registry";
 import { Notice, setIcon, type EventRef, type MarkdownPostProcessorContext, type TFile } from "obsidian";
@@ -76,7 +76,6 @@ interface EmbedRecord {
   fragment?: ParsedFragment;
   gate: RenderGate;
   disposers: Array<() => void>;
-  editLink?: () => void;
   guard: MutationObserver | null;
   observer: IntersectionObserver | null;
   started: boolean;
@@ -637,7 +636,6 @@ export class EmbedController {
       fragment,
       gate,
       disposers: [],
-      editLink: kind === "sheet" && isLivePreviewEmbed(span) ? captureLiveEdit(span) : undefined,
       guard: null,
       observer: null,
       started: false,
@@ -809,7 +807,8 @@ export class EmbedController {
       file: record.file,
       kind: record.kind,
       fragment: record.fragment,
-      editLink: record.editLink,
+      editLink: record.kind === "sheet" && isLivePreviewEmbed(record.span)
+        ? () => selectEmbedLink(record.span) : undefined,
       stage: record.stage,
       root: record.root,
       isStale: () =>
