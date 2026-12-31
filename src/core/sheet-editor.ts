@@ -11,44 +11,9 @@ import { FONT_FAMILIES, FONT_SIZES, ToolbarBuilder } from "../../vendor/office-s
 import type { WorkbookData } from "../../vendor/office-suite/src/domain/spreadsheet";
 import { showFunctionPicker } from "../formula/picker";
 import { t } from "../i18n";
-import { showAppearanceMenu, type AppearanceMenuHost } from "./appearance";
+import type { AppearanceMenuHost } from "./appearance";
 import { sheetButton, sheetMenu } from "./sheet-ui";
-
-/** Move complete groups, keeping the native font and color controls alive. */
-function fitGroups(bar: HTMLElement, groups: HTMLElement[], status: HTMLElement, actions?: HTMLElement | null) {
-  const panel = bar.createDiv({ cls: "omni-sheet-overflow" });
-  panel.popover = "auto";
-  const more = sheetButton(bar, "more-horizontal", t("sheetMore"), () => {
-    if (panel.matches(":popover-open")) { panel.hidePopover(); return; }
-    const rect = more.getBoundingClientRect();
-    panel.setCssProps({ "--omni-panel-top": `${rect.bottom + 3}px`, "--omni-panel-right": `${Math.max(4, bar.ownerDocument.documentElement.clientWidth - rect.right)}px` });
-    panel.showPopover();
-  });
-  more.classList.add("omni-sheet-more");
-  const fit = () => {
-    if (!bar.clientWidth) return;
-    // Obsidian can hide pane headers. Keep retry and appearance accessible.
-    const target = actions?.getClientRects().length ? actions : bar;
-    if (status.parentElement !== target) target.appendChild(status);
-    if (panel.matches(":popover-open")) panel.hidePopover();
-    for (const group of groups) bar.insertBefore(group, panel);
-    const widths = groups.map(g => g.getBoundingClientRect().width);
-    let width = widths.reduce((n, w) => n + w, 0);
-    let count = groups.length;
-    const available = bar.clientWidth - 12 - (target === bar ? status.offsetWidth : 0);
-    if (width > available) {
-      while (count && width + 28 > available) width -= widths[--count];
-    }
-    for (const group of groups.slice(count)) panel.appendChild(group);
-    more.hidden = count === groups.length;
-  };
-  const observer = new ResizeObserver(fit);
-  observer.observe(bar);
-  observer.observe(status);
-  if (actions?.parentElement) observer.observe(actions.parentElement);
-  fit();
-  return observer;
-}
+import { editorStatus, fitGroups } from "./editor-ui";
 
 export class SheetToolbar extends SpreadsheetToolbar {
   private observer?: ResizeObserver;
@@ -73,14 +38,10 @@ export class SheetToolbar extends SpreadsheetToolbar {
 
   override build(bar: HTMLElement, d: SpreadsheetToolbarDelegate & { onBeautify(action: BeautyAction): void; isCsv?: boolean; saveAsXlsx?(): Promise<void> }) {
     this.dispose();
-    const actions = this.root.parentElement?.querySelector<HTMLElement>(":scope > .view-header .view-actions");
-    const status = this.status = (actions ?? bar).createDiv({ cls: "omni-sheet-status" });
-    if (actions) actions.prepend(status);
-    this.saveIndicatorEl = status.createSpan({ cls: "docx-save-indicator", attr: { "aria-live": "polite" } });
+    const { actions, status, indicator } = editorStatus(this.root, bar, this.host, true);
+    this.status = status;
+    this.saveIndicatorEl = indicator;
     this.updateSaveStatus(false);
-    sheetButton(status, "more-vertical", t("appearanceMenuButton"), event => {
-      showAppearanceMenu({ event, surface: "tab", host: this.host, sheet: true });
-    });
     const groups: HTMLElement[] = [];
     const group = () => {
       const node = bar.createDiv({ cls: "omni-sheet-group" });

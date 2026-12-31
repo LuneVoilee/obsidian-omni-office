@@ -714,31 +714,6 @@
   white-space: nowrap;
 }
 
-.omni-appearance-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--omni-radius-sm);
-  background: transparent;
-  color: var(--omni-fg-muted);
-  cursor: pointer;
-  box-shadow: none;
-}
-
-.omni-appearance-btn:hover {
-  background: var(--omni-surface-hover);
-  color: var(--omni-fg);
-}
-
-.omni-appearance-btn svg {
-  width: 14px;
-  height: 14px;
-}
-
 .omni-embed-stage {
   max-height: var(--omni-embed-max-height);
   overflow: auto;
@@ -1405,8 +1380,8 @@ settings:
 .sheet-editor-root .omni-cell-draft.is-above :is(.omni-formula-list, .omni-formula-hint:not(:empty)) { top: auto; bottom: calc(100% + 4px); }
 .sheet-editor-root .omni-cell-draft.is-right :is(.omni-formula-list, .omni-formula-hint:not(:empty)) { left: auto; right: 0; }
 
-/* Spreadsheet controls share Obsidian chrome independently of paper color. */
-[data-omni-editor-kind="sheet"] {
+/* Editor controls follow the workspace independently of paper color. */
+[data-omni-surface="tab"][data-omni-editor-kind] {
   --omni-toolbar-bg: var(--background-secondary);
   --omni-toolbar-border: var(--background-modifier-border);
   --omni-toolbar-fg: var(--text-normal);
@@ -1424,7 +1399,7 @@ settings:
   --omni-table-header-fg: var(--text-muted);
   --omni-table-border: var(--omni-ss-table-border, var(--background-modifier-border));
 }
-[data-omni-editor-kind="sheet"] .sheet-toolbar {
+[data-omni-editor-kind] :is(.sheet-toolbar, .omni-editor-tools) {
   height: 40px;
   box-sizing: border-box;
   flex: 0 0 40px;
@@ -1436,7 +1411,7 @@ settings:
 }
 .omni-sheet-group, .omni-sheet-status { display: inline-flex; flex: none; align-items: center; gap: 1px; }
 .omni-sheet-group { padding-inline: 8px; gap: 5px; }
-.sheet-toolbar > .omni-sheet-group + .omni-sheet-group:not(:has(> .omni-beautify))::before {
+:is(.sheet-toolbar, .omni-editor-tools) > .omni-sheet-group + .omni-sheet-group:not(:has(> .omni-beautify))::before {
   content: "";
   width: 1px;
   height: 18px;
@@ -1446,8 +1421,8 @@ settings:
 .omni-sheet-group:has(> select) { gap: 6px; }
 .omni-sheet-group:has(> .omni-beautify) { padding-inline-start: 0; }
 .omni-sheet-status { margin-left: auto; gap: 6px; order: 1; }
-.sheet-toolbar > .omni-sheet-status { max-width: calc(100% - 28px); }
-.sheet-toolbar .docx-save-indicator { overflow: hidden; }
+:is(.sheet-toolbar, .omni-editor-tools) > .omni-sheet-status { max-width: calc(100% - 28px); }
+:is(.sheet-toolbar, .omni-editor-tools) .docx-save-indicator { overflow: hidden; }
 .omni-sheet-status .docx-save-indicator { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .omni-sheet-status .docx-save-indicator::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--color-green); }
 .omni-sheet-status.is-pending .docx-save-indicator::before { background: var(--interactive-accent); }
@@ -1473,26 +1448,26 @@ button.omni-sheet-button[hidden] { display: none; }
 button.omni-sheet-button svg { width: 16px; height: 16px; }
 button.omni-sheet-button:hover, .omni-sheet-results button:hover { background: var(--background-modifier-hover); }
 button.omni-sheet-button:active, .omni-sheet-results button.is-active { background: var(--background-modifier-active-hover); }
-.sheet-toolbar .omni-sheet-group > button.omni-sheet-button { height: 26px; border-radius: 6px; }
+:is(.sheet-toolbar, .omni-editor-tools) .omni-sheet-group > button.omni-sheet-button { height: 26px; border-radius: 6px; }
 /* Keep theme button frames off the toolbar, including both color hit targets. */
-[data-omni-editor-kind="sheet"] .sheet-toolbar :is(.omni-sheet-group, .omni-color-split) > button.omni-sheet-button {
+[data-omni-editor-kind] :is(.sheet-toolbar, .omni-editor-tools) :is(.omni-sheet-group, .omni-color-split) > button.omni-sheet-button {
   appearance: none;
   border: 0;
   box-shadow: none;
   background: transparent;
   color: var(--omni-toolbar-fg);
 }
-[data-omni-editor-kind="sheet"] .sheet-toolbar .omni-sheet-group > button.omni-sheet-button:hover,
+[data-omni-editor-kind] :is(.sheet-toolbar, .omni-editor-tools) .omni-sheet-group > button.omni-sheet-button:hover,
 .omni-color-split:is(:hover, :has(:popover-open)) { background: var(--omni-toolbar-hover-bg); }
-[data-omni-editor-kind="sheet"] .sheet-toolbar .omni-sheet-group > button.omni-sheet-button:is(:active, [aria-pressed=true], [aria-expanded=true]) {
+[data-omni-editor-kind] :is(.sheet-toolbar, .omni-editor-tools) .omni-sheet-group > button.omni-sheet-button:is(:active, [aria-pressed=true], [aria-expanded=true]) {
   background: var(--omni-toolbar-active-bg);
   color: var(--omni-toolbar-active-fg);
 }
-.sheet-toolbar .omni-sheet-group button.omni-sheet-button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+:is(.sheet-toolbar, .omni-editor-tools) .omni-sheet-group button.omni-sheet-button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 button.omni-sheet-button.omni-decimals { flex-direction: column-reverse; gap: 0; font-size: 11px; line-height: 11px; font-variant-numeric: tabular-nums; }
 button.omni-decimals svg { width: 12px; height: 12px; }
 button.omni-decimals:disabled { opacity: .4; }
-.sheet-toolbar .omni-sheet-group > button.omni-number-format {
+:is(.sheet-toolbar, .omni-editor-tools) .omni-sheet-group > button.omni-number-format {
   width: 88px;
   justify-content: space-between;
   padding-inline: 8px 10px;
@@ -1510,7 +1485,7 @@ button.omni-decimals:disabled { opacity: .4; }
   border-width: 0 1px 1px 0;
   transform: translateY(-1px) rotate(45deg);
 }
-[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select {
+[data-omni-editor-kind] .omni-sheet-group select.docx-toolbar-select {
   width: 100px;
   height: 26px;
   padding: 0 18px 0 7px;
@@ -1520,8 +1495,8 @@ button.omni-decimals:disabled { opacity: .4; }
   box-shadow: none;
   color: var(--omni-toolbar-fg);
 }
-[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select:is(:hover, :focus-visible) { border-color: var(--interactive-accent); }
-[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select:last-child { width: 56px; }
+[data-omni-editor-kind] .omni-sheet-group select.docx-toolbar-select:is(:hover, :focus-visible) { border-color: var(--interactive-accent); }
+[data-omni-editor-kind] .omni-sheet-group select.docx-toolbar-select:last-child { width: 56px; }
 .omni-sheet-overflow {
   position: fixed;
   inset: var(--omni-panel-top) var(--omni-panel-right) auto auto;
@@ -2007,4 +1982,154 @@ button.omni-sheet-button.omni-beauty-custom {
 .omni-settings-home .setting-item:nth-child(6 of .setting-item) {
   --omni-section-color: var(--color-green);
   --omni-section-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8'/%3E%3C/svg%3E");
+}
+
+/* Document tabs share toolbar geometry with the spreadsheet. */
+[data-omni-editor-kind]:is(.docx-editor-root, .pdf-editor-root, .office-pptx-view-root) {
+  padding: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  container-type: inline-size;
+  --omni-workspace: color-mix(in srgb, var(--background-secondary) 94%, var(--text-normal));
+  --omni-paper-edge: 0 0 0 1px var(--omni-toolbar-border), 0 3px 12px rgb(0 0 0 / 6%);
+}
+[data-omni-editor-kind] .omni-editor-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--omni-toolbar-border);
+  user-select: none;
+}
+.omni-sheet-status.is-error .docx-save-indicator::before { background: var(--text-error); }
+.omni-sheet-status [role="button"] { cursor: pointer; }
+[data-omni-editor-kind] .omni-editor-tools .omni-sheet-group > button.omni-sheet-button {
+  flex: none;
+  min-width: 26px;
+  margin: 0;
+  padding: 0;
+  font: 12px var(--font-interface, sans-serif);
+  white-space: nowrap;
+}
+[data-omni-editor-kind] .omni-editor-tools .omni-sheet-group > button.omni-sheet-button:has(.omni-action-name) {
+  width: auto;
+  gap: 5px;
+  padding-inline: 5px;
+}
+[data-omni-editor-kind] .omni-editor-tools .omni-sheet-group > button.omni-sheet-button:is(.is-active, [aria-pressed=true]),
+[data-omni-editor-kind] .omni-editor-foot button.omni-sheet-button.is-active {
+  color: var(--omni-accent);
+  background: var(--omni-selection-bg);
+}
+[data-omni-editor-kind] .omni-editor-tools .omni-sheet-group > button.omni-sheet-button.mod-danger:hover { color: var(--text-error); }
+[data-omni-editor-kind] :is(.omni-editor-tools, .omni-editor-foot) :is(select, input) {
+  box-sizing: border-box;
+  font: 12px var(--font-interface, sans-serif);
+  color: var(--omni-toolbar-fg);
+  background-color: var(--background-primary);
+  border: 1px solid var(--omni-toolbar-border);
+  box-shadow: none;
+  border-radius: 5px;
+  height: 26px;
+  padding: 0 6px;
+}
+[data-omni-editor-kind] :is(.omni-editor-tools, .omni-editor-foot) :is(select, input, button):focus-visible {
+  outline: 2px solid var(--omni-accent);
+  outline-offset: -2px;
+}
+[data-omni-editor-kind] .omni-editor-foot {
+  display: flex;
+  flex: 0 0 30px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 6px;
+  background: var(--omni-toolbar-bg);
+  border-top: 1px solid var(--omni-toolbar-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.omni-editor-foot :is(.omni-page-nav, .omni-view-modes, .docx-view-mode-toggle) {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+[data-omni-editor-kind] .omni-editor-foot input { width: 42px; height: 22px; text-align: center; }
+[data-omni-editor-kind] .omni-editor-foot select { height: 23px; text-align: center; padding-inline: 3px; appearance: none; background-image: none; }
+.omni-editor-foot .omni-page-nav input::-webkit-inner-spin-button { appearance: none; }
+.omni-editor-foot .omni-view-modes { margin-left: auto; }
+.omni-editor-foot .omni-view-modes + .omni-sheet-zoom { margin-left: 0; border-left: 1px solid var(--omni-toolbar-border); padding-left: 6px; }
+.omni-editor-foot :is(.office-pptx-total-slides, .pdf-toolbar-page-total) { font-size: 12px; white-space: nowrap; }
+[data-omni-editor-kind] .omni-editor-foot button.omni-sheet-button { padding: 0; border: 0; box-shadow: none; }
+[data-omni-editor-kind] .omni-editor-foot button.omni-sheet-button:hover { background: var(--omni-toolbar-hover-bg); }
+[data-omni-editor-kind] .omni-editor-foot .omni-sheet-zoom > * { box-shadow: inset 0 0 0 1px var(--omni-toolbar-border); }
+
+[data-omni-editor-kind="docx"] .docx-editor-host {
+  align-items: flex-start;
+  justify-content: safe center;
+  padding: 18px clamp(8px, 2cqi, 32px) 36px;
+  overflow: auto;
+  background: var(--omni-workspace);
+}
+[data-omni-editor-kind="docx"].docx-editor-root .ProseMirror {
+  padding: clamp(20px, 5cqi, 58px) clamp(16px, 6cqi, 72px);
+  min-height: 100%;
+  height: auto;
+  border-radius: 2px;
+  box-shadow: var(--omni-paper-edge);
+  overflow-wrap: anywhere;
+}
+[data-omni-editor-kind="docx"] .omni-sheet-group select.docx-toolbar-select:first-child:not(:last-child) { width: 94px; }
+[data-omni-editor-kind="docx"] .omni-sheet-group select.docx-toolbar-select:last-child { padding-right: 6px; }
+[data-omni-editor-kind="pdf"].pdf-editor-root .pdf-pages-scroll-area { background: var(--omni-workspace); }
+[data-omni-editor-kind="pdf"].pdf-editor-root .pdf-page-view { box-shadow: var(--omni-paper-edge); }
+.omni-editor-tools :is(.pdf-toolbar-scheme-label, .pdf-toolbar-scheme-arrow, .pdf-toolbar-manual-save-btn span, .pdf-toolbar-autosave-btn span) { display: none; }
+.omni-editor-tools .pdf-toolbar-color-palette { gap: 6px; }
+.omni-editor-tools .pdf-toolbar-swatch { box-sizing: border-box; width: 16px; height: 16px; }
+.omni-editor-tools .pdf-toolbar-swatch.is-active { border: 2px solid var(--omni-toolbar-bg); box-shadow: 0 0 0 1.5px var(--omni-accent); }
+[data-omni-editor-kind="pptx"] .office-pptx-search-input { width: 146px; transition: none; }
+[data-omni-editor-kind="pptx"] .office-pptx-toolbar-select { width: 104px; }
+[data-omni-editor-kind="pptx"] .office-pptx-zoom-select { width: 58px; }
+[data-omni-editor-kind="pptx"] .office-pptx-stage-host {
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 0;
+  background: var(--omni-workspace);
+}
+[data-omni-editor-kind="pptx"] .office-pptx-stage-host:has(.mode-single) { align-items: safe center; justify-content: safe center; }
+[data-omni-editor-kind="pptx"] .office-pptx-stage-inner.mode-single { flex: none; padding: 12px; }
+[data-omni-editor-kind="pptx"] .office-pptx-viewport-wrapper {
+  width: var(--omni-slide-width);
+  height: var(--omni-slide-height);
+  overflow: clip;
+  overflow-clip-margin: 10px;
+}
+[data-omni-editor-kind="pptx"] .office-pptx-transition-host { flex: none; box-shadow: var(--omni-paper-edge); border-radius: 1px; }
+[data-omni-editor-kind="pptx"] .office-pptx-sidebar-wrap { width: 196px; background: var(--omni-toolbar-bg); }
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-list { gap: 8px; padding: 8px 6px; }
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-card {
+  flex: none;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-card:hover { background: var(--omni-toolbar-hover-bg); }
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-card.is-active { background: var(--omni-selection-bg); border-color: var(--omni-accent); }
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-preview { border-radius: 2px; box-shadow: none; }
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-num { top: auto; bottom: 5px; left: 5px; color: var(--text-muted); background: transparent; padding: 0; }
+[data-omni-editor-kind="pptx"] .is-active .office-pptx-thumbnail-num { color: var(--omni-accent); background: transparent; }
+[data-omni-editor-kind="pptx"] .office-pptx-thumbnail-card:has(.office-pptx-thumbnail-num) .office-pptx-thumbnail-info { padding-left: 20px; }
+@container (max-width: 560px) {
+  [data-omni-editor-kind="pptx"] .office-pptx-sidebar-wrap { width: 122px; }
+  [data-omni-editor-kind="pptx"] .office-pptx-thumbnail-preview { zoom: .55; }
+  .omni-editor-foot .omni-view-modes { gap: 0; }
+  .omni-editor-foot .omni-view-modes + .omni-sheet-zoom { padding-left: 0; }
 }

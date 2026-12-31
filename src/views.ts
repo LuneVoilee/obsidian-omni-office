@@ -1,3 +1,4 @@
+import { mountDocumentEditor } from "./core/document-editor";
 import { DEFAULT_SETTINGS } from "./settings";
 import { bindSheetMenu } from "./core/sheet-context-menu";
 import { DataTools } from "./core/sheet-data-ui";
@@ -31,6 +32,14 @@ export interface HostedEditorView {
  * conflict resolution without modifying the Office Suite engine.
  */
 export class OmniDocxView extends DocxView implements HostedEditorView {
+  private disposeEditor?: () => void;
+
+  async onClose(): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
+    await super.onClose();
+  }
+
   private readonly host: OmniOfficePlugin;
   private ready = false;
 
@@ -41,12 +50,17 @@ export class OmniDocxView extends DocxView implements HostedEditorView {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
     await super.onLoadFile(file);
     this.ready = true;
     this.host.decorateEditorView(this, "docx");
+    this.disposeEditor = mountDocumentEditor(this.contentEl, "docx", this.host, this.editorView);
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
     this.ready = false;
     await super.onUnloadFile(file);
   }
@@ -273,6 +287,14 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
 }
 
 export class OmniPptxView extends PptxView implements HostedEditorView {
+  private disposeEditor?: () => void;
+
+  async onClose(): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
+    await super.onClose();
+  }
+
   private readonly host: OmniOfficePlugin;
 
   constructor(leaf: WorkspaceLeaf, host: OmniOfficePlugin) {
@@ -283,6 +305,7 @@ export class OmniPptxView extends PptxView implements HostedEditorView {
   async onOpen(): Promise<void> {
     await super.onOpen();
     this.host.decorateEditorView(this, "pptx");
+    this.disposeEditor = mountDocumentEditor(this.contentEl, "pptx", this.host);
   }
 
   async onLoadFile(file: TFile): Promise<void> {
@@ -296,6 +319,14 @@ export class OmniPptxView extends PptxView implements HostedEditorView {
 }
 
 export class OmniPdfView extends PdfView implements HostedEditorView {
+  private disposeEditor?: () => void;
+
+  async onClose(): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
+    await super.onClose();
+  }
+
   private readonly host: OmniOfficePlugin;
 
   constructor(leaf: WorkspaceLeaf, host: OmniOfficePlugin) {
@@ -304,9 +335,12 @@ export class OmniPdfView extends PdfView implements HostedEditorView {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
     await super.onLoadFile(file);
     this.syncPaperToReaderTheme();
     this.host.decorateEditorView(this, "pdf");
+    this.disposeEditor = mountDocumentEditor(this.contentEl, "pdf", this.host);
   }
 
   applyHostAppearance(): void {
@@ -314,9 +348,17 @@ export class OmniPdfView extends PdfView implements HostedEditorView {
     this.host.decorateEditorView(this, "pdf");
   }
 
+  async onUnloadFile(file: TFile): Promise<void> {
+    this.disposeEditor?.();
+    this.disposeEditor = undefined;
+    await super.onUnloadFile(file);
+  }
+
   /** Mirror the host paper preference onto the PDF reader theme state. */
   private syncPaperToReaderTheme(): void {
     const paper = this.host.settings.appearance.defaultPaper;
+    const select = this.contentEl.querySelector<HTMLSelectElement>(".pdf-toolbar-theme-select");
+    if (select) select.value = paper;
     if (this.readerTheme !== paper || !this.contentEl.classList.contains(`pdf-theme-${paper}`)) {
       this.onThemeChanged(paper);
     }

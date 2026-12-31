@@ -51,6 +51,8 @@ Obsidian is built for Markdown, which often leaves everyday Word, Excel, PowerPo
 | **PDF** · `.pdf` | Multi-color and labeled annotations · Embed page ranges · Export annotations with backlinks to pages |
 | **CSV / TSV** · `.csv` `.tsv` | Edit in place with formula and style support · Save as original format or Save as XLSX |
 
+Editors share a single toolbar row. In narrow panes, open **…** to find the remaining tool groups. Save status and appearance controls move from the header to the toolbar when the header is hidden. Zoom is at the bottom right. The bottom bar also holds paper controls in Word, views and notes in PowerPoint, and page navigation in both PowerPoint and PDF.
+
 In **Appearance & skins → Spreadsheet editor headers**, adjust the width of the row numbers (36 px by default) and height of the column letters (24 px by default). These settings leave workbook dimensions and embeds unchanged.
 
 Use **Number format** to choose General, Integer, Number, Currency, Percent or Text. Switching from 25% to **General** displays 0.25 and preserves the value and other styling. Save CSV or TSV as XLSX to keep formatting.

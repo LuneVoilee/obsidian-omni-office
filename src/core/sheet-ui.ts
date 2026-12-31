@@ -10,11 +10,20 @@ export function mountGridChrome(options: GridMode) {
   return { axes: true };
 }
 
-export function sheetButton(parent: HTMLElement, icon: string, label: string, run: (e: MouseEvent) => void) {
-  const button = parent.createEl("button", { cls: "omni-sheet-button", type: "button" });
+export function styleEditorButton(button: HTMLButtonElement, icon: string, label: string) {
+  button.classList.add("omni-sheet-button");
+  button.type = "button";
   button.setAttribute("aria-label", label);
   button.title = label;
-  if (icon) setIcon(button, icon);
+  if (icon) {
+    button.empty();
+    setIcon(button, icon);
+  }
+}
+
+export function sheetButton(parent: HTMLElement, icon: string, label: string, run: (e: MouseEvent) => void) {
+  const button = parent.createEl("button");
+  styleEditorButton(button, icon, label);
   button.onclick = event => {
     event.preventDefault();
     event.stopPropagation();

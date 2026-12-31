@@ -10,10 +10,7 @@ import type { OfficeHost } from "../vendor/office-suite/src/settings/office-sett
 import { normalizeSettings, type OmniOfficeSettings } from "./settings";
 import { configureI18n, t } from "./i18n";
 import { ExtensionOwnership } from "./core/extensions";
-import {
-  applyTabAppearance,
-  createAppearanceButton,
-} from "./core/appearance";
+import { applyTabAppearance } from "./core/appearance";
 import { OFFICE_EXTENSION_VIEW, VIEW_TYPE_DOCX, VIEW_TYPE_PDF, VIEW_TYPE_PPTX, VIEW_TYPE_SHEET } from "./core/views";
 import { openOfficeFile } from "./core/open";
 import { buildPdfDocumentOptions } from "./pdf/cmaps";
@@ -27,13 +24,6 @@ import {
   type EditorKind,
   type HostedEditorView,
 } from "./views";
-
-const TOOLBAR_SELECTORS: Record<EditorKind, string> = {
-  docx: ".docx-editor-toolbar",
-  sheet: ".sheet-toolbar",
-  pptx: ".office-pptx-toolbar-container",
-  pdf: ".pdf-editor-toolbar-wrap",
-};
 
 export default class OmniOfficePlugin extends Plugin {
   settings: OmniOfficeSettings = normalizeSettings(null);
@@ -163,10 +153,6 @@ export default class OmniOfficePlugin extends Plugin {
     if (!el) return;
     applyTabAppearance(el, this.settings);
     el.setAttribute("data-omni-editor-kind", kind);
-    const toolbar = el.querySelector<HTMLElement>(TOOLBAR_SELECTORS[kind]);
-    if (kind !== "sheet" && toolbar && !toolbar.querySelector(".omni-appearance-btn")) {
-      createAppearanceButton(this, "tab", toolbar);
-    }
     if (kind === "sheet") this.updateSheetOverrideHint(el);
   }
 

@@ -1,4 +1,4 @@
-import { Menu, Notice, setIcon } from "obsidian";
+import { Menu, Notice } from "obsidian";
 import { t } from "../i18n";
 import type {
   CellOverrideMode,
@@ -221,30 +221,4 @@ export function showAppearanceMenu(opts: {
       y: rect?.bottom ?? 0,
     });
   }
-}
-
-/** Create the toolbar button that opens the appearance menu. */
-export function createAppearanceButton(
-  host: AppearanceMenuHost,
-  surface: "tab" | "embed",
-  container: HTMLElement,
-): HTMLButtonElement {
-  const btn = container.createEl("button", {
-    cls: "omni-appearance-btn",
-    attr: {
-      type: "button",
-      "aria-label": t("appearanceMenuButton"),
-      title: t("appearanceMenuButton"),
-    },
-  });
-  const icon = document.createElement("span");
-  icon.className = "omni-appearance-btn-icon";
-  setIcon(icon, "palette");
-  btn.appendChild(icon);
-  btn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    showAppearanceMenu({ event: ev, host, surface });
-  });
-  return btn;
 }

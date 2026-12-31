@@ -1,5 +1,4 @@
-import { getCurrentLanguage } from "../i18n";
-import { sheetButton } from "./sheet-ui";
+import { zoomControls } from "./editor-ui";
 import type { SheetData } from "../../vendor/office-suite/src/domain/spreadsheet";
 
 /** Keep viewport state separate from the serialized workbook and undo history. */
@@ -49,11 +48,7 @@ export class SheetZoom {
   adjust?: (delta: number) => void;
 
   controls(bar: HTMLElement) {
-    const zh = getCurrentLanguage() === "zh";
-    const group = bar.createDiv({ cls: "omni-sheet-zoom" });
-    const less = sheetButton(group, "minus", zh ? "缩小" : "Zoom out", () => this.adjust?.(-10));
-    const reset = sheetButton(group, "", zh ? "恢复到 100%" : "Reset to 100%", () => this.adjust?.(0));
-    const more = sheetButton(group, "plus", zh ? "放大" : "Zoom in", () => this.adjust?.(10));
+    const { less, reset, more } = zoomControls(bar, step => this.adjust?.(step * 10));
     this.refresh = () => {
       reset.setText(`${this.percent}%`);
       less.disabled = this.percent === 10;
