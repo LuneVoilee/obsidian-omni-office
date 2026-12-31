@@ -1,16 +1,14 @@
 import { guardFrameClick, selectEmbedLink } from "./live-edit";
 import { rebuildNativeEmbeds } from "./native-rebuild";
 import { EmbedRegistry } from "./registry";
-import { Notice, setIcon, type EventRef, type MarkdownPostProcessorContext, type TFile } from "obsidian";
+import { Notice, type EventRef, type MarkdownPostProcessorContext, type TFile } from "obsidian";
 import type OmniOfficePlugin from "../main";
-import { applyEmbedAppearance, createAppearanceButton } from "../core/appearance";
-import { openOfficeFile } from "../core/open";
+import { applyEmbedAppearance } from "../core/appearance";
+import { mountDocumentCard } from "./chrome";
 import {
   clearBasenameMissCache,
   extensionOfSource,
   formatSize,
-  iconNameForExt,
-  openFileExternally,
   resolveOfficeFile,
 } from "../core/util";
 import { t } from "../i18n";
@@ -21,7 +19,7 @@ import {
   type OmniFragmentKind,
   type ParsedFragment,
 } from "./fragment";
-import { fragmentBadge, parseEmbedSize, type EmbedSizeStyle } from "./format";
+import { parseEmbedSize, type EmbedSizeStyle } from "./format";
 import { RenderGate, TakeoverBudget, TaskQueue } from "./lifecycle";
 import type { EmbedRenderContext, EmbedRenderer } from "./types";
 import { buildOfficeCard } from "./renderers/card";
@@ -653,6 +651,19 @@ export class EmbedController {
       span.removeEventListener("click", guardFrameClick, true);
     });
 
+    if (kind === "pdf") {
+      // Obsidian may also set the native PDF span height inline. Keep link
+      // dimensions on our own root and restore native sizing on release.
+      for (const key of ["height", "min-height", "max-height", "aspect-ratio"]) {
+        const original = span.style.getPropertyValue(key);
+        if (!original) continue;
+        span.style.removeProperty(key);
+        record.disposers.push(() => {
+          if (!span.style.getPropertyValue(key)) span.style.setProperty(key, original);
+        });
+      }
+    }
+
     if (degradeMessage) {
       root.classList.add("omni-embed-degraded");
       root.appendChild(
@@ -666,9 +677,6 @@ export class EmbedController {
       record.started = true;
       record.stage = root;
     } else {
-      if (kind !== "sheet" && settings.embeds.showHeader) {
-        root.appendChild(this.buildHeader(file, ext, kind, fragment));
-      }
       const stage = document.createElement("div");
       stage.className = "omni-embed-stage";
       const loading = document.createElement("div");
@@ -722,69 +730,6 @@ export class EmbedController {
     this.startRecord(record);
   }
 
-  private buildHeader(
-    file: TFile,
-    ext: string,
-    kind: OmniFragmentKind,
-    fragment?: ParsedFragment,
-  ): HTMLElement {
-    const header = document.createElement("div");
-    header.className = "omni-embed-header";
-
-    const icon = document.createElement("span");
-    icon.className = "omni-embed-header-icon";
-    setIcon(icon, iconNameForExt(ext));
-    header.appendChild(icon);
-
-    const title = document.createElement("span");
-    title.className = "omni-embed-header-title";
-    title.textContent = file.name;
-    title.setAttribute("title", file.path);
-    header.appendChild(title);
-
-    const badge = fragmentBadge(kind, fragment);
-    if (badge) {
-      const badgeEl = document.createElement("span");
-      badgeEl.className = "omni-embed-badge";
-      badgeEl.textContent = badge;
-      header.appendChild(badgeEl);
-    }
-
-    const actions = document.createElement("span");
-    actions.className = "omni-embed-header-actions";
-    header.appendChild(actions);
-
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "omni-embed-icon-btn";
-    openBtn.setAttribute("aria-label", t("embedOpenInTab"));
-    openBtn.setAttribute("title", t("embedOpenInTab"));
-    setIcon(openBtn, "file-output");
-    openBtn.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      void openOfficeFile(this.plugin, file, fragment ?? null);
-    });
-    actions.appendChild(openBtn);
-
-    const externalBtn = document.createElement("button");
-    externalBtn.type = "button";
-    externalBtn.className = "omni-embed-icon-btn";
-    externalBtn.setAttribute("aria-label", t("embedOpenExternally"));
-    externalBtn.setAttribute("title", t("embedOpenExternally"));
-    setIcon(externalBtn, "external-link");
-    externalBtn.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      openFileExternally(this.plugin.app, file);
-    });
-    actions.appendChild(externalBtn);
-
-    createAppearanceButton(this.plugin, "embed", actions);
-
-    return header;
-  }
-
   // ------------------------------------------------------------------
   // Rendering
   // ------------------------------------------------------------------
@@ -807,7 +752,7 @@ export class EmbedController {
       file: record.file,
       kind: record.kind,
       fragment: record.fragment,
-      editLink: record.kind === "sheet" && isLivePreviewEmbed(record.span)
+      editLink: isLivePreviewEmbed(record.span)
         ? () => selectEmbedLink(record.span) : undefined,
       stage: record.stage,
       root: record.root,
@@ -829,6 +774,7 @@ export class EmbedController {
     try {
       await RENDERERS[record.kind](ctx);
       if (ctx.isStale()) return;
+      if (record.kind !== "sheet") mountDocumentCard(ctx);
       record.root.dataset.omniState = "ready";
     } catch (err) {
       if (ctx.isStale()) return;

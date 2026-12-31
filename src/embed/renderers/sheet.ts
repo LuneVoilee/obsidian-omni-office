@@ -1,10 +1,10 @@
 import { joinCellBorder } from "../../core/sheet-borders";
-import { MarkdownRenderChild, setIcon, type Menu } from "obsidian";
+import { MarkdownRenderChild } from "obsidian";
 import type { EmbedSettings } from "../../settings";
 import { colToLetter } from "../../core/sheet-columns";
-import { showAppearanceMenu } from "../../core/appearance";
-import { embedDirectory, mountGridChrome, sheetButton, sheetMenu } from "../../core/sheet-ui";
-import { iconNameForExt, openFileExternally } from "../../core/util";
+import { bindCardGestures, mountCardFold, mountCardHeader } from "../chrome";
+export { sheetOpenDestination } from "../chrome";
+import { embedDirectory, mountGridChrome } from "../../core/sheet-ui";
 import {
   cellKey,
   parseCSV,
@@ -17,7 +17,6 @@ import { XlsxDocument } from "../../../vendor/office-suite/src/infrastructure/sp
 import type { ParsedFragment } from "../fragment";
 import type { EmbedRenderContext } from "../types";
 import { t } from "../../i18n";
-import { openOfficeFile } from "../../core/open";
 
 export interface WindowMergeLayout {
   /** Master cell key ("absRow,absCol") -> span. */
@@ -323,14 +322,11 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
 
   let activeIndex = findSheet(workbook, fragmentSheetName(ctx.fragment)).index;
 
-  let showSource = false;
-  const capsule = ctx.root.createDiv({ cls: "omni-sheet-capsule" });
   const stage = ctx.stage;
   const view = { mode: ctx.plugin.settings.embeds.tableFitMode ?? "fit", expanded: false };
   let child: MarkdownRenderChild | undefined;
   ctx.registerDispose(() => {
     child?.unload();
-    capsule.remove();
   });
 
   const renderInto = (): void => {
@@ -341,15 +337,9 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const life = new MarkdownRenderChild(stage);
     child = life;
     life.load();
-    life.register(() => {
-      for (const button of Array.from(capsule.querySelectorAll("button"))) button.onclick = null;
-    });
+    const source = stage.querySelector(".omni-sheet-source");
     stage.replaceChildren();
-    capsule.replaceChildren();
-    const identity = capsule.createSpan({ cls: "omni-sheet-file" });
-    identity.title = ctx.file.path;
-    setIcon(identity.createSpan(), iconNameForExt(ctx.file.extension));
-    identity.createSpan({ text: ctx.file.name });
+    if (source) stage.appendChild(source);
     const { axes } = mountGridChrome({ mode: "embed", showAxes: false });
     const sheet = book.sheets[activeIndex] ?? book.sheets[0];
     if (!sheet) {
@@ -382,65 +372,27 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     const target: ParsedFragment = fragmentApplies && ctx.fragment?.type === "sheetRange"
       ? { ...ctx.fragment, sheet: sheet.name }
       : { type: "sheet", name: sheet.name, raw: sheet.name };
-    const open = (event?: MouseEvent) => {
-      const destination = sheetOpenDestination(event ? "tab" : ctx.plugin.settings.embeds.openMode ?? "tab", event);
-      void openOfficeFile(ctx.plugin, ctx.file, target, destination);
-    };
-    let currentMenu: Menu | undefined;
-    const trackMenu = (menu: Menu) => {
-      currentMenu = menu;
-      ctx.root.classList.add("omni-sheet-menu-open");
-      menu.onHide(() => {
-        if (menu !== currentMenu) return;
-        currentMenu = undefined;
-        ctx.root.classList.remove("omni-sheet-menu-open");
-      });
-    };
-    life.register(() => currentMenu?.hide());
     let resize: (() => void) | undefined;
-    if (book.sheets.length > 1) {
-      embedDirectory(capsule, book.sheets.map(s => s.name), activeIndex, index => {
-        activeIndex = index;
-        view.expanded = false;
-        renderInto();
-        stage.scrollTo(0, 0);
-      }, trackMenu);
-    }
-    const openButton = sheetButton(capsule, "file-output", t("embedOpenInTab"), open);
-    openButton.classList.add("omni-sheet-open");
-    life.registerDomEvent(openButton, "mousedown", event => {
-      if (event.button === 1) event.preventDefault();
+    const open = mountCardHeader(ctx, life, {
+      target,
+      directory: (capsule, trackMenu) => {
+        if (book.sheets.length > 1) {
+          embedDirectory(capsule, book.sheets.map(s => s.name), activeIndex, index => {
+            activeIndex = index;
+            view.expanded = false;
+            renderInto();
+            stage.scrollTo(0, 0);
+          }, trackMenu);
+        }
+      },
+      menuItems: menu => {
+        for (const option of ["fit", "original"] as const) {
+          menu.addItem(item => item.setTitle(t(option === "fit" ? "tableFit" : "tableOriginal"))
+            .setChecked(view.mode === option).onClick(() => { view.mode = option; resize?.(); }));
+        }
+        menu.addSeparator();
+      },
     });
-    life.registerDomEvent(openButton, "auxclick", event => {
-      if (event.button !== 1) return;
-      event.preventDefault();
-      event.stopPropagation();
-      open(event);
-    });
-    sheetButton(capsule, "external-link", t("embedOpenExternally"), () => openFileExternally(ctx.plugin.app, ctx.file));
-    if (ctx.editLink) {
-      sheetButton(capsule, "lucide-code-2", t("sheetEditBlock"), ctx.editLink).classList.add("omni-sheet-edit");
-    }
-    sheetButton(capsule, "more-horizontal", t("sheetMore"), event => sheetMenu(event, menu => {
-      trackMenu(menu);
-      for (const option of ["fit", "original"] as const) {
-        menu.addItem(item => item.setTitle(t(option === "fit" ? "tableFit" : "tableOriginal"))
-          .setChecked(view.mode === option).onClick(() => { view.mode = option; resize?.(); }));
-      }
-      menu.addSeparator();
-      menu.addItem(item => item.setTitle(t("appearanceMenuButton")).setIcon("palette")
-        .onClick(() => showAppearanceMenu({ host: ctx.plugin, surface: "embed", event })));
-      menu.addItem(item => item.setTitle(t("sheetHoverBars"))
-        .setChecked(ctx.root.classList.contains("omni-sheet-hover-bars"))
-        .onClick(() => { ctx.root.classList.toggle("omni-sheet-hover-bars"); }));
-      menu.addItem(item => item.setTitle(t("sheetSource")).setChecked(showSource)
-        .onClick(() => { showSource = !showSource; renderInto(); }));
-    }));
-    if (showSource) {
-      const source = createNote([ctx.file.path, ctx.fragment?.raw].filter(Boolean).join(" · "));
-      source.classList.add("omni-sheet-source");
-      stage.appendChild(source);
-    }
 
     if (missingSheet && requestedSheet) {
       ctx.stage.appendChild(createNote(t("embedSheetMissing", requestedSheet, sheet.name)));
@@ -544,7 +496,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
-    bindTableGestures(life, table, open);
+    bindCardGestures(life, table, open, "tbody td");
     if (truncated) {
       const note = stage.createDiv({ cls: "omni-embed-note" });
       const text = note.createSpan();
@@ -576,35 +528,6 @@ function createNote(text: string): HTMLElement {
   return note;
 }
 
-export function sheetOpenDestination(mode: EmbedSettings["openMode"], event?: MouseEvent): EmbedSettings["openMode"] {
-  if (event?.button === 1) return "tab";
-  if (!event?.ctrlKey && !event?.metaKey) return mode;
-  return event.altKey || mode !== "current" ? "split" : "tab";
-}
-
-function bindTableGestures(life: MarkdownRenderChild, table: HTMLTableElement, open: () => void): void {
-  let start: { x: number; y: number } | undefined;
-  let dragged = false;
-  life.registerDomEvent(table, "mousedown", event => {
-    if (event.button !== 0) return;
-    // The second press selects a word natively. Check for an existing selection
-    // before that happens, so a normal double-click still opens the sheet.
-    if (event.detail === 1) dragged = false;
-    const selection = table.ownerDocument.getSelection();
-    if (event.detail === 2 && selection && !selection.isCollapsed && selection.containsNode(table, true)) dragged = true;
-    start = { x: event.clientX, y: event.clientY };
-  });
-  life.registerDomEvent(table, "mousemove", event => {
-    if (start && (event.buttons & 1) && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) dragged = true;
-  });
-  life.registerDomEvent(table, "dblclick", event => {
-    const target = event.target as HTMLElement;
-    if (event.button !== 0 || dragged || !target.closest("tbody td") || target.closest("button, a, input")) return;
-    event.stopPropagation();
-    open();
-  });
-}
-
 function bindSheetLayout(
   ctx: EmbedRenderContext,
   life: MarkdownRenderChild,
@@ -614,16 +537,7 @@ function bindSheetLayout(
   view: { mode: EmbedSettings["tableFitMode"]; expanded: boolean },
 ): () => void {
   const { stage } = ctx;
-  const toggle = ctx.root.createEl("button", { cls: "omni-sheet-fold", type: "button" });
-  toggle.hidden = true;
-  const arrow = toggle.createSpan();
-  setIcon(arrow, "chevron-down");
-  const label = toggle.createSpan();
-  toggle.createSpan({ cls: "omni-sheet-count", text: t("sheetRowCount", rows) });
-  life.register(() => {
-    toggle.remove();
-    ctx.root.classList.remove("omni-more-rows");
-  });
+  const updateFold = mountCardFold(ctx, life, view, () => updateLayout(), t("sheetRowCount", rows));
   const fixed = Boolean(ctx.root.style.height || ctx.root.style.maxHeight);
   ctx.root.classList.toggle("omni-sheet-fixed", fixed);
   const limit = ctx.plugin.settings.embeds.embedMaxHeight || 420;
@@ -643,21 +557,9 @@ function bindSheetLayout(
     stage.style.overflowX = wide ? "auto" : "hidden";
     const foldable = !fixed && height > limit;
     const folded = foldable && !view.expanded;
-    ctx.root.classList.toggle("omni-more-rows", folded);
     stage.style.maxHeight = folded ? `${limit}px` : "inherit";
-    toggle.hidden = !foldable;
-    if (foldable) {
-      toggle.setAttribute("aria-expanded", String(view.expanded));
-      label.textContent = view.expanded ? t("sheetCollapse") : t("sheetExpand");
-    }
+    updateFold(foldable);
   };
-  life.registerDomEvent(toggle, "click", event => {
-    event.preventDefault();
-    event.stopPropagation();
-    view.expanded = !view.expanded;
-    updateLayout();
-    if (!view.expanded) ctx.root.scrollIntoView({ block: "nearest" });
-  });
   const win = stage.ownerDocument.defaultView;
   let frame = 0;
   const resize = () => {

@@ -271,7 +271,7 @@ export async function renderPdfEmbed(ctx: EmbedRenderContext): Promise<void> {
       const base = page.getViewport({ scale: 1 });
       const layoutWidth = viewportEl.clientWidth || ctx.root.clientWidth || 640;
       lastLayoutWidth = layoutWidth;
-      const available = Math.max(160, layoutWidth - 2);
+      const available = Math.max(1, layoutWidth - 24); // 12px viewport padding per side
       const scale = Math.min(available / Math.max(1, base.width), 2);
       const dpr = Math.min(
         2,

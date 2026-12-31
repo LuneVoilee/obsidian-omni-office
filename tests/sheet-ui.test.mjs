@@ -15,6 +15,7 @@ Element.prototype.createSvg=function(tag,{attr}){
 Object.assign(HTMLElement.prototype,{
  createEl(tag,opts={}){const el=document.createElement(tag);this.append(el);if(typeof opts==='string')opts={cls:opts};const {cls,text,attr,...other}=opts;el.className=cls||'';el.textContent=text??'';for(const key in attr)el.setAttribute(key,attr[key]);return Object.assign(el,other)},
  createDiv(o){return this.createEl('div',o)},createSpan(o){return this.createEl('span',o)},empty(){this.replaceChildren()},setText(t){this.textContent=t},addClass(...names){this.classList.add(...names)},removeClass(...names){this.classList.remove(...names)},toggleClass(n,b){this.classList.toggle(n,b)},setCssStyles(o){Object.assign(this.style,o)},setCssProps(o){for(const k in o)this.style.setProperty(k,o[k])},setAttr(k,v){this.setAttribute(k,v)}});
+export const loadPdfJs=async()=>window.pdfjsLib;
 export const moment={locale:()=> 'en'};
 export class FileView {
  constructor(leaf){this.app=leaf.app;this.contentEl=document.body.createDiv()}
@@ -42,6 +43,33 @@ const source = await build({
       import { selectEmbedLink, guardFrameClick } from "./src/embed/live-edit";
       import { renderSheetEmbed } from './src/embed/renderers/sheet';
       import { applyTabAppearance,applyEmbedAppearance } from './src/core/appearance';
+      import { EmbedController } from './src/embed/controller';
+      import { TFile } from 'obsidian';
+      import { PptxDocument } from './vendor/office-suite/src/infrastructure/pptx/pptx-document';
+      window.documentPreview=extension=>{
+        const wrap=document.body.createDiv('cm-embed-block');
+        wrap.style.width='744px';
+        const file=Object.assign(new TFile(),{name:'demo.'+extension,path:'demo.'+extension,extension});
+        const block=wrap.createDiv('internal-embed');
+        block.setAttribute('src',file.path);
+        if(extension==='pdf'){
+          block.classList.add('pdf-embed');
+          block.style.cssText='height:1300px;min-height:1100px;border:1px solid black';
+          block.createEl('canvas');
+        }
+        wrap.createDiv({cls:'after-card',text:'Next paragraph'});
+        window.pdfjsLib={getDocument:()=>({promise:Promise.resolve({numPages:1,destroy(){},getPage:async()=>({
+          getViewport:({scale})=>({width:600*scale,height:900*scale}),render:()=>({promise:Promise.resolve()}),cleanup(){}
+        })})})};
+        PptxDocument.load=async()=>({getPresentation:()=>({width:960,height:540,slides:[{elements:[]}]})});
+        window.opens=[];
+        const controller=new EmbedController({settings:{...host.settings,pdfOwned:true,pdfCmapUrl:'off',
+          embeds:{...host.settings.embeds,enablePdf:true,enablePptx:true}},app:{
+          metadataCache:{getFirstLinkpathDest:()=>file},vault:{readBinary:async()=>new ArrayBuffer(0)},
+          workspace:{getLeaf:dest=>({setViewState:async()=>opens.push(dest)})}}});
+        controller.sweep(wrap,'note.md');
+        window.closeDocument=()=>{controller.dispose();wrap.remove()};
+      };
       window.messages=[];
       window.copies=[];
       const app={workspace:{on:(_,fn)=>window.changeTheme=fn},vault:{getAbstractFileByPath:()=>null,createBinary:async(path,bytes)=>{copies.push(bytes);return {path}},read:async()=>data,modify:async(_,text)=>window.data=text,readBinary:async()=>data,modifyBinary:async(_,bytes)=>window.data=bytes}};
@@ -133,6 +161,7 @@ try {
     <div class="view-header"><div class="view-actions"></div></div>`);
   await page.addStyleTag({ path: "styles.css" });
   await page.addScriptTag({ content: source.outputFiles[0].text });
+  await checkDocumentCards(page);
   await checkPreviews(page, Array.from(new Uint8Array(await fixture(plain))));
   const padded = await fixture(`<row r="1"><c r="A1" t="inlineStr"><is><t>Header</t></is></c><c r="D1"><v>0</v></c></row>
     <row r="8"><c r="D8"><v>42</v></c></row><row r="500"><c r="Z500" s="1"/></row>`);
@@ -1076,5 +1105,50 @@ async function checkPreviews(page, workbook) {
     assert.ok(await stage.evaluate(el => el.scrollWidth === el.clientWidth &&
       Math.abs(el.clientWidth - el.querySelector("table").offsetWidth) <= 1));
     await page.evaluate(() => closePreview());
+  }
+}
+
+async function checkDocumentCards(page) {
+  for (const kind of ["pdf", "pptx"]) {
+    await page.evaluate(kind => documentPreview(kind), kind);
+    const card = page.locator('.omni-embed[data-omni-state="ready"]');
+    await card.waitFor();
+    assert.deepEqual(await card.locator(".omni-sheet-capsule button").evaluateAll(buttons => buttons.map(b => b.dataset.icon)),
+      ["file-output", "external-link", "lucide-code-2", "more-horizontal"]);
+    const stage = card.locator(".omni-embed-stage");
+    const content = card.locator(kind === "pdf" ? ".omni-pdf-canvas" : ".office-pptx-slide");
+    await content.click({position:{x:30,y:30}});
+    assert.deepEqual(await page.evaluate(() => opens), []);
+    await content.dblclick({position:{x:30,y:30}});
+    assert.deepEqual(await page.evaluate(() => opens), ["tab"]);
+    if (kind === "pdf") {
+      assert.ok(await stage.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight <= 420));
+      assert.ok(await card.evaluate(el => el.parentElement.clientHeight === el.offsetHeight));
+      await card.locator('[title="More actions"]').click();
+      await page.evaluate(() => items.find(i => i.title === "Show full page").click());
+      assert.ok(await stage.evaluate(el => el.clientHeight === el.scrollHeight && el.clientHeight > 900));
+      await card.locator(".omni-sheet-fold").click();
+      assert.ok(await stage.evaluate(el => el.clientHeight <= 420));
+      await card.locator('[title="More actions"]').click();
+      assert.equal(await page.evaluate(() => items.find(i => i.title === "Show full page").checked), false);
+    } else {
+      for (const width of [744, 810, 735]) {
+        const positions = await page.evaluate(async width => {
+          document.querySelector(".cm-embed-block").style.width = width + "px";
+          const frames = [];
+          for (let i = 0; i < 12; i++) {
+            await new Promise(requestAnimationFrame);
+            frames.push(document.querySelector(".after-card").offsetTop);
+          }
+          return frames.slice(2);
+        }, width);
+        assert.equal(new Set(positions).size, 1);
+        assert.ok(await content.evaluate(el => Math.abs(el.getBoundingClientRect().width - el.parentElement.clientWidth) < 1));
+      }
+    }
+    await card.locator('[title="More actions"]').click();
+    await page.evaluate(() => items.find(i => i.title === "Show source path").click());
+    assert.equal(await card.locator(".omni-sheet-source").textContent(), `demo.${kind}`);
+    await page.evaluate(() => closeDocument());
   }
 }

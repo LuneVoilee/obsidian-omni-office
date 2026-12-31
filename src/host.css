@@ -702,33 +702,10 @@
   color: var(--omni-fg);
 }
 
-.omni-embed-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  background: var(--omni-embed-header-bg);
-  color: var(--omni-embed-header-fg);
-  border-bottom: 1px solid var(--omni-embed-border);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.omni-embed-header-icon {
-  display: inline-flex;
-  color: var(--omni-fg-muted);
-}
-
-.omni-embed-header-title {
-  font-weight: 600;
-  color: var(--omni-fg);
+.omni-embed-badge {
+  max-width: 30%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.omni-embed-badge {
-  flex: 0 0 auto;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--omni-accent-soft);
@@ -737,14 +714,6 @@
   white-space: nowrap;
 }
 
-.omni-embed-header-actions {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.omni-embed-icon-btn,
 .omni-appearance-btn {
   display: inline-flex;
   align-items: center;
@@ -760,13 +729,11 @@
   box-shadow: none;
 }
 
-.omni-embed-icon-btn:hover,
 .omni-appearance-btn:hover {
   background: var(--omni-surface-hover);
   color: var(--omni-fg);
 }
 
-.omni-embed-icon-btn svg,
 .omni-appearance-btn svg {
   width: 14px;
   height: 14px;
@@ -841,29 +808,41 @@
   padding: 4px 8px;
 }
 
-/* 6b. Sheet embed */
-.internal-embed:has(> .omni-embed[data-omni-embed-kind="sheet"]),
-.cm-embed-block:has(.omni-embed[data-omni-embed-kind="sheet"]) {
+/* 6b. Shared preview frame and sheet grid */
+.internal-embed:has(> .omni-embed),
+.cm-embed-block:has(.omni-embed) {
   overflow: visible;
 }
-[data-omni-embed-kind="sheet"].omni-embed {
+/* Native PDF widgets reserve a page-sized box before we take over. */
+.internal-embed.omni-embed-done:has(> [data-omni-embed-kind="pdf"]) {
+  display: block;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+  padding: 0;
+  border: 0;
+}
+.omni-embed[data-omni-embed-kind]:not(.omni-embed-degraded) {
   position: relative;
   /* Keep the toolbar inside clipping note blocks, above the entire viewport.
      Explicit link heights still size the content box alone. */
   box-sizing: content-box;
-  padding-top: 28px;
   margin-block: 0;
   container-type: inline-size;
-  --omni-sheet-min-width: 216px;
-  width: max(var(--omni-sheet-min-width), var(--omni-table-w, 100%) * var(--omni-embed-density-scale, 1) + 2px);
   overflow: visible;
   border: 0;
   box-shadow: none;
   background: transparent;
+}
+.omni-embed:has(> .omni-sheet-capsule) { padding-top: 28px; }
+[data-omni-embed-kind="sheet"].omni-embed {
+  --omni-sheet-min-width: 216px;
+  width: max(var(--omni-sheet-min-width), var(--omni-table-w, 100%) * var(--omni-embed-density-scale, 1) + 2px);
   --omni-cell-pad-x: var(--omni-ss-cell-pad-x, 5px);
   --omni-table-font-size: var(--omni-ss-table-font-size, 12.75px);
 }
-[data-omni-embed-kind="sheet"] .omni-embed-stage {
+.omni-embed[data-omni-embed-kind] > .omni-embed-stage {
   box-sizing: border-box;
   height: inherit;
   max-height: inherit;
@@ -871,15 +850,15 @@
   border-radius: var(--omni-table-radius);
   background: var(--omni-table-bg);
   background-clip: padding-box;
-  overflow: hidden;
+  overflow: auto;
   scrollbar-width: auto;
   scrollbar-color: auto;
   user-select: text;
   cursor: text;
 }
-[data-omni-embed-kind="sheet"].omni-sheet-fixed .omni-embed-stage {
-  overflow-y: auto;
-}
+.omni-embed[data-omni-embed-kind="sheet"] > .omni-embed-stage { overflow: hidden; }
+.omni-embed[data-omni-embed-kind="sheet"].omni-sheet-fixed > .omni-embed-stage { overflow-y: auto; }
+.omni-embed:is([data-omni-embed-kind="pptx"], [data-omni-embed-kind="pdf"]) > .omni-embed-stage { scrollbar-gutter: stable both-edges; }
 /* Clip unscaled transform overflow before it reaches the scroll viewport. */
 /* Rasterize the scaled grid separately so fractional device pixels at the
    end of a thick header stroke cannot bleed into the rounded frame. */
@@ -1016,11 +995,11 @@
   }
 }
 /* One shared frame for the viewport and the disclosure row. */
-[data-omni-embed-kind="sheet"]:has(> .omni-sheet-fold:not([hidden])) .omni-embed-stage {
+[data-omni-embed-kind]:has(> .omni-sheet-fold:not([hidden])) .omni-embed-stage {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
-.omni-embed[data-omni-embed-kind="sheet"] > button.omni-sheet-fold:not([hidden]) {
+.omni-embed[data-omni-embed-kind] > button.omni-sheet-fold:not([hidden]) {
   appearance: none;
   position: relative;
   display: flex;
@@ -1046,7 +1025,7 @@
 .omni-sheet-fold[aria-expanded="true"] svg { transform: rotate(180deg); }
 .omni-sheet-count { opacity: .68; font-weight: 400; font-variant-numeric: tabular-nums; }
 .omni-sheet-count::before { content: "·"; margin-inline-end: 5px; }
-.omni-embed[data-omni-embed-kind="sheet"] > button.omni-sheet-fold:not([hidden]):is(:hover,:focus-visible) {
+.omni-embed[data-omni-embed-kind] > button.omni-sheet-fold:not([hidden]):is(:hover,:focus-visible) {
   background: color-mix(in srgb, var(--omni-table-bg), var(--omni-accent) 10%);
 }
 .omni-embed button.omni-sheet-fold:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
@@ -1059,11 +1038,11 @@
   background: linear-gradient(transparent, var(--omni-table-bg));
 }
 .omni-more-rows:has(.omni-sheet-wide) .omni-sheet-fold::before { bottom: calc(100% + 7px); }
-[data-omni-embed-kind="sheet"] .omni-embed-stage::-webkit-scrollbar { width: 6px; height: 6px; }
-[data-omni-embed-kind="sheet"] .omni-embed-stage::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-[data-omni-embed-kind="sheet"] .omni-embed-stage::-webkit-scrollbar-track,
-[data-omni-embed-kind="sheet"] .omni-embed-stage::-webkit-scrollbar-corner { background: transparent; }
-[data-omni-embed-kind="sheet"] .omni-embed-stage::-webkit-scrollbar-thumb {
+[data-omni-embed-kind] .omni-embed-stage::-webkit-scrollbar { width: 6px; height: 6px; }
+[data-omni-embed-kind] .omni-embed-stage::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+[data-omni-embed-kind] .omni-embed-stage::-webkit-scrollbar-track,
+[data-omni-embed-kind] .omni-embed-stage::-webkit-scrollbar-corner { background: transparent; }
+[data-omni-embed-kind] .omni-embed-stage::-webkit-scrollbar-thumb {
   border: 0;
   border-radius: 8px;
   background: color-mix(in srgb, var(--omni-table-fg) 24%, transparent);
@@ -1078,7 +1057,9 @@
 }
 
 /* 6c. PPTX embed */
-.omni-pptx-frame > * {
+.omni-pptx-frame > .office-pptx-slide {
+  position: absolute;
+  inset: 0 auto auto 0;
   transform-origin: top left;
 }
 
@@ -1091,6 +1072,8 @@
 }
 
 .omni-pptx-frame {
+  width: 100%;
+  min-width: 0;
   position: relative;
   overflow: hidden;
   border-radius: var(--omni-radius-sm);
@@ -1104,7 +1087,6 @@
   justify-content: center;
   padding: 12px;
   background: var(--omni-bg);
-  overflow: auto;
 }
 
 .omni-pdf-canvas {

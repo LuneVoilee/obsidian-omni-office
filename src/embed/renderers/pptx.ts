@@ -93,37 +93,34 @@ export async function renderPptxEmbed(ctx: EmbedRenderContext): Promise<void> {
     ctx.stage.appendChild(pager);
   }
 
-  let currentFrame: HTMLElement | null = null;
+  // CSS owns the frame size. Scaling the absolutely positioned slide cannot
+  // change the measured box or trigger a resize feedback loop.
+  const frame = document.createElement("div");
+  frame.className = "omni-pptx-frame";
+  frame.style.maxWidth = `${width}px`;
+  frame.style.aspectRatio = `${width} / ${height}`;
+  viewport.appendChild(frame);
   let currentSlide: HTMLElement | null = null;
-
-  const fit = (): void => {
-    if (!currentFrame || !currentSlide) return;
-    const available = Math.max(160, (viewport.clientWidth || 680) - 2);
-    const scale = Math.min(1, available / width);
-    currentSlide.style.setProperty("transform", `scale(${scale})`);
-    currentFrame.style.setProperty("width", `${Math.round(width * scale)}px`);
-    currentFrame.style.setProperty("height", `${Math.round(height * scale)}px`);
+  const fit = (available: number): void => {
+    if (!currentSlide || available <= 0) return;
+    currentSlide.style.transform = `scale(${Math.min(1, available / width)})`;
   };
 
   const renderCurrent = (): void => {
     if (ctx.isStale()) return;
-    viewport.replaceChildren();
+    frame.replaceChildren();
     const slide = pres.slides[current - 1];
     if (!slide) {
-      viewport.appendChild(note(t("embedSlideMissing")));
+      frame.appendChild(note(t("embedSlideMissing")));
       return;
     }
-    const frame = document.createElement("div");
-    frame.className = "omni-pptx-frame";
     const slideEl = PptxRenderer.renderSlide(slide, pres, {
       showSlideNumberBadge: false,
       totalSlides: total,
     });
     frame.appendChild(slideEl);
-    viewport.appendChild(frame);
-    currentFrame = frame;
     currentSlide = slideEl;
-    fit();
+    fit(frame.clientWidth);
     if (counterEl) {
       counterEl.textContent = t("embedPageCounter", current - range.start + 1, range.end - range.start + 1);
     }
@@ -135,15 +132,14 @@ export async function renderPptxEmbed(ctx: EmbedRenderContext): Promise<void> {
 
   let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => fit());
-    resizeObserver.observe(viewport);
+    resizeObserver = new ResizeObserver(([entry]) => fit(entry.contentRect.width));
+    resizeObserver.observe(frame);
   }
 
   ctx.registerDispose(() => {
     resizeObserver?.disconnect();
     resizeObserver = null;
     viewport.replaceChildren();
-    currentFrame = null;
     currentSlide = null;
     const media = (doc as unknown as { mediaDataUrls?: Map<string, string> } | null)?.mediaDataUrls;
     if (media && typeof media.clear === "function") media.clear();
