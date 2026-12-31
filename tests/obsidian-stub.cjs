@@ -353,6 +353,7 @@ module.exports = {
   Component, Plugin, PluginSettingTab, SettingTab, Setting, Notice, Menu, Modal,
   FileView, ItemView, WorkspaceLeaf, TAbstractFile, TFile, TFolder, Vault, App, Editor, MarkdownView,
   MarkdownFileInfo, MarkdownPostProcessorContext, FileSystemAdapter, Tasks, Platform,
+  requireApiVersion: () => true,
   moment, setIcon, getIcon, normalizePath, getLanguage, createDiv, requestUrl, loadPdfJs,
   createEl, setTestLocale,
 };

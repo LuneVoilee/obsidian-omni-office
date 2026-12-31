@@ -146,6 +146,42 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   host.unload();
 });
 
+test("language changes preserve the open general page across refreshes", async (t) => {
+  const { app, host } = await boot({ seedData: { format: 2, language: "zh" } });
+  t.after(() => host.unload());
+  const tab = app.setting.tabs[0];
+  const pageKey = page => page.id ?? page.name;
+  const path = pageKey(tab.getSettingDefinitions()[0].items[0]);
+  let active;
+  tab.update = () => {
+    active = tab.getSettingDefinitions()[0].items.find(page => pageKey(page) === path);
+  };
+  for (const language of ["en", "zh", "auto", "en"]) {
+    active = undefined;
+    await tab.setControlValue("language", language);
+    assert.ok(active, `open page disappeared after switching to ${language}`);
+    const row = active.items.find(item => item.control?.key === "language");
+    assert.equal(row.control.type, "dropdown");
+    assert.equal(row.control.defaultValue, language);
+    assert.equal(app.dataStore.get("omni-office").language, language);
+    if (language !== "auto") {
+      assert.equal(row.name, language === "zh" ? "界面语言" : "Interface language");
+    }
+  }
+});
+
+test("Obsidian 1.13 can still resolve the general page by name", async (t) => {
+  t.mock.method(obsidianStub, "requireApiVersion", () => false);
+  const { app, host } = await boot({ seedData: { format: 2, language: "zh" } });
+  t.after(() => host.unload());
+  const tab = app.setting.tabs[0];
+  const general = () => tab.getSettingDefinitions()[0].items[0];
+  const before = general();
+  await tab.setControlValue("language", "en");
+  assert.equal(general().name, before.name);
+  assert.notEqual(general().items[0].name, before.items[0].name);
+});
+
 test("changing a skin preserves existing table display preferences", async () => {
   const table = { style: "minimal", stripes: "on", density: "compact", radius: "square", cellOverride: "theme" };
   const { app, host } = await boot({ seedData: { format: 2, appearance: { table } } });

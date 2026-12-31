@@ -3,6 +3,7 @@ import {
   App,
   Notice,
   PluginSettingTab,
+  requireApiVersion,
   type SettingDefinition,
   type SettingDefinitionPage,
   type SettingDefinitionItem,
@@ -85,10 +86,12 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
     };
   }
 
-  private generalPage(): SettingDefinitionPage {
+  private generalPage(): SettingDefinitionPage & { id: string } {
     return {
       type: "page",
-      name: t("groupGeneral"),
+      // Obsidian 1.13 resolves the open page by name only. Keep its path stable too.
+      id: "general",
+      name: requireApiVersion("1.14.0") ? t("groupGeneral") : "通用与语言 / General & language",
       desc: t("summaryGeneral"),
       items: [
         this.dropdown("language", t("langName"), t("langDesc"), {
