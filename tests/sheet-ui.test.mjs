@@ -110,7 +110,7 @@ try {
   async function checkFrame(last) {
     const first = await cell(0,0).boundingBox(), end = await last.boundingBox();
     const x = Math.round(first.x)-4, y = Math.round(first.y)-4;
-    const width = Math.ceil(end.x + end.width)-x+4, height = Math.ceil(end.y + end.height)-y+4;
+    const width = Math.round(end.x + end.width)-x+4, height = Math.round(end.y + end.height)-y+4;
     const png = await page.screenshot({clip: {x, y, width, height}});
     const mismatch = await page.evaluate(async base64 => {
       const image = new Image();
@@ -131,6 +131,19 @@ try {
       return null;
     }, png.toString("base64"));
     assert.equal(mismatch, null);
+  }
+  async function checkStyledFrame() {
+    await page.evaluate(() => {
+      const a1 = view.currentSheet.cells["0,0"];
+      a1.style = { ...a1.style, borderTop: "3px solid white", borderRight: "3px solid white",
+        borderBottom: "2px solid white", borderLeft: "2px solid white" };
+      view.renderGrid();
+    });
+    await cell(0,0).click();
+    await cell(2,1).click({ modifiers: ["Shift"] });
+    assert.equal(await cell(0,0).evaluate(el => getComputedStyle(el).borderRightWidth), "3px");
+    assert.equal(await cell(2,1).getAttribute("data-omni-border"), "bottom right");
+    await checkFrame(cell(2,1));
   }
   await checkFrame(cell(0,0));
   await checkSheetGestures(page, cell, get(".sheet-formula-input"), get(".sheet-cell-editor"));
@@ -186,7 +199,6 @@ try {
   await cell(0,0).hover();
   assert.equal(await cell(0,0).getAttribute("data-omni-border"), "top left");
   assert.equal(await cell(2,2).getAttribute("data-omni-border"), "bottom right");
-  assert.equal(await cell(0,0).evaluate(el => getComputedStyle(el,"::before").borderTopWidth), "2px");
   assert.equal(await active.evaluate(el => getComputedStyle(el).outlineStyle), "none");
   assert.equal(await get(".omni-selected-header").count(), 6);
   await checkFrame(cell(2,2));
@@ -269,11 +281,19 @@ try {
   await get('.omni-sheet-capsule [title="More actions"]').click();
   await choose("Show row");
   assert.ok(await get(".omni-embed th").count()>0);
+  await checkStyledFrame();
   // Check the virtual grid at a nonzero origin. The logical point under the pointer stays fixed.
   await page.evaluate(() => {
     view.currentSheet.rowCount=500;
     view.currentSheet.colCount=50;
     view.renderGrid();
+  });
+  await checkStyledFrame();
+  await page.evaluate(() => {
+    view.grid.expandSelectionTo(499,49);
+  });
+  assert.equal(await grid.locator(".sheet-table").evaluate(el => getComputedStyle(el,"::after").borderWidth), "2px 0px 0px 2px");
+  await page.evaluate(() => {
     view.gridContainerEl.scrollTo(400,800);
   });
   await grid.focus();

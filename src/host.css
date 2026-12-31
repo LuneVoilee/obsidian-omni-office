@@ -577,29 +577,64 @@
 }
 .sheet-editor-root .sheet-table :is(.sheet-row-header, .sheet-col-header) { cursor: pointer; }
 .sheet-editor-root .sheet-grid-container { scroll-padding: 24px 0 0 45px; }
-/* Include the right and bottom gridlines so adjacent segments meet. */
-.sheet-editor-root .sheet-table td[data-omni-border] {
-  overflow: clip;
-  overflow-clip-margin: 1px;
+/* One frame follows the border boxes, independent of source border widths.
+   Scope anchors to each sheet so split panes cannot target each other. */
+@supports (anchor-scope: all) {
+  .sheet-editor-root .sheet-table {
+    position: relative;
+    anchor-scope: all;
+  }
+  .sheet-editor-root td[data-omni-border] {
+    anchor-name: var(--omni-anchor-top, --omni-unused), var(--omni-anchor-right, --omni-unused),
+      var(--omni-anchor-bottom, --omni-unused), var(--omni-anchor-left, --omni-unused);
+  }
+  .sheet-editor-root td[data-omni-border~="top"] { --omni-anchor-top: --omni-top; }
+  .sheet-editor-root td[data-omni-border~="right"] { --omni-anchor-right: --omni-right; }
+  .sheet-editor-root td[data-omni-border~="bottom"] { --omni-anchor-bottom: --omni-bottom; }
+  .sheet-editor-root td[data-omni-border~="left"] { --omni-anchor-left: --omni-left; }
+  .sheet-editor-root .sheet-table:has(td[data-omni-border])::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: anchor(--omni-top top, 0px) anchor(--omni-right right, 0px)
+      anchor(--omni-bottom bottom, 0px) anchor(--omni-left left, 0px);
+    z-index: 6;
+    border: 0 solid var(--omni-accent);
+  }
+  /* Virtual windows can contain only part of the selected range. */
+  .sheet-editor-root .sheet-table:has(td[data-omni-border~="top"])::after { border-top-width: 2px; }
+  .sheet-editor-root .sheet-table:has(td[data-omni-border~="right"])::after { border-right-width: 2px; }
+  .sheet-editor-root .sheet-table:has(td[data-omni-border~="bottom"])::after { border-bottom-width: 2px; }
+  .sheet-editor-root .sheet-table:has(td[data-omni-border~="left"])::after { border-left-width: 2px; }
+  .sheet-editor-root .sheet-table:has(td[data-omni-border~="bottom"][data-omni-border~="right"])::after {
+    background: linear-gradient(var(--omni-accent), var(--omni-accent)) right bottom / 6px 6px no-repeat;
+  }
 }
-.sheet-editor-root .sheet-table td[data-omni-border]::before {
-  content: "";
-  position: absolute;
-  inset: 0 -1px -1px 0;
-  pointer-events: none;
-  border: 0 solid var(--omni-accent);
-  border-width: var(--omni-top, 0) var(--omni-right, 0) var(--omni-bottom, 0) var(--omni-left, 0);
-}
-/* Virtual tables use separate borders on all four sides. */
-.sheet-editor-root .sheet-virtual-canvas .sheet-table td[data-omni-border]::before {
-  inset: -1px;
-}
-.sheet-editor-root td[data-omni-border~="top"] { --omni-top: 2px; }
-.sheet-editor-root td[data-omni-border~="bottom"] { --omni-bottom: 2px; }
-.sheet-editor-root td[data-omni-border~="left"] { --omni-left: 2px; }
-.sheet-editor-root td[data-omni-border~="right"] { --omni-right: 2px; }
-[data-omni-surface].sheet-editor-root .sheet-table td[data-omni-border~="bottom"][data-omni-border~="right"]::before {
-  background: linear-gradient(var(--omni-accent), var(--omni-accent)) right bottom / 6px 6px no-repeat;
+@supports not (anchor-scope: all) {
+  /* Include the right and bottom gridlines so adjacent segments meet. */
+  .sheet-editor-root .sheet-table td[data-omni-border] {
+    overflow: clip;
+    overflow-clip-margin: 1px;
+  }
+  .sheet-editor-root .sheet-table td[data-omni-border]::before {
+    content: "";
+    position: absolute;
+    inset: 0 -1px -1px 0;
+    pointer-events: none;
+    border: 0 solid var(--omni-accent);
+    border-width: var(--omni-top, 0) var(--omni-right, 0) var(--omni-bottom, 0) var(--omni-left, 0);
+  }
+  /* Virtual tables use separate borders on all four sides. */
+  .sheet-editor-root .sheet-virtual-canvas .sheet-table td[data-omni-border]::before {
+    inset: -1px;
+  }
+  .sheet-editor-root td[data-omni-border~="top"] { --omni-top: 2px; }
+  .sheet-editor-root td[data-omni-border~="bottom"] { --omni-bottom: 2px; }
+  .sheet-editor-root td[data-omni-border~="left"] { --omni-left: 2px; }
+  .sheet-editor-root td[data-omni-border~="right"] { --omni-right: 2px; }
+  [data-omni-surface].sheet-editor-root .sheet-table td[data-omni-border~="bottom"][data-omni-border~="right"]::before {
+    background: linear-gradient(var(--omni-accent), var(--omni-accent)) right bottom / 6px 6px no-repeat;
+  }
 }
 
 [data-omni-surface].sheet-editor-root .sheet-tab {
