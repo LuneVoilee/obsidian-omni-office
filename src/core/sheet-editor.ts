@@ -1,4 +1,5 @@
 import type { DataTools } from "./sheet-data-ui";
+import { BeautyPanel, type BeautyAction } from "./sheet-beauty";
 import { colorButton } from "./sheet-colors";
 import { borderChoices, type BorderChoice } from "./sheet-borders";
 import type { SheetZoom } from "./sheet-zoom";
@@ -81,11 +82,13 @@ function fitGroups(bar: HTMLElement, groups: HTMLElement[], status: HTMLElement,
 export class SheetToolbar extends SpreadsheetToolbar {
   private observer?: ResizeObserver;
   private status?: HTMLElement;
+  private beauty?: BeautyPanel;
   constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost & { app: App },
     private readonly applyBorder: (choice: BorderChoice) => void, private readonly data: DataTools) { super(); }
 
   dispose() {
     this.observer?.disconnect();
+    this.beauty?.dispose();
     this.status?.remove();
     this.data.dispose();
   }
@@ -95,7 +98,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
     this.status?.classList.toggle("is-pending", dirty);
   }
 
-  override build(bar: HTMLElement, d: SpreadsheetToolbarDelegate & { isCsv?: boolean; saveAsXlsx?(): Promise<void> }) {
+  override build(bar: HTMLElement, d: SpreadsheetToolbarDelegate & { onBeautify(action: BeautyAction): void; isCsv?: boolean; saveAsXlsx?(): Promise<void> }) {
     this.dispose();
     const actions = this.root.parentElement?.querySelector<HTMLElement>(":scope > .view-header .view-actions");
     const status = this.status = (actions ?? bar).createDiv({ cls: "omni-sheet-status" });
@@ -128,6 +131,8 @@ export class SheetToolbar extends SpreadsheetToolbar {
       sheetButton(history, "file-spreadsheet", t("csvExcel"), () => { void d.saveAsXlsx?.(); });
     }
     this.data.build(group());
+    this.beauty = new BeautyPanel(this.root, action => d.onBeautify(action));
+    this.beauty.build(group(), !!d.isCsv);
     const numbers = group();
     sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
     sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));

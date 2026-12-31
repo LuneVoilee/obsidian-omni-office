@@ -2,6 +2,7 @@ import { DataTools } from "./core/sheet-data-ui";
 import { sortedCells, type Area, type Level } from "./core/sheet-data";
 import { Notice } from "obsidian";
 import { getCurrentLanguage } from "./i18n";
+import type { BeautyAction } from "./core/sheet-beauty";
 import { borderChanges, borderRange, type BorderChoice } from "./core/sheet-borders";
 import { SelectionGrid } from "./core/sheet-selection";
 import { bindSheetKeys } from "./core/sheet-keys";
@@ -175,6 +176,37 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
     this["changed"](keys);
     this["scheduleSave"]();
     return true;
+  }
+
+  onBeautify(action: BeautyAction) {
+    if (!this.workbook || this.readOnly || !this["gridContainerEl"]) return;
+    const sheet = this.currentSheet, selection = this.selection.selectionRange;
+    const single = selection.startRow === selection.endRow && selection.startCol === selection.endCol;
+    const range = borderRange(sheet, selection, single ? "table" : "all") ?? borderRange(sheet, selection, "all");
+    if (!range) return;
+    const { top, bottom, left, right } = range;
+    if (this["tooLarge"](top, bottom, left, right) || !this.canEdit(top, left, bottom, right)) return;
+    const history = this["history"];
+    if (typeof action === "function") {
+      const keys: string[] = [];
+      for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) keys.push(`${r},${c}`);
+      history.capture(this.workbook, "cells", keys);
+      const anchors = new Map(sheet.merges?.map(m => [`${m.startRow},${m.startCol}`, m]));
+      for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) {
+        const key = `${r},${c}`, merge = anchors.get(key);
+        const cell = sheet.cells[key] ??= {};
+        cell.style = { ...cell.style, ...action(r - top, c - left, (merge?.endRow ?? r) === bottom, (merge?.endCol ?? c) === right) };
+      }
+    } else {
+      const fit = Math.floor((this["gridContainerEl"].clientWidth - 48) / (right - left + 1));
+      const [width, height] = { compact: [76, 21], medium: [104, 27], loose: [144, 36], fit: [Math.max(30, fit), 0] }[action];
+      if (height) history.capture(this.workbook);
+      else history.capture(this.workbook, "colWidths", Array.from({ length: right - left + 1 }, (_, i) => String(left + i)));
+      for (let c = left; c <= right; c++) sheet.colWidths[c] = width;
+      if (height) for (let r = top; r <= bottom; r++) sheet.rowHeights[r] = height;
+    }
+    this["renderGrid"]();
+    this["scheduleSave"]();
   }
 
   private applyBorder(choice: BorderChoice) {

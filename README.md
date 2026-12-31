@@ -51,6 +51,8 @@ Obsidian is built for Markdown, which often leaves everyday Word, Excel, PowerPo
 | **PDF** · `.pdf` | Multi-color and labeled annotations · Embed page ranges · Export annotations with backlinks to pages |
 | **CSV / TSV** · `.csv` `.tsv` | Edit in place with formula and style support · Save as original format or Save as XLSX |
 
+Click **Beautify** to apply one of ten table styles to a selection, or click a single cell to style the entire used data range. The first row becomes the header. Choose a preset or custom color, adjust spacing or fit column widths to the view. Gridlines are a view setting. Save CSV or TSV as XLSX to keep formatting.
+
 In XLSX, CSV and TSV, click a cell in a table or select a range. **Filter** (`Ctrl+Shift+L`) adds dropdowns to the first row. Search, check values or combine conditions across columns. Filters last for the current session and keep all rows in the file. **Sort** reorders records and saves the new order. Use **Custom sort** to choose headers, expand a single column to adjacent data or prioritize several columns. Undo with `Ctrl+Z`.
 
 In XLSX, CSV, and TSV files, click **ƒx** to browse all functions or common ones. Filter by category or search by name or description. Select a function to see its arguments and purpose, then press Enter or double-click to insert it.

@@ -475,6 +475,36 @@ try {
     const style = view.currentSheet.cells[key]?.style;
     return [style?.color?.toUpperCase(), style?.background?.toUpperCase()];
   }, key);
+  async function checkBeauty() {
+    await cell(0,0).click();
+    await cell(1,1).click({ modifiers: ["Shift"] });
+    const snapshot = () => page.evaluate(() => {
+      const { cells, colWidths, rowHeights } = view.currentSheet;
+      return [cells["0,0"], cells["1,1"], cells["0,2"], colWidths[0], rowHeights[0]];
+    });
+    const before = await snapshot();
+    await get(".omni-beautify").click();
+    const panel = get(".omni-beauty");
+    const tiles = panel.locator(".omni-beauty-gallery button");
+    assert.equal(await tiles.count(), 10);
+    await panel.locator("input[type=checkbox]").click();
+    assert.equal(await cell(1,1).evaluate(el => getComputedStyle(el).borderRightColor), "rgba(0, 0, 0, 0)");
+    await panel.locator("input[type=checkbox]").click();
+    await panel.locator("select").selectOption("grid");
+    assert.equal(await tiles.count(), 3);
+    await panel.locator(".omni-beauty-colors button").nth(2).click();
+    await tiles.nth(1).click();
+    const after = await snapshot();
+    assert.equal(after[0].style.background, "#C0504D");
+    assert.equal(after[0].value, before[0].value);
+    assert.equal(after[1].style.background, "#FFFFFF");
+    assert.deepEqual(after[2], before[2]);
+    await panel.locator('[title="Compact"]').click();
+    assert.deepEqual((await snapshot()).slice(3), [76,21]);
+    await panel.locator('[title="Close"]').click();
+    await page.evaluate(() => { view.onUndo(); view.onUndo(); });
+    assert.deepEqual(JSON.parse(JSON.stringify(await snapshot())), JSON.parse(JSON.stringify(before)));
+  }
   async function checkColors() {
     const text = get('.omni-color-split').first(), fill = get('.omni-color-split').last();
     const arrow = split => split.locator(':scope > button').last();
@@ -543,6 +573,16 @@ try {
     return ["Top", "Right", "Bottom", "Left"].map(side => parseInt(style?.["border" + side]) || 0);
   }, key);
   await reopen(Array.from(new Uint8Array(await fixture(plain))));
+  await checkBeauty();
+  await cell(0,0).click();
+  await get(".omni-beautify").click();
+  await get('.omni-beauty input[type="color"]').fill("#225588");
+  await get(".omni-beauty-gallery button").first().click();
+  await roundTrip();
+  assert.equal(await page.evaluate(() => view.currentSheet.cells["0,2"].style.background), "#225588");
+  assert.equal(await page.evaluate(() => view.currentSheet.cells["2,0"].value), 3);
+  await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
+  await reopen(Array.from(new Uint8Array(await fixture(plain))));
   await checkColors();
   await cell(2,2).click();
   await cell(0,0).click({modifiers:["Shift"]});
@@ -608,6 +648,7 @@ try {
     assert.equal(await page.evaluate(() => data), original + sep + "2");
     assert.equal(await wheel(-100), true);
     assert.equal(await scale.textContent(), "110%");
+    await checkBeauty();
     await checkColors();
     await border("Entire table borders");
     assert.deepEqual(await edges("0,3"), [1,1,1,1]);
