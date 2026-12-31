@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- Documented the commit message convention in `AGENTS.md` and normalized historical commit messages; no runtime behavior changed.
+
 ## 1.4.0
 
 - The spreadsheet editor grew a full formatting suite: a formatting panel with ten table styles and typography options, font and fill color split buttons with palettes and custom color pickers, border presets for the selection or whole sheet, and row header width and column header height controls.
