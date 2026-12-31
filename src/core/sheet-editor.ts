@@ -1,3 +1,4 @@
+import { colorButton } from "./sheet-colors";
 import { borderChoices, type BorderChoice } from "./sheet-borders";
 import type { SheetZoom } from "./sheet-zoom";
 import { headerIndex } from "./sheet-selection";
@@ -148,15 +149,7 @@ export class SheetToolbar extends SpreadsheetToolbar {
     }
     const colors = group();
     for (const fill of [false, true]) {
-      const title = t(fill ? "sheetFill" : "sheetText");
-      const input = colors.createEl("input", { type: "color", value: fill ? "#e6f4ea" : "#000000" });
-      input.hidden = true;
-      const button = sheetButton(colors, fill ? "paint-bucket" : "baseline", title, () => input.click());
-      if (fill) button.dataset.omniFill = "1";
-      input.onchange = () => {
-        button.style.setProperty("--omni-swatch", input.value);
-        d.onApplyStyle(fill ? { background: input.value } : { color: input.value });
-      };
+      colorButton(colors, this.host.app, fill, color => d.onApplyStyle(fill ? { background: color } : { color }));
     }
     const borders = sheetButton(colors, "", t("sheetBorder"), event => sheetMenu(event, menu => {
       for (const [choice, key, icon] of borderChoices) {

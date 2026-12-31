@@ -53,6 +53,8 @@ Obsidian is built for Markdown, which often leaves everyday Word, Excel, PowerPo
 
 In XLSX, CSV, and TSV files, click **ƒx** to browse all functions or common ones. Filter by category or search by name or description. Select a function to see its arguments and purpose, then press Enter or double-click to insert it.
 
+Click the **Text color** or **Fill color** icon to apply its underlined color to the selection. Open the arrow to choose a preset, enter a custom RGB, HSL, or HEX color, or sample the screen where supported. Save CSV or TSV as XLSX to keep formatting.
+
 ## Embed Fragments Directly in Your Notes
 
 No new syntax to memorize—just use standard Obsidian wikilinks. Embeds are read-only in **Reading view** and **Live Preview**; click the open button on the preview to edit the source file in a tab.

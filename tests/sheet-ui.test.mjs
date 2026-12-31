@@ -361,6 +361,65 @@ try {
       return Array.from(new Uint8Array(data));
     }));
   }
+  const cellColors = key => page.evaluate(key => {
+    const style = view.currentSheet.cells[key]?.style;
+    return [style?.color?.toUpperCase(), style?.background?.toUpperCase()];
+  }, key);
+  async function checkColors() {
+    const text = get('.omni-color-split').first(), fill = get('.omni-color-split').last();
+    const arrow = split => split.locator(':scope > button').last();
+    const menu = get('.omni-palette:popover-open');
+    for (const split of [text, fill]) {
+      assert.deepEqual(await split.evaluate(el => {
+        const [main, arrow] = el.querySelectorAll(':scope > button');
+        const stripe = getComputedStyle(main, '::after');
+        return [main.offsetWidth, arrow.offsetWidth, main.offsetHeight, stripe.width, stripe.height,
+          arrow.querySelector('svg').getBoundingClientRect().width];
+      }), [27, 13, 26, '18px', '2px', 8]);
+    }
+    await cell(0,1).click();
+    await cell(0,0).click({modifiers:['Shift']});
+    await fill.locator(':scope > button').first().click();
+    await text.locator(':scope > button').first().click();
+    assert.deepEqual(await cellColors('0,1'), ['#B1282D', '#218542']);
+    await arrow(fill).click();
+    assert.equal(await menu.locator('.omni-swatches button').count(), 70);
+    await arrow(fill).click();
+    assert.equal(await menu.count(), 0);
+    await arrow(fill).click();
+    await menu.locator('[title="#00B050"]').click();
+    await arrow(text).click();
+    await menu.locator('[title="Custom color"]').click();
+    const dialog = get('.omni-custom-color'), hex = dialog.locator('input[type=text]');
+    const before = await cellColors('0,0');
+    await dialog.locator('.omni-hue').click();
+    await dialog.locator('.omni-lightness').click();
+    const [r,g,b] = await dialog.locator('input[type=number]').evaluateAll(inputs => inputs.map(el => el.valueAsNumber));
+    assert.ok(r < 70 && g > 180 && b > 180);
+    await dialog.locator('button:not(.mod-cta)').click();
+    assert.deepEqual(await cellColors('0,0'), before);
+    await arrow(text).click();
+    await menu.locator('[title="Custom color"]').click();
+    await hex.fill('bad');
+    assert.ok(await dialog.locator('.mod-cta').isDisabled());
+    await hex.fill('#0C1B25');
+    assert.deepEqual(await dialog.locator('input[type=number]').evaluateAll(inputs => inputs.map(el => el.value)), ['12','27','37']);
+    await dialog.locator('select').selectOption('HSL');
+    assert.equal(await hex.inputValue(), '0C1B25');
+    await dialog.locator('.mod-cta').click();
+    for (const key of ['0,0','0,1']) assert.deepEqual(await cellColors(key), ['#0C1B25','#00B050']);
+    await cell(0,1).click();
+    await arrow(fill).click();
+    await menu.locator('[title="No fill"]').click();
+    assert.equal((await cellColors('0,1'))[1], undefined);
+    await page.evaluate(() => { window.EyeDropper = class { async open(){return {sRGBHex:'#abcdef'}} }; });
+    await arrow(text).click();
+    await menu.locator('[title="Eyedropper"]').click();
+    assert.deepEqual(await cellColors('0,1'), ['#ABCDEF',undefined]);
+    await cell(0,0).click();
+    await text.locator(':scope > button').first().click();
+    assert.deepEqual(await cellColors('0,0'), ['#ABCDEF','#00B050']);
+  }
   async function border(name) {
     const button = get('.sheet-toolbar [title="Borders"]');
     assert.equal(await button.locator('svg path').count(), 1);
@@ -374,6 +433,7 @@ try {
     return ["Top", "Right", "Bottom", "Left"].map(side => parseInt(style?.["border" + side]) || 0);
   }, key);
   await reopen(Array.from(new Uint8Array(await fixture(plain))));
+  await checkColors();
   await cell(2,2).click();
   await cell(0,0).click({modifiers:["Shift"]});
   await border("All borders");
@@ -388,6 +448,7 @@ try {
   assert.deepEqual(await edges("2,2"), [0,1,1,0]);
   await page.evaluate(() => view.onRedo());
   await roundTrip();
+  assert.deepEqual(await cellColors("0,0"), ["#ABCDEF","#00B050"]);
   assert.deepEqual(await edges("2,2"), [0,3,3,0]);
   await page.evaluate(() => { view.currentSheet.rowCount = 500; view.renderGrid(); });
   await border("Entire table borders");
@@ -437,6 +498,7 @@ try {
     assert.equal(await page.evaluate(() => data), original + sep + "2");
     assert.equal(await wheel(-100), true);
     assert.equal(await scale.textContent(), "110%");
+    await checkColors();
     await border("Entire table borders");
     assert.deepEqual(await edges("0,3"), [1,1,1,1]);
     await get('[title="Save as XLSX"]').click();
@@ -449,6 +511,7 @@ try {
       await openBook(copies.at(-1));
     });
     assert.deepEqual(await edges("0,3"), [1,1,1,1]);
+    assert.deepEqual(await cellColors("0,0"), ["#ABCDEF","#00B050"]);
     assert.deepEqual(await page.evaluate(() => [view.readOnly,view.currentSheet.cells["0,3"].formula,view.currentSheet.cells["0,3"].value]), [false,"=SUM($A$1)",2]);
     await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
   }
