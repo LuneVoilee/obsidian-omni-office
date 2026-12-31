@@ -51,6 +51,8 @@ Obsidian is built for Markdown, which often leaves everyday Word, Excel, PowerPo
 | **PDF** · `.pdf` | Multi-color and labeled annotations · Embed page ranges · Export annotations with backlinks to pages |
 | **CSV / TSV** · `.csv` `.tsv` | Edit in place with formula and style support · Save as original format or Save as XLSX |
 
+In XLSX, CSV, and TSV files, click **ƒx** to browse all functions or common ones. Filter by category or search by name or description. Select a function to see its arguments and purpose, then press Enter or double-click to insert it.
+
 ## Embed Fragments Directly in Your Notes
 
 No new syntax to memorize—just use standard Obsidian wikilinks. Embeds are read-only in **Reading view** and **Live Preview**; click the open button on the preview to edit the source file in a tab.

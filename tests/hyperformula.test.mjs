@@ -309,6 +309,19 @@ check("CSCH", "1", 1 / Math.sinh(1));
 check("ACOTH", "2", Math.atanh(0.5));
 check("VERSION", "", "HyperFormula v3.5.0");
 
+test("function picker documents every supported function and alias in both languages", async () => {
+  const { functionCatalog } = await loadSource("src/formula/catalog.ts");
+  for (const language of ["zh", "en"]) {
+    const catalog = functionCatalog(language);
+    assert.deepEqual(catalog.map(entry => entry.name), [...cases.keys()].sort());
+    assert.equal(new Set(catalog.map(entry => entry.category)).size, 14);
+    for (const entry of catalog) {
+      assert.ok(entry.description, entry.name);
+      assert.ok(entry.signature.startsWith(`${entry.name}(`));
+    }
+  }
+});
+
 test("every registered 3.5.0 function and Excel compatibility function computes through the workbook adapter", () => {
   const b = book(),
     s = b.sheets[0],

@@ -6,6 +6,7 @@ import { SpreadsheetToolbar, type SpreadsheetToolbarDelegate } from "../../vendo
 import { SpreadsheetTabs, type SpreadsheetTabsDelegate } from "../../vendor/office-suite/src/presentation/spreadsheet/spreadsheet-tabs";
 import { FONT_FAMILIES, FONT_SIZES, ToolbarBuilder } from "../../vendor/office-suite/src/presentation/common/toolbar-builder";
 import type { WorkbookData } from "../../vendor/office-suite/src/domain/spreadsheet";
+import { showFunctionPicker } from "../formula/picker";
 import { t } from "../i18n";
 import { showAppearanceMenu, type AppearanceMenuHost } from "./appearance";
 import { sheetButton, sheetMenu } from "./sheet-ui";
@@ -78,7 +79,7 @@ function fitGroups(bar: HTMLElement, groups: HTMLElement[], status: HTMLElement,
 export class SheetToolbar extends SpreadsheetToolbar {
   private observer?: ResizeObserver;
   private status?: HTMLElement;
-  constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost,
+  constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost & { app: App },
     private readonly applyBorder: (choice: BorderChoice) => void) { super(); }
 
   dispose() {
@@ -175,11 +176,12 @@ export class SheetToolbar extends SpreadsheetToolbar {
       }
     }));
     sheetButton(tools, "table-2", t("sheetStructure"), e => sheetMenu(e, menu => structure(menu, d)));
-    sheetButton(tools, "", t("sheetFunctions"), e => sheetMenu(e, menu => {
-      for (const fn of ["SUM", "AVERAGE", "COUNT", "MAX", "MIN", "IF", "CONCAT", "ROUND"]) {
-        menu.addItem(i => i.setTitle(fn).onClick(() => d.onInsertFunction(fn)));
-      }
-    })).classList.add("omni-quick-functions");
+    const fx = sheetButton(tools, "", t("sheetFunctions"), () => {
+      if (tools.parentElement?.matches(":popover-open")) tools.parentElement.hidePopover();
+      showFunctionPicker(this.host.app, name => { if (fx.isConnected) d.onInsertFunction(name); });
+    });
+    fx.classList.add("omni-quick-functions");
+    fx.setAttribute("aria-haspopup", "dialog");
     this.observer = fitGroups(bar, groups, status, actions);
   }
 }

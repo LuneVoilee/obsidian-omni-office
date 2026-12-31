@@ -1397,3 +1397,41 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
 .sheet-grid-container .omni-row-guide { border-block: 1px dashed var(--omni-accent); }
 .sheet-grid-container:has(.omni-col-guide) * { cursor: col-resize; }
 .sheet-grid-container:has(.omni-row-guide) * { cursor: row-resize; }
+
+/* Insert function dialog */
+.modal:has(.omni-fx) { width: min(560px, 94vw); }
+.omni-fx {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: var(--font-ui-small);
+}
+.omni-fx label { display: grid; gap: 5px; }
+.omni-fx :is(input[type="search"], select) { width: 100%; height: 34px; }
+.omni-fx-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--background-modifier-border); }
+.omni-fx-tabs button, .omni-fx-list button {
+  color: var(--text-normal);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  height: 32px;
+}
+.omni-fx-tabs button { border-radius: 0; padding-inline: 3px; }
+.omni-fx-tabs button[aria-pressed="true"] { color: var(--text-accent); box-shadow: inset 0 -2px var(--interactive-accent); }
+.omni-fx-list {
+  height: clamp(110px, 29vh, 270px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+}
+.omni-fx-list button { display: flex; justify-content: space-between; width: 100%; padding-inline: 10px; }
+.omni-fx-list button:hover { background: var(--background-modifier-hover); }
+.omni-fx-list button[aria-pressed="true"] { background: var(--text-selection); box-shadow: inset 3px 0 var(--interactive-accent); }
+.omni-fx-list button span:last-child { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.omni-fx-empty { text-align: center; padding: 24px 8px; color: var(--text-muted); }
+.omni-fx-detail { min-height: 4.5em; line-height: 1.5; overflow-wrap: anywhere; }
+.omni-fx-detail strong { font-family: var(--font-monospace); }
+.omni-fx-detail div { margin-top: 4px; color: var(--text-muted); }
+.omni-fx .modal-button-container { margin-top: 0; }
