@@ -55,7 +55,7 @@ Click **Beautify** to apply one of ten table styles to a selection, or click a s
 
 In XLSX, CSV and TSV, click a cell in a table or select a range. **Filter** (`Ctrl+Shift+L`) adds dropdowns to the first row. Search, check values or combine conditions across columns. Filters last for the current session and keep all rows in the file. **Sort** reorders records and saves the new order. Use **Custom sort** to choose headers, expand a single column to adjacent data or prioritize several columns. Undo with `Ctrl+Z`.
 
-In XLSX, CSV, and TSV files, click **ƒx** to browse all functions or common ones. Filter by category or search by name or description. Select a function to see its arguments and purpose, then press Enter or double-click to insert it.
+In XLSX, CSV, and TSV files, click **ƒx** to open Common functions. Search by name or description across the library, or choose a category on the left. Use ↑ and ↓ to preview arguments at the bottom, then press Enter or double-click to insert.
 
 Click the **Text color** or **Fill color** icon to apply its underlined color to the selection. Open the arrow to choose a preset, enter a custom RGB, HSL, or HEX color, or sample the screen where supported. Save CSV or TSV as XLSX to keep formatting.
 

@@ -1,11 +1,9 @@
-import { Modal, type App } from "obsidian";
+import { Modal, setIcon, type App } from "obsidian";
 import { getCurrentLanguage, t } from "../i18n";
 import { functionCatalog, type FunctionEntry } from "./catalog";
 
-const common = new Set([
-  "SUM", "AVERAGE", "COUNT", "MAX", "MIN", "IF", "CONCAT", "ROUND", "SUMIF", "SUMIFS",
-  "COUNTIF", "COUNTIFS", "IFERROR", "VLOOKUP", "XLOOKUP", "INDEX", "MATCH", "TODAY", "TEXTJOIN",
-]);
+const commonNames = ["SUMIF", "MAX", "COUNT", "IF", "AVERAGE", "SUM", "TODAY"];
+let pickerId = 0;
 
 export function showFunctionPicker(app: App, insert: (name: string) => void) {
   const modal = new Modal(app);
@@ -13,31 +11,50 @@ export function showFunctionPicker(app: App, insert: (name: string) => void) {
   const body = modal.contentEl;
   body.classList.add("omni-fx");
   const catalog = functionCatalog(getCurrentLanguage());
-  const tabs = body.createDiv({ cls: "omni-fx-tabs" });
-  const all = tabs.createEl("button", { text: t("fxAll") });
-  const frequent = tabs.createEl("button", { text: t("fxCommon") });
-  const search = body.createEl("label", { text: t("fxSearch") }).createEl("input", {
+  const byName = new Map(catalog.map(entry => [entry.name, entry]));
+  const common = t("fxCommon"), all = t("fxAll");
+  const groups = new Map<string, FunctionEntry[]>([
+    [common, commonNames.flatMap(name => byName.get(name) ?? [])], [all, catalog],
+  ]);
+  for (const entry of catalog) {
+    if (!groups.has(entry.category)) groups.set(entry.category, []);
+    groups.get(entry.category)?.push(entry);
+  }
+
+  const id = `omni-fx-${++pickerId}`;
+  const field = body.createEl("label", { cls: "omni-fx-field" });
+  setIcon(field.createSpan(), "search");
+  field.createSpan({ cls: "omni-fx-hidden", text: t("fxSearch") });
+  const search = field.createEl("input", {
     type: "search", placeholder: t("fxPlaceholder"), attr: { autocomplete: "off" },
   });
-  const category = body.createEl("label", { text: t("fxCategory") }).createEl("select", { cls: "dropdown" });
-  const heading = body.createDiv();
-  const list = body.createDiv({ cls: "omni-fx-list", attr: { role: "group", "aria-label": t("fxSelect") } });
-  const detail = body.createDiv({ cls: "omni-fx-detail", attr: { "aria-live": "polite" } });
-  const signature = detail.createEl("strong");
-  const description = detail.createDiv();
-  const actions = body.createDiv({ cls: "modal-button-container" });
+  const panel = body.createDiv({ cls: "omni-fx-panel" });
+  const categories = panel.createDiv({ cls: "omni-fx-categories" });
+  const results = panel.createDiv({ cls: "omni-fx-results" });
+  categories.createDiv({ text: t("fxCategory"), cls: "omni-fx-heading", attr: { id: `${id}-category` } });
+  const heading = results.createDiv({ cls: "omni-fx-heading", attr: { id: `${id}-heading` } });
+  // Refer to visible headings so Obsidian does not turn aria-label into a hover tooltip.
+  const nav = categories.createDiv({ attr: { role: "listbox", "aria-labelledby": `${id}-category` } });
+  const list = results.createDiv({ cls: "omni-fx-list", attr: { role: "listbox", "aria-labelledby": `${id}-heading` } });
+  const footer = body.createDiv({ cls: "omni-fx-footer" });
+  const description = footer.createDiv({ attr: { "aria-live": "polite" } });
+  const actions = footer.createDiv({ cls: "modal-button-container" });
   const confirm = actions.createEl("button", { text: t("fxConfirm"), cls: "mod-cta" });
   actions.createEl("button", { text: t("hfCancel") }).onclick = () => modal.close();
+  const signature = body.createDiv({ cls: "omni-fx-signature", attr: { "aria-live": "polite" } });
 
-  let commonOnly = false;
+  let category = common;
   let selected: FunctionEntry | undefined;
-  let active: HTMLButtonElement | undefined;
-  function choose(button: HTMLButtonElement, entry: FunctionEntry) {
-    active?.setAttribute("aria-pressed", "false");
-    if (active) active.tabIndex = -1;
-    active = button;
-    active.tabIndex = 0;
-    active.setAttribute("aria-pressed", "true");
+  let active: HTMLElement | undefined;
+  const links = new Map<string, HTMLElement>();
+  function mark(row: HTMLElement, on: boolean) {
+    row.setAttribute("aria-selected", String(on));
+    row.tabIndex = on ? 0 : -1;
+  }
+  function choose(row: HTMLElement, entry: FunctionEntry) {
+    if (active) mark(active, false);
+    active = row;
+    mark(row, true);
     selected = entry;
     signature.setText(entry.signature);
     description.setText(entry.description);
@@ -48,11 +65,11 @@ export function showFunctionPicker(app: App, insert: (name: string) => void) {
     insert(selected.name);
   }
   function refresh() {
-    all.setAttribute("aria-pressed", String(!commonOnly));
-    frequent.setAttribute("aria-pressed", String(commonOnly));
     const query = search.value.trim().toLowerCase();
-    const matches = catalog.filter(entry => (!commonOnly || common.has(entry.name)) &&
-      (category.selectedIndex === 0 || category.value === entry.category) && entry.keywords.includes(query));
+    // Search the full catalog from the landing category. Clearing restores its curated order.
+    const scope = query && category === common ? all : category;
+    for (const [name, link] of links) mark(link, name === scope);
+    const matches = (groups.get(scope) ?? []).filter(entry => entry.keywords.includes(query));
     const rank = (entry: FunctionEntry) => {
       const name = entry.name.toLowerCase();
       return name === query ? 0 : name.startsWith(query) ? 1 : name.includes(query) ? 2 : 3;
@@ -67,48 +84,48 @@ export function showFunctionPicker(app: App, insert: (name: string) => void) {
     description.empty();
     if (!matches.length) list.createDiv({ cls: "omni-fx-empty", text: t("fxEmpty") });
     for (const entry of matches) {
-      const button = list.createEl("button", { attr: { "aria-pressed": "false" } });
-      button.createSpan({ text: entry.name });
-      button.createSpan({ text: entry.category });
-      button.tabIndex = -1;
-      button.onclick = () => choose(button, entry);
-      button.ondblclick = accept;
-      if (!active) choose(button, entry);
+      const row = list.createDiv({ attr: { role: "option" } });
+      row.createSpan({ text: entry.name });
+      if (scope === common || scope === all) row.createSpan({ text: entry.category });
+      mark(row, false);
+      row.onclick = () => choose(row, entry);
+      row.ondblclick = accept;
+      if (!active) choose(row, entry);
     }
   }
-  function switchTab(value: boolean) {
-    commonOnly = value;
-    category.empty();
-    category.createEl("option", { text: t("fxAny"), value: "" });
-    const entries = commonOnly ? catalog.filter(entry => common.has(entry.name)) : catalog;
-    for (const name of new Set(entries.map(entry => entry.category))) {
-      category.createEl("option", { text: name, value: name });
-    }
-    search.value = "";
-    refresh();
-    if (body.isConnected) search.focus();
+  for (const name of groups.keys()) {
+    const link = nav.createDiv({ text: name, attr: { role: "option" } });
+    links.set(name, link);
+    link.onclick = event => {
+      category = name;
+      if (name === common) search.value = "";
+      refresh();
+      if (event.detail) active?.focus({ preventScroll: true });
+    };
   }
-  all.onclick = () => switchTab(false);
-  frequent.onclick = () => switchTab(true);
-  category.onchange = search.oninput = refresh;
+  search.oninput = refresh;
   confirm.onclick = accept;
-  search.onkeydown = list.onkeydown = event => {
-    if (event.isComposing || !active) return;
-    if (event.key === "Enter") {
+  nav.onkeydown = search.onkeydown = list.onkeydown = event => {
+    if (event.isComposing) return;
+    const inNav = event.currentTarget === nav;
+    const current = inNav ? nav.querySelector<HTMLElement>('[aria-selected="true"]') : active;
+    if (!current) return;
+    if (event.key === "Enter" || (event.key === " " && event.target !== search)) {
       event.preventDefault();
-      accept();
+      if (inNav) active?.focus();
+      else accept();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const next = event.key === "ArrowDown" ? active.nextElementSibling : active.previousElementSibling;
+      const next = event.key === "ArrowDown" ? current.nextElementSibling : current.previousElementSibling;
       if (next) {
-        const button = next as HTMLButtonElement;
-        button.click();
-        button.scrollIntoView({ block: "nearest" });
-        if (event.target !== search) button.focus();
+        const row = next as HTMLElement;
+        row.click();
+        row.scrollIntoView({ block: "nearest" });
+        if (event.target !== search) row.focus();
       }
     }
   };
-  switchTab(false);
+  refresh();
   modal.open();
   search.focus();
   return modal;
