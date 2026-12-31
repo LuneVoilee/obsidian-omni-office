@@ -1,10 +1,10 @@
 import { joinCellBorder } from "../../core/sheet-borders";
-import { MarkdownRenderChild, type Menu } from "obsidian";
+import { MarkdownRenderChild, setIcon, type Menu } from "obsidian";
 import type { EmbedSettings } from "../../settings";
 import { colToLetter } from "../../core/sheet-columns";
 import { showAppearanceMenu } from "../../core/appearance";
 import { embedDirectory, mountGridChrome, sheetButton, sheetMenu } from "../../core/sheet-ui";
-import { openFileExternally } from "../../core/util";
+import { iconNameForExt, openFileExternally } from "../../core/util";
 import {
   cellKey,
   parseCSV,
@@ -323,8 +323,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
 
   let activeIndex = findSheet(workbook, fragmentSheetName(ctx.fragment)).index;
 
-  let showAxes = false;
-  let showName = false;
+  let showSource = false;
   const capsule = ctx.root.createDiv({ cls: "omni-sheet-capsule" });
   const stage = ctx.stage;
   const view = { mode: ctx.plugin.settings.embeds.tableFitMode ?? "fit", expanded: false };
@@ -347,7 +346,11 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
     });
     stage.replaceChildren();
     capsule.replaceChildren();
-    const { axes } = mountGridChrome({ mode: "embed", showAxes });
+    const identity = capsule.createSpan({ cls: "omni-sheet-file" });
+    identity.title = ctx.file.path;
+    setIcon(identity.createSpan(), iconNameForExt(ctx.file.extension));
+    identity.createSpan({ text: ctx.file.name });
+    const { axes } = mountGridChrome({ mode: "embed", showAxes: false });
     const sheet = book.sheets[activeIndex] ?? book.sheets[0];
     if (!sheet) {
       ctx.stage.appendChild(createNote(t("embedSheetNoData")));
@@ -380,17 +383,15 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       ? { ...ctx.fragment, sheet: sheet.name }
       : { type: "sheet", name: sheet.name, raw: sheet.name };
     const open = (event?: MouseEvent) => {
-      const destination = sheetOpenDestination(ctx.plugin.settings.embeds.openMode ?? "tab", event);
+      const destination = sheetOpenDestination(event ? "tab" : ctx.plugin.settings.embeds.openMode ?? "tab", event);
       void openOfficeFile(ctx.plugin, ctx.file, target, destination);
     };
     let currentMenu: Menu | undefined;
     const trackMenu = (menu: Menu) => {
       currentMenu = menu;
-      capsule.classList.add("is-open");
       menu.onHide(() => {
         if (menu !== currentMenu) return;
         currentMenu = undefined;
-        capsule.classList.remove("is-open");
       });
     };
     life.register(() => currentMenu?.hide());
@@ -403,7 +404,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
         stage.scrollTo(0, 0);
       }, trackMenu);
     }
-    const openButton = sheetButton(capsule, "arrow-up-right", t("sheetEmbedOpen"), open);
+    const openButton = sheetButton(capsule, "file-output", t("embedOpenInTab"), open);
     openButton.classList.add("omni-sheet-open");
     life.registerDomEvent(openButton, "mousedown", event => {
       if (event.button === 1) event.preventDefault();
@@ -414,6 +415,10 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
       event.stopPropagation();
       open(event);
     });
+    sheetButton(capsule, "external-link", t("embedOpenExternally"), () => openFileExternally(ctx.plugin.app, ctx.file));
+    if (ctx.editLink) {
+      sheetButton(capsule, "lucide-code-2", t("sheetEditBlock"), ctx.editLink).classList.add("omni-sheet-edit");
+    }
     sheetButton(capsule, "more-horizontal", t("sheetMore"), event => sheetMenu(event, menu => {
       trackMenu(menu);
       for (const option of ["fit", "original"] as const) {
@@ -421,17 +426,13 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
           .setChecked(view.mode === option).onClick(() => { view.mode = option; resize?.(); }));
       }
       menu.addSeparator();
-      menu.addItem(item => item.setTitle(t("embedOpenExternally")).setIcon("external-link")
-        .onClick(() => openFileExternally(ctx.plugin.app, ctx.file)));
       menu.addItem(item => item.setTitle(t("appearanceMenuButton")).setIcon("palette")
         .onClick(() => showAppearanceMenu({ host: ctx.plugin, surface: "embed", event })));
-      menu.addItem(item => item.setTitle(t("sheetSource")).setChecked(showName)
-        .onClick(() => { showName = !showName; renderInto(); }));
-      menu.addItem(item => item.setTitle(t("sheetAxes")).setChecked(showAxes)
-        .onClick(() => { showAxes = !showAxes; renderInto(); }));
+      menu.addItem(item => item.setTitle(t("sheetSource")).setChecked(showSource)
+        .onClick(() => { showSource = !showSource; renderInto(); }));
     }));
-    if (showName) {
-      const source = createNote([ctx.file.name, ctx.fragment?.raw].filter(Boolean).join(" · "));
+    if (showSource) {
+      const source = createNote([ctx.file.path, ctx.fragment?.raw].filter(Boolean).join(" · "));
       source.classList.add("omni-sheet-source");
       stage.appendChild(source);
     }
@@ -579,8 +580,6 @@ export function sheetOpenDestination(mode: EmbedSettings["openMode"], event?: Mo
 function bindTableGestures(life: MarkdownRenderChild, table: HTMLTableElement, open: () => void): void {
   let start: { x: number; y: number } | undefined;
   let dragged = false;
-  // Keep the native text selection and the surrounding Live Preview block intact.
-  life.registerDomEvent(table, "click", event => event.stopPropagation());
   life.registerDomEvent(table, "mousedown", event => {
     if (event.button !== 0) return;
     // The second press selects a word natively. Check for an existing selection
@@ -612,6 +611,10 @@ function bindSheetLayout(
   const { stage } = ctx;
   const toggle = ctx.root.createEl("button", { cls: "omni-sheet-fold", type: "button" });
   toggle.hidden = true;
+  const arrow = toggle.createSpan();
+  setIcon(arrow, "chevron-down");
+  const label = toggle.createSpan();
+  toggle.createSpan({ cls: "omni-sheet-count", text: t("sheetRowCount", rows) });
   life.register(() => {
     toggle.remove();
     ctx.root.classList.remove("omni-more-rows");
@@ -640,7 +643,7 @@ function bindSheetLayout(
     toggle.hidden = !foldable;
     if (foldable) {
       toggle.setAttribute("aria-expanded", String(view.expanded));
-      toggle.textContent = view.expanded ? t("sheetCollapse") : t("sheetExpand", rows);
+      label.textContent = view.expanded ? t("sheetCollapse") : t("sheetExpand");
     }
   };
   life.registerDomEvent(toggle, "click", event => {

@@ -38,6 +38,7 @@ export class Modal{constructor(){this.root=document.createElement('dialog');this
 const source = await build({
   stdin: {
     contents: `import { OmniSpreadsheetView } from './src/views';
+      import { captureLiveEdit, guardFrameClick } from "./src/embed/live-edit";
       import { renderSheetEmbed } from './src/embed/renderers/sheet';
       import { applyTabAppearance,applyEmbedAppearance } from './src/core/appearance';
       window.messages=[];
@@ -49,8 +50,19 @@ const source = await build({
         const wrap=document.body.createDiv({cls:container});
         wrap.style.cssText='width:900px;padding-top:0;overflow:hidden';
         wrap.createDiv({cls:'preceding-text',text:'记录在工作室全局存档中，按积木独立累计（每次包含该积木的游戏完成发售即推进熟练度）：'});
+        if(container==="cm-embed-block") {
+          const edit=wrap.createDiv('embed-actions').createDiv('edit-block-button');
+          edit.onclick=()=>window.edited=true;
+        }
         const block=wrap.createDiv({cls:'internal-embed'});
         block.style.overflow='hidden';
+        block.tabIndex=-1;
+        window.widgetClicks=0;
+        block.addEventListener('click',()=>{if(document.activeElement===block)window.widgetClicks++});
+        block.addEventListener('click',guardFrameClick,true);
+        if(container==='cm-content native')block.createDiv('embed-actions').createDiv('edit-block-button').onclick=()=>window.nativeEdited=true;
+        const editLink=captureLiveEdit(block);
+        block.replaceChildren();
         const root=block.createDiv({cls:'omni-embed'});
         Object.assign(root.style,{width,height});
         root.dataset.omniEmbedKind='sheet';applyEmbedAppearance(root,host.settings);
@@ -61,7 +73,7 @@ const source = await build({
         window.closePreview=()=>{cleanups.reverse().forEach(fn=>fn());wrap.remove()};
         const plugin={settings:host.settings,app:{workspace,vault:{read:async()=>text,readBinary:async()=>new Uint8Array(source).buffer}}};
         window.previewSettings=plugin.settings.embeds;
-        await renderSheetEmbed({root,stage:root.createDiv({cls:'omni-embed-stage'}),file:{extension,path:'data.'+extension},plugin,
+        await renderSheetEmbed({root,editLink,stage:root.createDiv({cls:'omni-embed-stage'}),file:{extension,name:'data.'+extension,path:'data.'+extension},plugin,
           isStale:()=>!root.isConnected,registerDispose:fn=>cleanups.push(fn)});
       };
       window.openBook=async (bytes,extension="xlsx")=>{
@@ -358,7 +370,7 @@ try {
   }), ["rgb(17, 34, 51)","rgb(255, 255, 255)","text"]);
   const capsule=get(".omni-embed > .omni-sheet-capsule");
   assert.equal(await get(".omni-embed th, .omni-embed .sheet-toolbar, .omni-embed .sheet-formula-bar").count(),0);
-  assert.deepEqual(await capsule.evaluate(el => {const c=getComputedStyle(el);return [c.position,el.getBoundingClientRect().bottom<=el.parentElement.querySelector(".omni-embed-stage").getBoundingClientRect().top-4,c.right,c.opacity]}),["absolute",true,"0px","0"]);
+  assert.deepEqual(await capsule.evaluate(el => {const c=getComputedStyle(el);return [c.position,el.getBoundingClientRect().bottom<=el.parentElement.querySelector(".omni-embed-stage").getBoundingClientRect().top-2,c.right,c.opacity]}),["absolute",true,"0px","1"]);
   await page.addStyleTag({ content: `.internal-embed button, .omni-embed button[type=button] {
     border: 1px solid gray; box-shadow: 0 0 2px black; background: white;
   }` });
@@ -366,7 +378,7 @@ try {
     const css = getComputedStyle(node);
     return css.boxShadow === "none" && css.borderWidth === "0px" && css.backgroundColor === "rgba(0, 0, 0, 0)";
   })));
-  assert.equal(await capsule.locator(".omni-sheet-open").getAttribute("data-icon"), "arrow-up-right");
+  assert.equal(await capsule.locator(".omni-sheet-open").getAttribute("data-icon"), "file-output");
   await get(".omni-sheet-directory").focus();
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".omni-sheet-capsule")).opacity==="1");
   await get(".omni-sheet-directory").click();
@@ -374,8 +386,8 @@ try {
   assert.equal(await get(".omni-sheet-directory").textContent(), "Tax Table");
   await get(".omni-embed").hover();
   await get('.omni-sheet-capsule [title="More actions"]').click();
-  await choose("Show row");
-  assert.ok(await get(".omni-embed th").count()>0);
+  assert.equal(await page.evaluate(() => items.some(i => /Show row|default app/.test(i.title))), false);
+  assert.equal(await capsule.locator(".omni-sheet-file").textContent(), "test.xlsx");
   await checkStyledFrame();
   // Check the virtual grid at a nonzero origin. The logical point under the pointer stays fixed.
   await page.evaluate(() => {
@@ -948,6 +960,15 @@ async function checkPreviews(page) {
   const table = stage.locator("table");
   const fold = page.locator(".omni-sheet-fold");
   const capsule = page.locator(".omni-sheet-capsule");
+  for (const container of ["cm-content", "cm-content native"]) {
+    await page.evaluate(name => preview(name, "csv", "400px", ""), container);
+    await page.locator(".internal-embed").evaluate(el => { el.focus(); el.click(); });
+    assert.equal(await page.evaluate(() => widgetClicks), 0);
+    await capsule.locator(".omni-sheet-edit").click();
+    if (container === "cm-content") assert.equal(await page.evaluate(() => widgetClicks), 1);
+    else assert.ok(await page.evaluate(() => nativeEdited));
+    await page.evaluate(() => closePreview());
+  }
   for (const [container, extension] of [["markdown-preview-view", "csv"], ["cm-embed-block", "tsv"]]) {
     await page.evaluate(args => preview(...args), [container, extension, "50%", ""]);
     assert.deepEqual(await stage.evaluate(el => {
@@ -961,14 +982,22 @@ async function checkPreviews(page) {
     const bar = await capsule.boundingBox();
     const host = await page.locator(".internal-embed").boundingBox();
     const preceding = await page.locator(".preceding-text").boundingBox();
-    assert.ok(bar.y >= host.y && bar.y + bar.height <= rect.y - 4);
-    if (container === "cm-embed-block") assert.ok(bar.x + bar.width <= rect.x + rect.width - 36);
+    assert.ok(bar.y >= host.y && bar.y + bar.height <= rect.y - 2);
+    assert.equal(rect.y - host.y, 28);
+    const live = container === "cm-embed-block";
+    assert.deepEqual(await capsule.locator("button").evaluateAll(nodes => nodes.map(n => n.dataset.icon)),
+      ["file-output", "external-link", ...(live ? ["lucide-code-2"] : []), "more-horizontal"]);
+    if (live) {
+      assert.equal(await page.locator(".edit-block-button").isVisible(), false);
+      await capsule.locator(".omni-sheet-edit").click();
+      assert.ok(await page.evaluate(() => window.edited));
+    }
     await page.mouse.move(bar.x + 20, rect.y + 10);
     await page.mouse.move(bar.x + 20, rect.y - 2);
     await page.waitForTimeout(250);
     assert.equal(await capsule.evaluate(el => getComputedStyle(el).opacity), "1");
     const visible = await capsule.boundingBox();
-    assert.ok(visible.y >= preceding.y + preceding.height + 4, "toolbar must clear preceding text");
+    assert.ok(visible.y >= preceding.y + preceding.height, "toolbar must clear preceding text");
     assert.deepEqual(await stage.boundingBox(), rect, "hover must not shift the sheet");
     assert.ok(await capsule.evaluate(el => {
       const box = el.getBoundingClientRect();
@@ -981,9 +1010,9 @@ async function checkPreviews(page) {
     await page.locator(`.${container}`).evaluate(el => el.style.width = "500px");
     await page.waitForFunction(() => document.querySelector("table").style.transform === "scale(0.7)");
     assert.ok(await stage.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === "auto"));
-    assert.equal(await fold.textContent(), "Show all 40 rows");
+    assert.deepEqual(await fold.locator("span").allTextContents(), ["", "Show all", "40 rows"]);
     await fold.click();
-    assert.equal(await fold.textContent(), "Collapse");
+    assert.equal(await fold.getAttribute("aria-expanded"), "true");
     assert.ok(await stage.evaluate(el => el.scrollHeight === el.clientHeight));
     await fold.click();
     const cell = table.locator("td").first();
@@ -1000,10 +1029,11 @@ async function checkPreviews(page) {
     await open.click({ modifiers: ["Control"] });
     await page.evaluate(() => previewSettings.openMode = "current");
     await open.click();
+    await cell.dblclick();
     await open.click({ button: "middle" });
     await open.click({ modifiers: ["Control", "Alt"] });
     assert.deepEqual(await page.evaluate(() => destinations), [
-      ["tab", "sheet"], ["split", "vertical", "sheet"], [false, "sheet"], ["tab", "sheet"], ["split", "vertical", "sheet"],
+      ["tab", "sheet"], ["split", "vertical", "sheet"], ["tab", "sheet"], [false, "sheet"], ["tab", "sheet"], ["split", "vertical", "sheet"],
     ]);
     await page.evaluate(() => { previewSettings.openMode = "tab"; closePreview(); });
     await page.evaluate(args => preview(...args), [container, extension, "480px", "240px"]);

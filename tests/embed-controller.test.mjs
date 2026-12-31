@@ -117,7 +117,7 @@ test("controller claims an Office embed lazily and renders a read-only tsv table
   assert.equal(table.querySelector("th"), null);
   assert.equal(root.querySelector(".omni-embed-sheet-tabs"), null);
   assert.equal(root.querySelector(".omni-sheet-capsule").parentNode, root);
-  assert.equal(root.querySelectorAll(".omni-sheet-button").length, 2);
+  assert.equal(root.querySelectorAll(".omni-sheet-button").length, 3);
   assert.equal(root.querySelector(".sheet-toolbar"), null);
   assert.equal(root.querySelector(".sheet-formula-bar"), null);
   assert.equal(table.classList.contains("omni-table"), true);
@@ -128,6 +128,34 @@ test("controller claims an Office embed lazily and renders a read-only tsv table
   assert.equal(root.querySelector(".omni-embed-loading"), null);
 
   controller.dispose();
+});
+
+test("card background and frame clicks stay local until the embed is released", async () => {
+  const dom = installFakeDom();
+  const { plugin } = makePlugin([makeFile("data.tsv")]);
+  const span = makeSpan("data.tsv");
+  dom.body.appendChild(span);
+  const controller = new EmbedController(plugin);
+  controller.register();
+  const root = span.querySelector(".omni-embed");
+  const stage = root.querySelector(".omni-embed-stage");
+  const stopped = [];
+  const click = target => ({
+    target,
+    stopPropagation: () => stopped.push(target),
+    stopImmediatePropagation: () => stopped.push(target),
+  });
+  span.dispatch("click", click(span));
+  root.dispatch("click", click(root));
+  dom.IntersectionObserver.intersectAll();
+  await flush();
+  span.dispatch("click", click(root.querySelector("button")));
+  root.dispatch("click", click(stage));
+  assert.deepEqual(stopped, [span, root, stage]);
+  controller.dispose();
+  span.dispatch("click", click(span));
+  root.dispatch("click", click(root));
+  assert.equal(stopped.length, 3);
 });
 
 test("degraded embeds render an info card (disabled format / oversized file) without rendering", async () => {

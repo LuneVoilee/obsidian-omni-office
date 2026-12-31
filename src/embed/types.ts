@@ -7,6 +7,7 @@ export interface EmbedRenderContext {
   file: TFile;
   kind: OmniFragmentKind;
   fragment?: ParsedFragment;
+  editLink?: () => void;
   /** Container inside the embed frame where the renderer writes its DOM. */
   stage: HTMLElement;
   /** True once the record was disposed or superseded by a newer render. */

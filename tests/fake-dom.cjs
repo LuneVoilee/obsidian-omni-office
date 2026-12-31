@@ -267,7 +267,7 @@ class FakeElement {
 
   dispatch(type, event) {
     const ev = { type, preventDefault() {}, stopPropagation() {}, target: this, ...event };
-    for (const listener of [...(this._listeners.get(type) ?? [])]) listener(ev);
+    for (const listener of [...(this._listeners.get(type) ?? [])]) listener.call(this, ev);
     return ev;
   }
 
