@@ -300,7 +300,7 @@ try {
   assert.equal(await get(".omni-sheet-more").isVisible(), false);
   await editor.evaluate(el => el.style.width="280px");
   await get(".omni-sheet-more").click();
-  assert.ok(await get('.omni-sheet-overflow [title="Rows and columns"]').isVisible());
+  assert.ok(await get('.omni-sheet-overflow [title="Beautify"]').isVisible());
   assert.ok(await get(".sheet-toolbar").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.keyboard.press("Escape");
   await get(".sheet-tab-bar [title=Sheets]").click();
@@ -387,7 +387,36 @@ try {
         await openBook(text,ext);
       },[ext,records.map(row => row.join(sep)).join("\n")]);
     }
+    const titles = await get(".sheet-toolbar > .omni-sheet-group").evaluateAll(groups =>
+      groups.flatMap(group => Array.from(group.querySelectorAll(":scope > button, :scope > select, :scope > .omni-color-split > button"),
+        control => control.title.split(" (")[0])));
+    assert.deepEqual(titles, ["Undo", "Redo", ...(ext === "xlsx" ? [] : ["Save as XLSX"]),
+      "Font", "Font size", "Bold", "Italic", "Underline", "Strikethrough",
+      "Text color", "Choose Text color", "Fill color", "Choose Fill color", "Borders", "Alignment",
+      "Currency", "Percent", "Increase decimal places", "Decrease decimal places", "Insert function", "Filter", "Sort", "Beautify"]);
     if (ext !== "csv") await page.evaluate(() => { view.currentSheet.rowCount = 600; view.renderGrid(); });
+    const sizes = await page.evaluate(() => {
+      const grid = view.gridContainerEl;
+      const measure = () => {
+        const corner = grid.querySelector('.sheet-corner-header');
+        const canvas = grid.querySelector('.sheet-virtual-canvas');
+        return [corner.offsetWidth, corner.offsetHeight, grid.querySelector('.sheet-row-header').offsetWidth,
+          grid.querySelector('.sheet-col-header').offsetHeight, grid.querySelector('td').offsetWidth,
+          grid.querySelector('table').offsetWidth, canvas?.offsetWidth, canvas?.offsetHeight];
+      };
+      const before = measure();
+      Object.assign(view.host.settings.appearance, {rowHeaderWidth: 52, columnHeaderHeight: 32});
+      view.applyHostAppearance();
+      const after = measure();
+      Object.assign(view.host.settings.appearance, {rowHeaderWidth: 36, columnHeaderHeight: 24});
+      view.applyHostAppearance();
+      return [before, after, measure()];
+    });
+    const [before, after, restored] = sizes;
+    assert.deepEqual(before.slice(0,4), [36,24,36,24]);
+    assert.deepEqual(after.slice(0,6), [52,32,52,32,before[4],before[5]+16]);
+    if (before[6]) assert.deepEqual(after.slice(6), [before[6]+16,before[7]+8]);
+    assert.deepEqual(restored,before);
     await cell(2,1).click();
     await get(".omni-filter-toggle").click();
     assert.equal(await page.evaluate(() => view.grid.activeCell.col),1);
@@ -589,6 +618,15 @@ try {
     const arrow = split => split.locator(':scope > button').last();
     const menu = get('.omni-palette:popover-open');
     for (const split of [text, fill]) {
+      await split.hover();
+      assert.ok(await split.evaluate(el => {
+        const normal = getComputedStyle(el.closest('.omni-sheet-group').querySelector('button')).color;
+        return [el, ...el.querySelectorAll(':scope > button')].every(node => {
+          const style = getComputedStyle(node);
+          return style.boxShadow === 'none' && style.borderWidth === '0px' &&
+            (node === el || (style.color === normal && getComputedStyle(node, '::before').content === 'none'));
+        });
+      }));
       assert.deepEqual(await split.evaluate(el => {
         const [main, arrow] = el.querySelectorAll(':scope > button');
         const stripe = getComputedStyle(main, '::after');

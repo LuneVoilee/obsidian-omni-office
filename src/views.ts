@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from "./settings";
 import { DataTools } from "./core/sheet-data-ui";
 import { sortedCells, type Area, type Level } from "./core/sheet-data";
 import { Notice } from "obsidian";
@@ -198,7 +199,7 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
         cell.style = { ...cell.style, ...action(r - top, c - left, (merge?.endRow ?? r) === bottom, (merge?.endCol ?? c) === right) };
       }
     } else {
-      const fit = Math.floor((this["gridContainerEl"].clientWidth - 48) / (right - left + 1));
+      const fit = Math.floor((this["gridContainerEl"].clientWidth - this.selection.rowHeaderWidth - 3) / (right - left + 1));
       const [width, height] = { compact: [76, 21], medium: [104, 27], loose: [144, 36], fit: [Math.max(30, fit), 0] }[action];
       if (height) history.capture(this.workbook);
       else history.capture(this.workbook, "colWidths", Array.from({ length: right - left + 1 }, (_, i) => String(left + i)));
@@ -254,7 +255,14 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
   }
 
   applyHostAppearance(): void {
-    const { sheetFollowTheme, defaultPaper } = this.host.settings.appearance;
+    const { sheetFollowTheme, defaultPaper, rowHeaderWidth = DEFAULT_SETTINGS.appearance.rowHeaderWidth,
+      columnHeaderHeight = DEFAULT_SETTINGS.appearance.columnHeaderHeight } = this.host.settings.appearance;
+    this.selection.rowHeaderWidth = rowHeaderWidth;
+    this.selection.columnHeaderHeight = columnHeaderHeight;
+    this.contentEl.setCssProps({
+      "--omni-row-header-width": `${rowHeaderWidth}px`,
+      "--omni-column-header-height": `${columnHeaderHeight}px`,
+    });
     const dark = this.contentEl.ownerDocument.body.classList.contains("theme-dark");
     const paper = sheetFollowTheme ? (dark ? "dark" : "light") : defaultPaper;
     super.setTheme(paper === "dark" ? "dark" : "light");

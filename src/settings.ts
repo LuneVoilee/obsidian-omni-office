@@ -30,6 +30,8 @@ export interface AppearanceSettings {
   /** Default paper mode shared by editors and embeds (PDF adds sepia). */
   defaultPaper: PaperMode;
   sheetFollowTheme: boolean;
+  rowHeaderWidth: number;
+  columnHeaderHeight: number;
   table: TableStyleSettings;
 }
 
@@ -71,6 +73,8 @@ export const DEFAULT_SETTINGS: OmniOfficeSettings = {
     embedSkin: "compact-flat",
     defaultPaper: "light",
     sheetFollowTheme: true,
+    rowHeaderWidth: 36,
+    columnHeaderHeight: 24,
     table: {
       style: "spreadsheet",
       stripes: "off",
@@ -148,6 +152,8 @@ function normalizeAppearance(raw: unknown): AppearanceSettings {
     defaultPaper: pick(rec.defaultPaper, PAPERS, DEFAULT_SETTINGS.appearance.defaultPaper),
     sheetFollowTheme: typeof rec.sheetFollowTheme === "boolean" ? rec.sheetFollowTheme :
       rec.defaultPaper !== "dark" && rec.defaultPaper !== "sepia",
+    rowHeaderWidth: clampInt(rec.rowHeaderWidth, 24, 96, DEFAULT_SETTINGS.appearance.rowHeaderWidth),
+    columnHeaderHeight: clampInt(rec.columnHeaderHeight, 18, 60, DEFAULT_SETTINGS.appearance.columnHeaderHeight),
     table: normalizeTable(rec.table),
   };
 }

@@ -14,12 +14,11 @@ import { t } from "../i18n";
 import { showAppearanceMenu, type AppearanceMenuHost } from "./appearance";
 import { sheetButton, sheetMenu } from "./sheet-ui";
 
-function structure(menu: Menu, d: SpreadsheetToolbarDelegate, axis?: "row" | "col") {
-  if (axis !== "col") {
+function structure(menu: Menu, d: SpreadsheetToolbarDelegate, axis: "row" | "col") {
+  if (axis === "row") {
     menu.addItem(i => i.setTitle(t("sheetRowAdd")).setIcon("plus").onClick(() => d.onInsertRow()));
     menu.addItem(i => i.setTitle(t("sheetRowRemove")).setIcon("minus").onClick(() => d.onDeleteRow()));
-  }
-  if (axis !== "row") {
+  } else {
     menu.addItem(i => i.setTitle(t("sheetColAdd")).setIcon("plus").onClick(() => d.onInsertColumn()));
     menu.addItem(i => i.setTitle(t("sheetColRemove")).setIcon("minus").onClick(() => d.onDeleteColumn()));
   }
@@ -130,14 +129,6 @@ export class SheetToolbar extends SpreadsheetToolbar {
     if (d.isCsv && d.saveAsXlsx) {
       sheetButton(history, "file-spreadsheet", t("csvExcel"), () => { void d.saveAsXlsx?.(); });
     }
-    this.data.build(group());
-    this.beauty = new BeautyPanel(this.root, this.host.app, action => d.onBeautify(action));
-    this.beauty.build(group(), !!d.isCsv);
-    const numbers = group();
-    sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
-    sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
-    sheetButton(numbers, "", t("sheetLess"), () => d.onAdjustDecimals(-1)).textContent = ".0";
-    sheetButton(numbers, "", t("sheetPlus"), () => d.onAdjustDecimals(1)).textContent = ".00";
     const fonts = group();
     const family = ToolbarBuilder.createSelect(fonts, {
       title: t("sheetFont"), options: FONT_FAMILIES.map(value => ({ label: value, value })),
@@ -155,11 +146,11 @@ export class SheetToolbar extends SpreadsheetToolbar {
     ] as const) {
       shortcutButton(styles, icon, t(key), shortcut ? `Ctrl+${shortcut}` : "", () => d.onToggleStyle(prop));
     }
-    const colors = group();
     for (const fill of [false, true]) {
-      colorButton(colors, this.host.app, fill, color => d.onApplyStyle(fill ? { background: color } : { color }));
+      colorButton(styles, this.host.app, fill, color => d.onApplyStyle(fill ? { background: color } : { color }));
     }
-    const borders = sheetButton(colors, "", t("sheetBorder"), event => sheetMenu(event, menu => {
+    const layout = group();
+    const borders = sheetButton(layout, "", t("sheetBorder"), event => sheetMenu(event, menu => {
       for (const [choice, key, icon] of borderChoices) {
         menu.addItem(item => item.setTitle(t(key)).setIcon(icon).onClick(() => this.applyBorder(choice)));
       }
@@ -170,19 +161,32 @@ export class SheetToolbar extends SpreadsheetToolbar {
       d: "M1 3H14V17H1Z M7.5 3V17 M1 10H14 M15.5 9L17.5 11L19.5 9",
       fill: "none", stroke: "currentColor", "stroke-width": "1.5",
     } });
-    const tools = group();
-    sheetButton(tools, "align-left", t("sheetAlign"), e => sheetMenu(e, menu => {
+    const alignment = sheetButton(layout, "align-left", t("sheetAlign"), e => sheetMenu(e, menu => {
       for (const [align, key] of [["left", "sheetLeft"], ["center", "sheetCenter"], ["right", "sheetRight"]] as const) {
         menu.addItem(i => i.setIcon(`align-${align}`).setTitle(t(key)).onClick(() => d.onApplyStyle({ align })));
       }
     }));
-    sheetButton(tools, "table-2", t("sheetStructure"), e => sheetMenu(e, menu => structure(menu, d)));
+    alignment.classList.add("omni-alignment");
+    alignment.setAttribute("aria-haspopup", "menu");
+    const numbers = group();
+    sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
+    sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
+    for (const step of [1, -1]) {
+      const button = sheetButton(numbers, step > 0 ? "arrow-right" : "arrow-left",
+        t(step > 0 ? "sheetPlus" : "sheetLess"), () => d.onAdjustDecimals(step));
+      button.classList.add("omni-decimals");
+      button.createSpan({ text: step > 0 ? ".00" : ".0" });
+    }
+    const tools = group();
     const fx = sheetButton(tools, "", t("sheetFunctions"), () => {
       if (tools.parentElement?.matches(":popover-open")) tools.parentElement.hidePopover();
       showFunctionPicker(this.host.app, name => { if (fx.isConnected) d.onInsertFunction(name); });
     });
     fx.classList.add("omni-quick-functions");
     fx.setAttribute("aria-haspopup", "dialog");
+    this.data.build(group());
+    this.beauty = new BeautyPanel(this.root, this.host.app, action => d.onBeautify(action));
+    this.beauty.build(group(), !!d.isCsv);
     this.observer = fitGroups(bar, groups, status, actions);
   }
 }

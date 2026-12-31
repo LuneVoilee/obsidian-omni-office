@@ -17,7 +17,7 @@ export function bindResizePreview(grid: HTMLElement, sheet: SheetData, delegate:
     const index = indexOf(header, column ? "col" : "row");
     const initial = column ? sheet.colWidths[index] || 85 : sheet.rowHeights[index] || 24;
     const row = header.parentElement!;
-    const tableWidth = parseFloat(table.style.width);
+    const tableWidth = table.style.width;
     const scale = grid.getBoundingClientRect().width / grid.offsetWidth;
     // Cell padding and text can raise the rendered row above its stored height.
     const baseline = column ? initial : header.getBoundingClientRect().height / scale;
@@ -29,7 +29,7 @@ export function bindResizePreview(grid: HTMLElement, sheet: SheetData, delegate:
     const preview = (value: number) => {
       if (column) {
         header.setCssStyles({ width: `${value}px` });
-        table.setCssStyles({ width: `${tableWidth + value - initial}px` });
+        table.setCssStyles({ width: value === initial ? tableWidth : `calc(${tableWidth} + ${value - initial}px)` });
       } else {
         row.setCssStyles({ height: `${value}px` });
       }

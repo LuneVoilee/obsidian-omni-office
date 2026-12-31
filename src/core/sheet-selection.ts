@@ -1,5 +1,6 @@
 import { VisibleRows, type Filter } from "./sheet-data";
 import { colToIndex } from "./sheet-columns";
+import { ROW_HEADER_WIDTH } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-layout";
 import { GridAxis } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-axis";
 import { bindResizePreview } from "./sheet-resize";
 import { SheetZoom } from "./sheet-zoom";
@@ -40,6 +41,8 @@ export class SelectionGrid extends SpreadsheetGrid {
   private original?: SheetData;
   private visibleRows?: VisibleRows;
   get hiddenRows() { return this.visibleRows?.hidden; }
+  rowHeaderWidth = ROW_HEADER_WIDTH;
+  columnHeaderHeight = 24;
   private painted?: HTMLTableElement;
   private stopResize?: () => void;
 
@@ -76,6 +79,12 @@ export class SelectionGrid extends SpreadsheetGrid {
       container.scrollTop = top;
       container.scrollLeft = left;
     }
+    // Substitute the live header dimensions in the engine's fixed scroll extent.
+    const canvas = container.querySelector<HTMLElement>(":scope > .sheet-virtual-canvas");
+    if (canvas) canvas.setCssStyles({
+      width: `calc(${canvas.style.width} - ${ROW_HEADER_WIDTH}px + var(--omni-row-header-width))`,
+      height: `calc(${canvas.style.height} - 24px + var(--omni-column-header-height))`,
+    });
     if (!this.readOnly) this.stopResize = bindResizePreview(args[0], args[1], args[2], headerIndex);
   }
 
@@ -171,7 +180,7 @@ export class SelectionGrid extends SpreadsheetGrid {
     } else {
       const rows = new GridAxis(sheet.rowCount, 24, sheet.rowHeights);
       const step = key === "PageDown" ? 1 : -1;
-      const next = rows.at(rows.offset(row) + step * Math.max(1, height - 24));
+      const next = rows.at(rows.offset(row) + step * Math.max(1, height - this.columnHeaderHeight));
       row = next === row ? row + step : next;
     }
     this.selectCell(row, col, sheet, extend);
@@ -186,7 +195,7 @@ export class SelectionGrid extends SpreadsheetGrid {
       if (row >= sheet.rowCount) row = previous;
     }
     super.selectCell(row, col, sheet, extend);
-    if (sheet.rowCount * sheet.colCount <= 5000) {
+    if (sheet.rowCount * sheet.colCount <= 5000 || this.rowHeaderWidth > ROW_HEADER_WIDTH || this.columnHeaderHeight > 24) {
       this.tableEl?.querySelector("td.sheet-cell-active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
   }
@@ -242,6 +251,10 @@ export class SelectionGrid extends SpreadsheetGrid {
   override updateSelectionHighlights() {
     if (this.tableEl && this.tableEl !== this.painted) {
       this.painted = this.tableEl;
+      // Each newly painted window includes the engine's row gutter in its inline width.
+      this.tableEl.setCssStyles({
+        width: `calc(${this.tableEl.style.width} - ${ROW_HEADER_WIDTH}px + var(--omni-row-header-width))`,
+      });
       const rows = this.visibleRows;
       if (rows?.hidden.size) for (const tr of Array.from(this.tableEl.tBodies[0].rows)) {
         const header = tr.cells[0];

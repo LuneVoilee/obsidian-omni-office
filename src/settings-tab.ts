@@ -116,6 +116,9 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
           dark: t("paperDark"),
           sepia: t("paperSepia"),
         }),
+        { name: t("sheetHeaders"), desc: "", render: setting => { setting.setHeading(); } },
+        this.number("appearance.rowHeaderWidth", t("rowHeaderWidth"), t("rowHeaderWidthDesc"), 24, 96, 1),
+        this.number("appearance.columnHeaderHeight", t("columnHeaderHeight"), t("columnHeaderHeightDesc"), 18, 60, 1),
         { name: t("groupTable"), desc: "", render: (setting) => { setting.setHeading(); } },
         this.dropdown("appearance.table.style", t("tableStyleName"), t("tableStyleDesc"), {
           spreadsheet: t("tableStyleSpreadsheet"),
@@ -284,6 +287,10 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         return settings.appearance.embedSkin;
       case "appearance.defaultPaper":
         return settings.appearance.defaultPaper;
+      case "appearance.rowHeaderWidth":
+        return settings.appearance.rowHeaderWidth;
+      case "appearance.columnHeaderHeight":
+        return settings.appearance.columnHeaderHeight;
       case "appearance.table.style":
         return settings.appearance.table.style;
       case "appearance.table.stripes":
@@ -353,6 +360,14 @@ export class OmniOfficeSettingTab extends PluginSettingTab {
         await this.host.applySettingsChanged({ appearance: true });
         return;
       }
+      case "appearance.rowHeaderWidth":
+        settings.appearance.rowHeaderWidth = clamp(value, 24, 96, DEFAULT_SETTINGS.appearance.rowHeaderWidth);
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
+      case "appearance.columnHeaderHeight":
+        settings.appearance.columnHeaderHeight = clamp(value, 18, 60, DEFAULT_SETTINGS.appearance.columnHeaderHeight);
+        await this.host.applySettingsChanged({ appearance: true });
+        return;
       case "appearance.table.style":
         settings.appearance.table.style = value as typeof settings.appearance.table.style;
         await this.host.applySettingsChanged({ appearance: true });

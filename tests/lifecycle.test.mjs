@@ -107,6 +107,8 @@ test("onload registers only the 4 Office Suite views, owns office extensions, si
   assert.ok(pages[5].items.some(item => item.desc.includes("Ctrl+Shift+ArrowDown")));
   assert.equal(tab.getControlValue("language"), "auto");
   assert.equal(tab.getControlValue("appearance.table.style"), "spreadsheet");
+  assert.equal(tab.getControlValue("appearance.rowHeaderWidth"), 36);
+  assert.equal(tab.getControlValue("appearance.columnHeaderHeight"), 24);
   assert.equal(tab.getControlValue("embeds.maxRows"), 100);
 
   // Commands: all prefixed with the plugin name, including every PPTX/PDF action.
@@ -186,6 +188,10 @@ test("PDF ownership toggle and single extension writer restore native pdf on rel
   // Settings changes persist through saveSettings and apply immediately.
   await tab.setControlValue("appearance.table.style", "minimal");
   assert.equal(host.settings.appearance.table.style, "minimal");
+  await tab.setControlValue("appearance.rowHeaderWidth", 30);
+  await tab.setControlValue("appearance.columnHeaderHeight", 99);
+  assert.equal(app.dataStore.get("omni-office").appearance.rowHeaderWidth, 30);
+  assert.equal(app.dataStore.get("omni-office").appearance.columnHeaderHeight, 60);
   await tab.setControlValue("embeds.maxRows", 9999);
   assert.equal(host.settings.embeds.maxRows, 500, "numeric controls are clamped");
   await tab.setControlValue("language", "en");

@@ -587,7 +587,21 @@
   box-shadow: 1px 0 var(--omni-accent);
 }
 .sheet-editor-root .sheet-table :is(.sheet-row-header, .sheet-col-header) { cursor: pointer; }
-.sheet-editor-root .sheet-grid-container { scroll-padding: 24px 0 0 45px; }
+.sheet-editor-root .sheet-grid-container {
+  scroll-padding: var(--omni-column-header-height) 0 0 var(--omni-row-header-width);
+}
+.sheet-editor-root .sheet-table :is(.sheet-corner-header, .sheet-row-header) {
+  width: var(--omni-row-header-width);
+  min-width: var(--omni-row-header-width);
+  box-sizing: border-box;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-editor-root .sheet-table :is(.sheet-corner-header, .sheet-col-header) {
+  height: var(--omni-column-header-height);
+  line-height: 1.1;
+  padding-block: 0;
+}
 /* One frame follows the border boxes, independent of source border widths.
    Scope anchors to each sheet so split panes cannot target each other. */
 @supports (anchor-scope: all) {
@@ -1309,7 +1323,16 @@ settings:
   background: var(--omni-toolbar-bg);
 }
 .omni-sheet-group, .omni-sheet-status { display: inline-flex; flex: none; align-items: center; gap: 1px; }
-.omni-sheet-group { padding-inline: 4px; border-inline-end: 1px solid var(--background-modifier-border); }
+.omni-sheet-group { padding-inline: 5px; }
+.sheet-toolbar > .omni-sheet-group + .omni-sheet-group:not(:has(> .omni-beautify))::before {
+  content: "";
+  width: 1px;
+  height: 18px;
+  margin-inline: -5px 4px;
+  background: var(--omni-toolbar-border);
+}
+.omni-sheet-group:has(> select) { gap: 6px; }
+.omni-sheet-group:has(> .omni-beautify) { padding-inline-start: 0; }
 .omni-sheet-status { margin-left: auto; gap: 6px; order: 1; }
 .sheet-toolbar > .omni-sheet-status { max-width: calc(100% - 28px); }
 .sheet-toolbar .docx-save-indicator { overflow: hidden; }
@@ -1338,16 +1361,44 @@ button.omni-sheet-button[hidden] { display: none; }
 button.omni-sheet-button svg { width: 16px; height: 16px; }
 button.omni-sheet-button:hover, .omni-sheet-results button:hover { background: var(--background-modifier-hover); }
 button.omni-sheet-button:active, .omni-sheet-results button.is-active { background: var(--background-modifier-active-hover); }
-[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select {
-  width: 92px;
-  height: 24px;
-  padding: 0 16px 0 4px;
+/* Keep theme button frames off the toolbar, including both color hit targets. */
+.sheet-toolbar :is(.omni-sheet-group, .omni-color-split) > button.omni-sheet-button {
+  appearance: none;
   border: 0;
-  background-color: transparent;
   box-shadow: none;
-  color: var(--text-normal);
+  background: transparent;
+  color: var(--omni-toolbar-fg);
 }
-[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select:last-child { width: 52px; }
+.sheet-toolbar .omni-sheet-group > button.omni-sheet-button:hover,
+.omni-color-split:is(:hover, :has(:popover-open)) { background: var(--omni-toolbar-hover-bg); }
+.sheet-toolbar .omni-sheet-group > button.omni-sheet-button:is(:active, [aria-pressed=true], [aria-expanded=true]) {
+  background: var(--omni-toolbar-active-bg);
+  color: var(--omni-toolbar-active-fg);
+}
+.sheet-toolbar .omni-sheet-group button.omni-sheet-button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+button.omni-sheet-button.omni-decimals { flex-direction: column-reverse; font-size: 11px; line-height: 11px; }
+button.omni-decimals svg { width: 13px; height: 13px; }
+.omni-sheet-group > button.omni-sheet-button.omni-alignment { width: 32px; gap: 3px; }
+.omni-sheet-group > button.omni-alignment::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select {
+  width: 100px;
+  height: 26px;
+  padding: 0 18px 0 7px;
+  border: 1px solid var(--omni-toolbar-border);
+  border-radius: 5px;
+  background-color: var(--background-primary);
+  box-shadow: none;
+  color: var(--omni-toolbar-fg);
+}
+[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select:is(:hover, :focus-visible) { border-color: var(--interactive-accent); }
+[data-omni-editor-kind="sheet"] .omni-sheet-group select.docx-toolbar-select:last-child { width: 56px; }
 .omni-sheet-overflow {
   position: fixed;
   inset: var(--omni-panel-top) var(--omni-panel-right) auto auto;
@@ -1464,11 +1515,9 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
   display: inline-flex;
   align-items: center;
   border-radius: 5px;
-  background: #8881;
-  box-shadow: inset 0 0 0 .6px #80808040;
 }
 .omni-color-split + .omni-color-split { margin-inline-start: 1px; }
-.omni-color-split > button.omni-sheet-button { position: relative; height: 26px; border-radius: 4px; box-shadow: none; }
+.omni-color-split > button.omni-sheet-button { position: relative; height: 26px; border-radius: 0; }
 .omni-color-split > button:first-child { width: 27px; }
 .omni-color-split > button:first-child svg { transform: translateY(-1.6px); }
 .omni-color-split > button:first-child::after {
@@ -1484,14 +1533,6 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
 }
 .omni-color-split > button:nth-child(2) { width: 13px; }
 .omni-color-split > button:nth-child(2) svg { width: 8px; height: 8px; }
-.omni-color-split:is(:hover, :focus-within, :has(:popover-open)) > button + button::before {
-  content: "";
-  position: absolute;
-  inset: 6px auto 6px 0;
-  width: .5px;
-  background: #8886;
-}
-.omni-color-split > button[aria-expanded="true"] { background: var(--background-modifier-hover); }
 .omni-palette {
   position: fixed;
   inset: var(--omni-top, 0) auto auto var(--omni-left, 0);
@@ -1544,7 +1585,7 @@ button.omni-sheet-button:active, .omni-sheet-results button.is-active { backgrou
 }
 
 /* Spreadsheet data controls */
-button.omni-filter-toggle[aria-pressed=true], button.omni-filter-arrow[aria-pressed=true] {
+.sheet-toolbar .omni-sheet-group > button.omni-filter-toggle[aria-pressed=true], button.omni-filter-arrow[aria-pressed=true] {
   color: var(--text-on-accent, white);
   background: var(--interactive-accent);
 }
