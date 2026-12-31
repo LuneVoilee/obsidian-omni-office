@@ -89,6 +89,7 @@ export class OmniSpreadsheetView extends ReloadableSpreadsheetView implements Ho
     }, () => { if (!this.readOnly) data.toggleFilter(); });
     // Use the engine's existing delegates, including on conflict recovery rebuilds.
     this.controls = new SheetToolbar(this.contentEl, host, choice => this.applyBorder(choice), data);
+    this.selection.onFormat = format => this.controls.updateFormat?.(format);
     this.sheetTabs = new SheetTabs(this.app, this.selection.zoom);
     mountGridChrome({ mode: "editor", install: () => {
       this["toolbar"] = this.controls;

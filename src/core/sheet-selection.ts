@@ -36,6 +36,7 @@ export class SelectionGrid extends SpreadsheetGrid {
   readonly zoom = new SheetZoom();
 
   readonly filters = new WeakMap<SheetData, Filter>();
+  onFormat?: (format?: string) => void;
   onFilter?: (filter?: Filter) => void;
   decorate?: (td: HTMLTableCellElement, filter: Filter) => void;
   private original?: SheetData;
@@ -269,6 +270,8 @@ export class SelectionGrid extends SpreadsheetGrid {
       }
     }
     super.updateSelectionHighlights();
+    const { row, col } = this.activeCell;
+    this.onFormat?.(this.original?.cells[`${row},${col}`]?.style?.numberFormat);
     const table = this.tableEl;
     if (!table) return;
     const { startRow, startCol, endRow, endCol } = this.selectionRange;

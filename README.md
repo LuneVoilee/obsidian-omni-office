@@ -53,6 +53,8 @@ Obsidian is built for Markdown, which often leaves everyday Word, Excel, PowerPo
 
 In **Appearance & skins → Spreadsheet editor headers**, adjust the width of the row numbers (36 px by default) and height of the column letters (24 px by default). These settings leave workbook dimensions and embeds unchanged.
 
+Use **Number format** to choose General, Integer, Number, Currency, Percent or Text. Switching from 25% to **General** displays 0.25 and preserves the value and other styling. Save CSV or TSV as XLSX to keep formatting.
+
 Right-click a row number or column letter to insert or delete a row or column. For text and fill colors, click the icon to apply the current color or the arrow to open the palette.
 
 Click **Beautify** to apply one of ten table styles to a selection, or click a single cell to style the entire used data range. The first row becomes the header. Choose a preset or custom color, adjust spacing or fit column widths to the view. Click **+** for the same palette, custom colors and eyedropper as Text color and Fill color. **Automatic** restores the default blue. Drag the panel’s left edge to change its width. In narrow panes, drag its top edge to adjust its height. Double-click the divider to reset it. Gridlines are a view setting. Save CSV or TSV as XLSX to keep formatting.

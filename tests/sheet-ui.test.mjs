@@ -142,7 +142,7 @@ try {
   const choose = text => page.evaluate(text => items.find(i => i.title.includes(text)).click(), text);
   assert.equal(await get(".view-actions .docx-save-indicator").textContent(), "Saved");
   assert.equal(await get(".sheet-toolbar .docx-view-mode-toggle, .sheet-delete-tab-btn").count(), 0);
-  for (const [selector, h] of [[".sheet-toolbar",36],[".sheet-formula-bar",28],[".sheet-tab-bar",30]]) {
+  for (const [selector, h] of [[".sheet-toolbar",40],[".sheet-formula-bar",28],[".sheet-tab-bar",30]]) {
     assert.equal((await get(selector).boundingBox()).height,h);
   }
   const editor = get(".sheet-editor-root");
@@ -216,7 +216,7 @@ try {
   assert.equal(await wheel(-100),true);
   assert.equal(await scale.textContent(),"110%");
   assert.ok(Math.abs((await active.boundingBox()).width/before.width-1.1)<0.02);
-  assert.equal((await get(".sheet-toolbar").boundingBox()).height,36);
+  assert.equal((await get(".sheet-toolbar").boundingBox()).height,40);
   await grid.focus();
   await page.keyboard.press("Control+PageDown");
   assert.equal(await scale.textContent(),"100%");
@@ -393,7 +393,46 @@ try {
     assert.deepEqual(titles, ["Undo", "Redo", ...(ext === "xlsx" ? [] : ["Save as XLSX"]),
       "Font", "Font size", "Bold", "Italic", "Underline", "Strikethrough",
       "Text color", "Choose Text color", "Fill color", "Choose Fill color", "Borders", "Alignment",
-      "Currency", "Percent", "Increase decimal places", "Decrease decimal places", "Insert function", "Filter", "Sort", "Beautify"]);
+      "Number format", "Currency", "Percent", "Increase decimal places", "Decrease decimal places", "Insert function", "Filter", "Sort", "Beautify"]);
+    const format = get(".omni-number-format");
+    await cell(1,1).click();
+    await cell(2,1).click({modifiers:["Shift"]});
+    await get('[title="Percent"]').click();
+    assert.equal(await format.textContent(), "Percent");
+    assert.equal(await cell(1,1).innerText(), "1000.00%");
+    await get('[title="Decrease decimal places"]').click();
+    assert.equal(await cell(2,1).innerText(), "200.0%");
+    await format.click(); await choose("General");
+    assert.equal(await cell(1,1).innerText(), "10");
+    assert.equal(await cell(2,1).innerText(), "2");
+    assert.equal(await format.textContent(), "General");
+    await page.evaluate(() => view.onUndo());
+    assert.equal(await format.textContent(), "Percent");
+    await page.evaluate(() => view.onRedo());
+    await cell(1,1).click();
+    await format.click(); await choose("Number");
+    assert.equal(await cell(1,1).innerText(), "10.00");
+    await cell(2,1).click();
+    assert.equal(await format.textContent(), "General");
+    await cell(1,1).click();
+    await format.click(); await choose("Text");
+    assert.ok(await get('[title="Increase decimal places"]').isDisabled());
+    if (ext === "xlsx") {
+      await get('[title="Percent"]').click();
+      await roundTrip();
+      await cell(1,1).click();
+      assert.equal(await format.textContent(), "Percent");
+    }
+    await format.click(); await choose("General");
+    if (ext === "xlsx") {
+      await roundTrip();
+      await cell(1,1).click();
+      assert.equal(await format.textContent(), "General");
+    } else {
+      const raw = await page.evaluate(async () => { await view.requestSave(); await view.saveChain; return data; });
+      assert.equal(raw, records.map(row => row.join(sep)).join("\n"));
+    }
+    assert.equal(await page.evaluate(() => view.currentSheet.cells["1,1"].value),10);
     if (ext !== "csv") await page.evaluate(() => { view.currentSheet.rowCount = 600; view.renderGrid(); });
     const sizes = await page.evaluate(() => {
       const grid = view.gridContainerEl;
@@ -698,6 +737,8 @@ try {
       assert.deepEqual(await split.evaluate(el => {
         const [main, arrow] = el.querySelectorAll(':scope > button');
         const stripe = getComputedStyle(main, '::after');
+        if (getComputedStyle(main).borderTopLeftRadius !== '6px' || getComputedStyle(arrow).borderTopRightRadius !== '6px') return [];
+        if (parseFloat(getComputedStyle(el.parentElement).columnGap) < 4) return [];
         return [main.offsetWidth, arrow.offsetWidth, main.offsetHeight, stripe.width, stripe.height,
           arrow.querySelector('svg').getBoundingClientRect().width];
       }), [27, 13, 26, '18px', '2px', 8]);

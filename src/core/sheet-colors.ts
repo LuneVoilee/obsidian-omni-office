@@ -124,7 +124,7 @@ function drawColorIcon(button: HTMLButtonElement, icon: "text" | "fill" | "arrow
     "stroke-linecap": "round", "stroke-linejoin": "round",
   } });
   const paths = {
-    text: "M4.5 17 11.3 3.8Q12 2.5 12.7 3.8L19.5 17M7 12.1H17",
+    text: "M4 21 11.4 4Q12 2.8 12.6 4L20 21M7 14.5H17",
     fill: "M3 12.5 12 3.5 20.5 12 12 20.5Q10.7 21.8 9.2 20.4L3 14.3Q2.2 13.4 3 12.5ZM3.1 12.5H20M4.5 2.3 12 9.8",
     arrow: "M2.5 4.5 6 8 9.5 4.5",
   };

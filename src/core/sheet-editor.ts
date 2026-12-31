@@ -54,11 +54,13 @@ export class SheetToolbar extends SpreadsheetToolbar {
   private observer?: ResizeObserver;
   private status?: HTMLElement;
   private beauty?: BeautyPanel;
+  updateFormat?: (format?: string) => void;
   constructor(private readonly root: HTMLElement, private readonly host: AppearanceMenuHost & { app: App },
     private readonly applyBorder: (choice: BorderChoice) => void, private readonly data: DataTools) { super(); }
 
   dispose() {
     this.observer?.disconnect();
+    this.updateFormat = undefined;
     this.beauty?.dispose();
     this.status?.remove();
     this.data.dispose();
@@ -141,14 +143,47 @@ export class SheetToolbar extends SpreadsheetToolbar {
     alignment.classList.add("omni-alignment");
     alignment.setAttribute("aria-haspopup", "menu");
     const numbers = group();
-    sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
-    sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
-    for (const step of [1, -1]) {
+    const presets = [
+      ["", "sheetGeneral", "1234.5"], ["0", "sheetInteger", "1235"], ["0.00", "sheetNumber", "1234.50"],
+      ["currency", "sheetCurrency", "$1,234.50"], ["percent", "sheetPercent", "12.50%"], ["@", "sheetPlainText", "00123"],
+    ] as const;
+    let active = "";
+    const picker = sheetButton(numbers, "", t("sheetFormat"), event => sheetMenu(event, menu => {
+      for (const [code, key, example] of presets) {
+        menu.addItem(item => item.setTitle(`${t(key)}    ${example}`).setChecked(code === active).onClick(() => {
+          numbers.closest<HTMLElement>(":popover-open")?.hidePopover();
+          d.onApplyStyle({ numberFormat: code || undefined });
+        }));
+      }
+    }));
+    picker.classList.add("omni-number-format");
+    picker.setAttribute("aria-haspopup", "menu");
+    const label = picker.createSpan();
+    const currency = sheetButton(numbers, "dollar-sign", t("sheetCurrency"), () => d.onApplyFormat("currency"));
+    const percent = sheetButton(numbers, "percent", t("sheetPercent"), () => d.onApplyFormat("percent"));
+    const decimals = [1, -1].map(step => {
       const button = sheetButton(numbers, step > 0 ? "arrow-right" : "arrow-left",
         t(step > 0 ? "sheetPlus" : "sheetLess"), () => d.onAdjustDecimals(step));
       button.classList.add("omni-decimals");
       button.createSpan({ text: step > 0 ? ".00" : ".0" });
-    }
+      return button;
+    });
+    let previous: string | undefined;
+    this.updateFormat = (format = "") => {
+      if (format === previous) return;
+      previous = format;
+      active = format === "text" ? "@" : format === "number" ? "0.00" : format;
+      const money = active === "currency" || active.startsWith("$");
+      const ratio = active === "percent" || active.endsWith("%");
+      const key = money ? "sheetCurrency" : ratio ? "sheetPercent" : active === "date" ? "sheetDate"
+        : presets.find(([code]) => code === active)?.[1] ?? "sheetNumber";
+      label.setText(t(key));
+      picker.setAttribute("aria-label", `${t("sheetFormat")} · ${t(key)}`);
+      currency.setAttribute("aria-pressed", String(money));
+      percent.setAttribute("aria-pressed", String(ratio));
+      for (const button of decimals) button.disabled = active === "@" || active === "date";
+    };
+    this.updateFormat();
     const tools = group();
     const fx = sheetButton(tools, "", t("sheetFunctions"), () => {
       if (tools.parentElement?.matches(":popover-open")) tools.parentElement.hidePopover();

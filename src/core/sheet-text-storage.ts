@@ -13,7 +13,7 @@ export function textLoss(sheet: SheetData) {
   for (const key in sheet.cells) {
     const cell = sheet.cells[key];
     if (cell.formula) loss |= FORMULAS;
-    if (cell.style) loss |= FORMATTING;
+    if (cell.style && Object.values(cell.style).some(value => value !== undefined)) loss |= FORMATTING;
     if (loss === (FORMULAS | FORMATTING)) break;
   }
   return loss;

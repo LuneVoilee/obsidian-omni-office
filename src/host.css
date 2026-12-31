@@ -1313,9 +1313,9 @@ settings:
   --omni-table-border: var(--omni-ss-table-border, var(--background-modifier-border));
 }
 [data-omni-editor-kind="sheet"] .sheet-toolbar {
-  height: 36px;
+  height: 40px;
   box-sizing: border-box;
-  flex: 0 0 36px;
+  flex: 0 0 40px;
   flex-wrap: nowrap;
   overflow: hidden;
   gap: 0;
@@ -1323,12 +1323,12 @@ settings:
   background: var(--omni-toolbar-bg);
 }
 .omni-sheet-group, .omni-sheet-status { display: inline-flex; flex: none; align-items: center; gap: 1px; }
-.omni-sheet-group { padding-inline: 5px; }
+.omni-sheet-group { padding-inline: 8px; gap: 5px; }
 .sheet-toolbar > .omni-sheet-group + .omni-sheet-group:not(:has(> .omni-beautify))::before {
   content: "";
   width: 1px;
   height: 18px;
-  margin-inline: -5px 4px;
+  margin-inline: -8px 2px;
   background: var(--omni-toolbar-border);
 }
 .omni-sheet-group:has(> select) { gap: 6px; }
@@ -1361,25 +1361,36 @@ button.omni-sheet-button[hidden] { display: none; }
 button.omni-sheet-button svg { width: 16px; height: 16px; }
 button.omni-sheet-button:hover, .omni-sheet-results button:hover { background: var(--background-modifier-hover); }
 button.omni-sheet-button:active, .omni-sheet-results button.is-active { background: var(--background-modifier-active-hover); }
+.sheet-toolbar .omni-sheet-group > button.omni-sheet-button { height: 26px; border-radius: 6px; }
 /* Keep theme button frames off the toolbar, including both color hit targets. */
-.sheet-toolbar :is(.omni-sheet-group, .omni-color-split) > button.omni-sheet-button {
+[data-omni-editor-kind="sheet"] .sheet-toolbar :is(.omni-sheet-group, .omni-color-split) > button.omni-sheet-button {
   appearance: none;
   border: 0;
   box-shadow: none;
   background: transparent;
   color: var(--omni-toolbar-fg);
 }
-.sheet-toolbar .omni-sheet-group > button.omni-sheet-button:hover,
+[data-omni-editor-kind="sheet"] .sheet-toolbar .omni-sheet-group > button.omni-sheet-button:hover,
 .omni-color-split:is(:hover, :has(:popover-open)) { background: var(--omni-toolbar-hover-bg); }
-.sheet-toolbar .omni-sheet-group > button.omni-sheet-button:is(:active, [aria-pressed=true], [aria-expanded=true]) {
+[data-omni-editor-kind="sheet"] .sheet-toolbar .omni-sheet-group > button.omni-sheet-button:is(:active, [aria-pressed=true], [aria-expanded=true]) {
   background: var(--omni-toolbar-active-bg);
   color: var(--omni-toolbar-active-fg);
 }
 .sheet-toolbar .omni-sheet-group button.omni-sheet-button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
-button.omni-sheet-button.omni-decimals { flex-direction: column-reverse; font-size: 11px; line-height: 11px; }
-button.omni-decimals svg { width: 13px; height: 13px; }
+button.omni-sheet-button.omni-decimals { flex-direction: column-reverse; gap: 0; font-size: 11px; line-height: 11px; font-variant-numeric: tabular-nums; }
+button.omni-decimals svg { width: 12px; height: 12px; }
+button.omni-decimals:disabled { opacity: .4; }
+.sheet-toolbar .omni-sheet-group > button.omni-number-format {
+  width: 88px;
+  justify-content: space-between;
+  padding-inline: 8px 10px;
+  outline: 1px solid var(--omni-toolbar-border);
+  outline-offset: -1px;
+}
+.omni-number-format span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .omni-sheet-group > button.omni-sheet-button.omni-alignment { width: 32px; gap: 3px; }
-.omni-sheet-group > button.omni-alignment::after {
+.omni-sheet-group > :is(button.omni-alignment, button.omni-number-format)::after {
+  flex: none;
   content: "";
   width: 5px;
   height: 5px;
@@ -1514,16 +1525,18 @@ button.omni-decimals svg { width: 13px; height: 13px; }
 .omni-color-split {
   display: inline-flex;
   align-items: center;
-  border-radius: 5px;
+  border-radius: 6px;
+  overflow: hidden;
 }
-.omni-color-split + .omni-color-split { margin-inline-start: 1px; }
-.omni-color-split > button.omni-sheet-button { position: relative; height: 26px; border-radius: 0; }
+.omni-color-split > button.omni-sheet-button { position: relative; height: 26px; border-radius: inherit; }
+.omni-color-split > button.omni-sheet-button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.omni-color-split > button.omni-sheet-button:nth-child(2) { border-start-start-radius: 0; border-end-start-radius: 0; }
 .omni-color-split > button:first-child { width: 27px; }
-.omni-color-split > button:first-child svg { transform: translateY(-1.6px); }
+.omni-color-split > button:first-child svg { transform: translateY(-1px); }
 .omni-color-split > button:first-child::after {
   content: "";
   position: absolute;
-  bottom: 2px;
+  bottom: 3px;
   left: 50%;
   transform: translateX(-50%);
   width: 18px;
@@ -1585,7 +1598,7 @@ button.omni-decimals svg { width: 13px; height: 13px; }
 }
 
 /* Spreadsheet data controls */
-.sheet-toolbar .omni-sheet-group > button.omni-filter-toggle[aria-pressed=true], button.omni-filter-arrow[aria-pressed=true] {
+[data-omni-editor-kind="sheet"] .sheet-toolbar .omni-sheet-group > button.omni-filter-toggle[aria-pressed=true], button.omni-filter-arrow[aria-pressed=true] {
   color: var(--text-on-accent, white);
   background: var(--interactive-accent);
 }
