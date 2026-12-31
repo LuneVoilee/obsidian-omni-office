@@ -115,8 +115,29 @@ export function bindCardGestures(life: MarkdownRenderChild, content: HTMLElement
   });
 }
 
+/** Capture link sizing once, including across worksheet changes. */
+export function cardHeightState(ctx: EmbedRenderContext, scrollByDefault: boolean) {
+  const { height, maxHeight } = ctx.root.style;
+  return { height, maxHeight, scrolling: scrollByDefault || Boolean(height || maxHeight), expanded: false };
+}
+
+type CardHeight = ReturnType<typeof cardHeightState>;
+
+export function addScrollMode(menu: Menu, ctx: EmbedRenderContext, view: CardHeight, update: () => void) {
+  menu.addItem(item => item.setTitle(t("embedScrollInside")).setChecked(view.scrolling).onClick(() => {
+    view.scrolling = !view.scrolling;
+    view.expanded = false;
+    ctx.stage.scrollTop = 0;
+    update();
+  }));
+  menu.addSeparator();
+}
+
 export function mountCardFold(ctx: EmbedRenderContext, life: MarkdownRenderChild,
-  view: { expanded: boolean }, updateLayout: () => void, count?: string) {
+  view: CardHeight, updateLayout: () => void, count?: string) {
+  const { root, stage } = ctx;
+  const limit = ctx.plugin.settings.embeds.embedMaxHeight || 420;
+  const fixed = Boolean(view.height || view.maxHeight);
   const toggle = ctx.root.createEl("button", { cls: "omni-sheet-fold", type: "button" });
   toggle.hidden = true;
   const arrow = toggle.createSpan();
@@ -134,7 +155,15 @@ export function mountCardFold(ctx: EmbedRenderContext, life: MarkdownRenderChild
     updateLayout();
     if (!view.expanded) ctx.root.scrollIntoView({ block: "nearest" });
   });
-  return (foldable: boolean) => {
+  return () => {
+    root.classList.toggle("omni-card-scroll", view.scrolling);
+    root.style.height = view.expanded ? "" : view.height;
+    root.style.maxHeight = view.expanded ? "" : view.maxHeight;
+    stage.style.maxHeight = view.expanded || fixed ? "inherit" : `${limit}px`;
+    const foldable = !view.scrolling && (view.expanded
+      ? fixed || stage.offsetHeight > limit
+      : stage.scrollHeight > stage.clientHeight);
+
     ctx.root.classList.toggle("omni-more-rows", foldable && !view.expanded);
     toggle.hidden = !foldable;
     if (foldable) {
@@ -146,28 +175,14 @@ export function mountCardFold(ctx: EmbedRenderContext, life: MarkdownRenderChild
 
 /** The stage is the only scroll container. Measure its children even while clipped. */
 export function mountDocumentCard(ctx: EmbedRenderContext): void {
-  const { stage, root } = ctx;
+  const { stage } = ctx;
   const life = new MarkdownRenderChild(stage);
   life.load();
   ctx.registerDispose(() => life.unload());
-  const view = { expanded: false };
-  const limit = ctx.plugin.settings.embeds.embedMaxHeight || 420;
-  const { height, maxHeight } = root.style;
-  const fixed = Boolean(height || maxHeight);
-  const updateFold = mountCardFold(ctx, life, view, updateLayout);
-  function updateLayout() {
-    root.style.height = view.expanded ? "" : height;
-    root.style.maxHeight = view.expanded ? "" : maxHeight;
-    stage.style.maxHeight = view.expanded || fixed ? "inherit" : `${limit}px`;
-    const tall = view.expanded ? stage.offsetHeight > limit : stage.scrollHeight > stage.clientHeight;
-    updateFold(fixed ? view.expanded : tall);
-  }
+  const view = cardHeightState(ctx, true);
+  const updateLayout = mountCardFold(ctx, life, view, () => updateLayout());
   const open = mountCardHeader(ctx, life, {
-    menuItems: ctx.kind === "pdf" ? menu => {
-      menu.addItem(item => item.setTitle(t("pdfFullPage")).setChecked(view.expanded)
-        .onClick(() => { view.expanded = !view.expanded; updateLayout(); }));
-      menu.addSeparator();
-    } : undefined,
+    menuItems: menu => addScrollMode(menu, ctx, view, updateLayout),
   });
   bindCardGestures(life, stage, open, ".omni-pdf-canvas, .office-pptx-slide, .omni-docx-readonly");
   if (typeof ResizeObserver !== "undefined") {

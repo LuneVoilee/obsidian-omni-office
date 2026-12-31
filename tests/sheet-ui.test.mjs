@@ -47,17 +47,18 @@ const source = await build({
       import { TFile } from 'obsidian';
       import { PptxDocument } from './vendor/office-suite/src/infrastructure/pptx/pptx-document';
       window.documentPreview=extension=>{
-        const wrap=document.body.createDiv('cm-embed-block');
+        const wrap=document.body.createDiv('markdown-source-view mod-cm6');
+        const content=wrap.createDiv('cm-content cm-lineWrapping');
         wrap.style.width='744px';
         const file=Object.assign(new TFile(),{name:'demo.'+extension,path:'demo.'+extension,extension});
-        const block=wrap.createDiv('internal-embed');
+        const block=content.createDiv('internal-embed');
         block.setAttribute('src',file.path);
         if(extension==='pdf'){
           block.classList.add('pdf-embed');
-          block.style.cssText='height:1300px;min-height:1100px;border:1px solid black';
+          block.style.cssText='height:1300px;min-height:1100px';
           block.createEl('canvas');
         }
-        wrap.createDiv({cls:'after-card',text:'Next paragraph'});
+        content.createDiv({cls:'cm-line after-card',text:'Next paragraph'});
         window.pdfjsLib={getDocument:()=>({promise:Promise.resolve({numPages:1,destroy(){},getPage:async()=>({
           getViewport:({scale})=>({width:600*scale,height:900*scale}),render:()=>({promise:Promise.resolve()}),cleanup(){}
         })})})};
@@ -159,6 +160,10 @@ try {
   });
   await page.setContent(`<style>body {margin:0;--background-modifier-border:#aaa;--interactive-accent:blue;--background-primary:white;--background-secondary:#eee;--text-normal:black} .sheet-editor-root {height:420px}</style>
     <div class="view-header"><div class="view-actions"></div></div>`);
+  // Live Preview mounts PDFs directly in cm-content with a high-specificity native size.
+  await page.addStyleTag({ content: `.markdown-source-view.mod-cm6 .cm-content > .pdf-embed {
+    width:100%;height:800px;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;border:1px solid black
+  }` });
   await page.addStyleTag({ path: "styles.css" });
   await page.addScriptTag({ content: source.outputFiles[0].text });
   await checkDocumentCards(page);
@@ -1016,6 +1021,7 @@ async function checkPreviews(page, workbook) {
         box.offsetHeight === Math.ceil(table.offsetHeight * scale), el.scrollWidth === el.clientWidth,
         el.offsetHeight, getComputedStyle(el).overflowY];
     }), [true, true, true, true, 420, "hidden"]);
+    await checkCardModes(page, false);
     const rect = await stage.boundingBox();
     const bar = await capsule.boundingBox();
     const host = await page.locator(".internal-embed").boundingBox();
@@ -1088,6 +1094,7 @@ async function checkPreviews(page, workbook) {
     await page.evaluate(args => preview(...args), [container, extension, "480px", "240px"]);
     assert.deepEqual(await stage.evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).overflowY]), [480,240,"auto"]);
     assert.equal(await fold.isVisible(), false);
+    await checkCardModes(page, true);
     await page.evaluate(() => closePreview());
     const sep = extension === "csv" ? "," : "\t";
     const sparse = [" , , , ", ",Name,,Score,", ", , , ,", ",Alice,,0,", ",,,,"].join("\n").replaceAll(",", sep);
@@ -1123,18 +1130,17 @@ async function checkDocumentCards(page) {
     assert.deepEqual(await page.evaluate(() => opens), ["tab"]);
     if (kind === "pdf") {
       assert.ok(await stage.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight <= 420));
-      assert.ok(await card.evaluate(el => el.parentElement.clientHeight === el.offsetHeight));
-      await card.locator('[title="More actions"]').click();
-      await page.evaluate(() => items.find(i => i.title === "Show full page").click());
-      assert.ok(await stage.evaluate(el => el.clientHeight === el.scrollHeight && el.clientHeight > 900));
-      await card.locator(".omni-sheet-fold").click();
-      assert.ok(await stage.evaluate(el => el.clientHeight <= 420));
-      await card.locator('[title="More actions"]').click();
-      assert.equal(await page.evaluate(() => items.find(i => i.title === "Show full page").checked), false);
+      const checkNextLine = async () => assert.ok(await card.evaluate(el => {
+        const line = el.parentElement.nextElementSibling;
+        return Math.abs(line.getBoundingClientRect().top - el.getBoundingClientRect().bottom) < 1;
+      }), "the next editable line must start at the card bottom");
+      await checkNextLine();
+      await checkCardModes(page, true);
+      await checkNextLine();
     } else {
       for (const width of [744, 810, 735]) {
         const positions = await page.evaluate(async width => {
-          document.querySelector(".cm-embed-block").style.width = width + "px";
+          document.querySelector(".markdown-source-view").style.width = width + "px";
           const frames = [];
           for (let i = 0; i < 12; i++) {
             await new Promise(requestAnimationFrame);
@@ -1151,4 +1157,35 @@ async function checkDocumentCards(page) {
     assert.equal(await card.locator(".omni-sheet-source").textContent(), `demo.${kind}`);
     await page.evaluate(() => closeDocument());
   }
+}
+
+async function checkCardModes(page, initialScroll) {
+  const stage = page.locator(".omni-embed-stage");
+  const fold = page.locator(".omni-sheet-fold");
+  const height = await stage.evaluate(el => el.offsetHeight);
+  for (const [step, scrolling] of [initialScroll, !initialScroll, initialScroll].entries()) {
+    await page.waitForFunction(value => {
+      const el = document.querySelector(".omni-embed-stage");
+      return getComputedStyle(el).overflowY === (value ? "auto" : "hidden") &&
+        document.querySelector(".omni-sheet-fold").hidden === value && el.scrollHeight > el.clientHeight;
+    }, scrolling);
+    assert.equal(await stage.evaluate(el => el.offsetHeight), height);
+    if (!scrolling) {
+      await fold.click();
+      assert.ok(await stage.evaluate(el => el.scrollHeight === el.clientHeight));
+      await fold.click();
+    } else {
+      await stage.evaluate(el => { el.scrollTop = 100; });
+      assert.ok(await stage.evaluate(el => el.scrollTop > 0));
+    }
+    await page.locator('.omni-sheet-capsule [title="More actions"]').click();
+    const last = step === 2;
+    assert.equal(await page.evaluate(last => {
+      const option = items.find(i => i.title === "Scroll vertically inside card");
+      if (!last) option.click();
+      menu.hide();
+      return option.checked;
+    }, last), scrolling);
+  }
+  await stage.evaluate(el => { el.scrollTop = 0; });
 }

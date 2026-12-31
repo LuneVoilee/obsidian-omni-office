@@ -814,7 +814,8 @@
   overflow: visible;
 }
 /* Native PDF widgets reserve a page-sized box before we take over. */
-.internal-embed.omni-embed-done:has(> [data-omni-embed-kind="pdf"]) {
+.markdown-source-view.mod-cm6 .cm-content > .internal-embed.omni-embed-done:has(> [data-omni-embed-kind="pdf"]),
+.internal-embed.omni-embed-done:has(> .omni-embed[data-omni-embed-kind="pdf"]) {
   display: block;
   height: auto;
   min-height: 0;
@@ -856,8 +857,8 @@
   user-select: text;
   cursor: text;
 }
-.omni-embed[data-omni-embed-kind="sheet"] > .omni-embed-stage { overflow: hidden; }
-.omni-embed[data-omni-embed-kind="sheet"].omni-sheet-fixed > .omni-embed-stage { overflow-y: auto; }
+.omni-embed[data-omni-embed-kind]:not(.omni-card-scroll) > .omni-embed-stage { overflow-y: hidden; }
+.omni-embed[data-omni-embed-kind="sheet"].omni-card-scroll > .omni-embed-stage { scrollbar-gutter: stable; }
 .omni-embed:is([data-omni-embed-kind="pptx"], [data-omni-embed-kind="pdf"]) > .omni-embed-stage { scrollbar-gutter: stable both-edges; }
 /* Clip unscaled transform overflow before it reaches the scroll viewport. */
 /* Rasterize the scaled grid separately so fractional device pixels at the

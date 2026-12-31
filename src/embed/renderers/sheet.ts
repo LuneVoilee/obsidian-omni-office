@@ -2,7 +2,7 @@ import { joinCellBorder } from "../../core/sheet-borders";
 import { MarkdownRenderChild } from "obsidian";
 import type { EmbedSettings } from "../../settings";
 import { colToLetter } from "../../core/sheet-columns";
-import { bindCardGestures, mountCardFold, mountCardHeader } from "../chrome";
+import { addScrollMode, cardHeightState, bindCardGestures, mountCardFold, mountCardHeader } from "../chrome";
 export { sheetOpenDestination } from "../chrome";
 import { embedDirectory, mountGridChrome } from "../../core/sheet-ui";
 import {
@@ -323,7 +323,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
   let activeIndex = findSheet(workbook, fragmentSheetName(ctx.fragment)).index;
 
   const stage = ctx.stage;
-  const view = { mode: ctx.plugin.settings.embeds.tableFitMode ?? "fit", expanded: false };
+  const view = { mode: ctx.plugin.settings.embeds.tableFitMode ?? "fit", ...cardHeightState(ctx, false) };
   let child: MarkdownRenderChild | undefined;
   ctx.registerDispose(() => {
     child?.unload();
@@ -391,6 +391,7 @@ export async function renderSheetEmbed(ctx: EmbedRenderContext): Promise<void> {
             .setChecked(view.mode === option).onClick(() => { view.mode = option; resize?.(); }));
         }
         menu.addSeparator();
+        addScrollMode(menu, ctx, view, () => resize?.());
       },
     });
 
@@ -534,13 +535,10 @@ function bindSheetLayout(
   scroll: HTMLElement,
   table: HTMLTableElement,
   rows: number,
-  view: { mode: EmbedSettings["tableFitMode"]; expanded: boolean },
+  view: { mode: EmbedSettings["tableFitMode"] } & ReturnType<typeof cardHeightState>,
 ): () => void {
   const { stage } = ctx;
   const updateFold = mountCardFold(ctx, life, view, () => updateLayout(), t("sheetRowCount", rows));
-  const fixed = Boolean(ctx.root.style.height || ctx.root.style.maxHeight);
-  ctx.root.classList.toggle("omni-sheet-fixed", fixed);
-  const limit = ctx.plugin.settings.embeds.embedMaxHeight || 420;
   const updateLayout = () => {
     const available = stage.clientWidth;
     const width = table.offsetWidth;
@@ -555,10 +553,7 @@ function bindSheetLayout(
     scroll.style.height = `${height}px`;
     stage.classList.toggle("omni-sheet-wide", wide);
     stage.style.overflowX = wide ? "auto" : "hidden";
-    const foldable = !fixed && height > limit;
-    const folded = foldable && !view.expanded;
-    stage.style.maxHeight = folded ? `${limit}px` : "inherit";
-    updateFold(foldable);
+    updateFold();
   };
   const win = stage.ownerDocument.defaultView;
   let frame = 0;
