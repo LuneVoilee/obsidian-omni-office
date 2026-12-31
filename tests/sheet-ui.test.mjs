@@ -525,6 +525,38 @@ try {
       const saved = await page.evaluate(async () => { await view.requestSave(); await view.saveChain; return data; });
       assert.deepEqual(saved.trim().split(/\r?\n/).slice(1), ["Blue"+sep+"3","Blue"+sep+"10","Red"+sep+"2"]);
     }
+    await cell(0,0).click();
+    await get(".omni-filter-toggle").click();
+    await page.evaluate(() => {
+      view.onCellEditFinished(4,0,"Green");
+      view.onCellEditFinished(4,1,"1");
+      view.onCellEditFinished(5,0,"Yellow");
+      view.onCellEditFinished(5,1,"20");
+      view.onCellEditFinished(7,0,"Separate");
+    });
+    await cell(0,0).locator("button").click();
+    const choices = await panel.locator(".omni-filter-values").innerText();
+    assert.match(choices,/Green/);
+    assert.match(choices,/Yellow/);
+    assert.doesNotMatch(choices,/Separate/);
+    await panel.locator('[title="Ascending"]').click();
+    assert.equal(await cell(3,0).innerText(),"Green");
+    await cell(0,1).click();
+    await get('[title="Sort"]').click(); await choose("Descending");
+    assert.equal(await cell(1,0).innerText(),"Yellow");
+    assert.equal(await cell(5,0).innerText(),"Green");
+    await cell(0,1).locator("button").click();
+    await panel.locator("select").selectOption("gt");
+    await panel.locator("input[type=search]").fill("4");
+    await panel.locator(".mod-cta").click();
+    await page.evaluate(() => view.onCellEditFinished(7,0,""));
+    await page.evaluate(() => view.onCellEditFinished(6,1,"2"));
+    assert.equal(await cell(6,1).count(),0);
+    await page.evaluate(() => view.onUndo());
+    assert.equal(await cell(6,1).count(),1);
+    const nextCol = ext === "xlsx" ? 3 : 2;
+    await page.evaluate(c => view.onCellEditFinished(0,c,"Extra"),nextCol);
+    assert.equal(await cell(0,nextCol).locator("button").count(),1);
     await page.evaluate(async () => { disposeEmbed(); await view.onClose(); });
   }
   await page.evaluate(async () => {

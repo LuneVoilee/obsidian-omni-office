@@ -1,4 +1,4 @@
-import { VisibleRows, type Filter } from "./sheet-data";
+import { refreshArea, VisibleRows, type Filter } from "./sheet-data";
 import { colToIndex } from "./sheet-columns";
 import { ROW_HEADER_WIDTH } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-layout";
 import { GridAxis } from "../../vendor/office-suite/src/presentation/spreadsheet/grid-axis";
@@ -56,6 +56,7 @@ export class SelectionGrid extends SpreadsheetGrid {
       this.filters.delete(sheet);
       filter = undefined;
     }
+    if (filter) refreshArea(sheet, filter);
     this.onFilter?.(filter);
     const rows = this.visibleRows = filter?.rules.size ? new VisibleRows(sheet, filter) : undefined;
     if (!rows?.hidden.size) super.render(...args);
@@ -100,6 +101,10 @@ export class SelectionGrid extends SpreadsheetGrid {
 
   override refreshValues(sheet: SheetData, dirty: Set<string>) {
     const filter = this.filters.get(sheet);
+    if (filter && refreshArea(sheet, filter)) {
+      this.refreshFilter?.();
+      return;
+    }
     if (filter?.rules.size) {
       for (const key of dirty) {
         const [r,c] = key.split(",").map(Number);

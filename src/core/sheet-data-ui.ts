@@ -2,7 +2,7 @@ import { Modal, Notice, setIcon, type App } from "obsidian";
 import type { SheetData } from "../../vendor/office-suite/src/domain/spreadsheet";
 import { getCurrentLanguage } from "../i18n";
 import { colToLetter } from "./sheet-columns";
-import { compare, display, passes, region, type Area, type Filter, type Level, type Rule } from "./sheet-data";
+import { compare, createFilter, display, passes, region, type Area, type Filter, type Level, type Rule } from "./sheet-data";
 import type { SelectionGrid } from "./sheet-selection";
 import { sheetButton, sheetMenu } from "./sheet-ui";
 
@@ -84,7 +84,7 @@ export class DataTools {
         new Notice(tr("请先取消标题行或跨行的合并单元格。", "Unmerge header and multi-row cells first."));
         return;
       }
-      this.grid.filters.set(sheet, { ...area, rows: sheet.rowCount, cols: sheet.colCount, rules: new Map() });
+      this.grid.filters.set(sheet, createFilter(sheet, area));
       this.grid.selectHeaderCell(area.top, Math.max(area.left, Math.min(area.right, this.grid.activeCell.col)));
     }
     this.redraw();
